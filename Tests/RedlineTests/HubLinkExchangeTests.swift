@@ -24,6 +24,45 @@ struct HubLinkExchangeTests {
         HubLink.Address(device: "D", hosts: ["127.0.0.1"], port: port, token: "t")
     }
 
+    @Test func onlyPrivateRemoteAddressesAreUsedBeforeLocalHosts() {
+        var address = address(port: 1)
+        #expect(address.endpoints == ["127.0.0.1"])
+        address.remoteHost = "100.101.2.3"
+        #expect(address.endpoints == ["100.101.2.3", "127.0.0.1"])
+        address.remoteHost = "fd7a:115c:a1e0::1"
+        #expect(address.endpoints.first == "fd7a:115c:a1e0::1")
+        address.remoteHost = "mac.tailnet.ts.net"
+        #expect(address.endpoints.first == "mac.tailnet.ts.net")
+        address.remoteHost = "example.com"
+        #expect(address.endpoints == ["127.0.0.1"])
+        address.remoteHost = "8.8.8.8"
+        #expect(address.endpoints == ["127.0.0.1"])
+    }
+
+    @Test func aFailedRemoteRouteFallsBackAndQueuedReportCanBeRetried() async throws {
+        defer { try? FileManager.default.removeItem(at: store.root) }
+        let id = try fileReport()
+        try FileManager.default.createDirectory(at: store.root, withIntermediateDirectories: true)
+        var address = address(port: 1)
+        address.remoteHost = "100.101.2.3"
+        try HubLink.encode(address).write(to: store.hubAddressFile)
+        #expect(await ReportDelivery.deliver(from: store, bundleID: "com.example.app", patience: 0.25) == .unreachable)
+        #expect(store.undeliveredReports().map(\.id) == [id])
+        #expect(store.lastDelivery()?.outcome == .unreachable)
+
+        let hub = try ScriptedHub(script: [
+            #"{"delivered":[],"want":["\#(id)"]}"#,
+            #"{"delivered":["\#(id)"]}"#,
+        ])
+        defer { hub.stop() }
+        let port = try #require(await hub.start())
+        address.port = port
+        try HubLink.encode(address).write(to: store.hubAddressFile)
+        #expect(await ReportDelivery.deliver(from: store, bundleID: "com.example.app", patience: 0.25) == .delivered)
+        #expect(store.undeliveredReports().isEmpty)
+        #expect(hub.lines.count == 3)
+    }
+
     @Test func aReportTheHubWantsIsUploadedAndConfirmed() async throws {
         defer { try? FileManager.default.removeItem(at: store.root) }
         let id = try fileReport()

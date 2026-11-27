@@ -12,7 +12,7 @@ private enum Mark {
 
 /// The panel: the devices, the agents reports go to, then the reports sent.
 struct HubPanel: View {
-    let model: HubWindowModel
+    @Bindable var model: HubWindowModel
     /// The height of the devices, agents and reports.
     ///
     /// A scroll view in the menu bar panel has no height of its own, so they set it, up to what
@@ -57,6 +57,21 @@ struct HubPanel: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
+            section("Remote Hub Address")
+            HStack {
+                TextField("Mac Tailscale IP or full MagicDNS name", text: $model.remoteHostText)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { model.saveRemoteHost() }
+                Button("Save") { model.saveRemoteHost() }
+                    .disabled(model.savingRemoteHost)
+            }
+            .padding(.horizontal, 16)
+            Text(model.remoteHostError ?? "Optional. The Mac and iPhone must be on the same tailnet.")
+                .font(.caption)
+                .foregroundStyle(model.remoteHostError == nil ? Color.secondary : Mark.red)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 12)
+            Divider().overlay(Color.white.opacity(0.12))
             section("Devices")
             if model.devices.isEmpty {
                 Text("No paired iPhone or running simulator.")

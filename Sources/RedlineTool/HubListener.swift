@@ -4,7 +4,7 @@ import Network
 
 /// Where apps send their reports: the app says who it is and each side proves it holds the
 /// app's token, then an offer, the hub's answer, the reports it asked for, and its reply, one line
-/// of JSON each, over the local network.
+/// of JSON each, over the local network or an optional private Tailscale route.
 ///
 /// Thread safety: `listener` and `browser` are written once in `start()` and read only in `stop()`.
 final class HubListener: @unchecked Sendable {

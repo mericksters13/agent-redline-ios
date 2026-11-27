@@ -62,6 +62,7 @@ struct PhoneLinkTests {
         // Stands in for devicectl, noting each call; the phone answers only while it's awake.
         let awake = paths.root.appending(path: "awake")
         let calls = paths.root.appending(path: "calls")
+        let captured = paths.root.appending(path: "hub.json")
         let devicectl = paths.root.appending(path: "devicectl")
         try """
         #!/bin/sh
@@ -70,12 +71,13 @@ struct PhoneLinkTests {
         while [ $# -gt 0 ]; do
           [ "$1" = "--json-output" ] && output="$2"
           [ "$1" = "--destination" ] && noted="$command $2"
+          [ "$1" = "--source" ] && source="$2"
           shift
         done
         echo "$noted" >> '\(calls.path)'
         [ -f '\(awake.path)' ] || exit 1
         case "$command" in
-          "device copy") exit 0 ;;
+          "device copy") cp "$source" '\(captured.path)'; exit 0 ;;
           "device info") printf '{"result":{"apps":[{"bundleIdentifier":"\(app)"}]}}' > "$output" ;;
           *) exit 1 ;;
         esac
@@ -92,25 +94,28 @@ struct PhoneLinkTests {
         }
 
         try Data().write(to: awake)
-        link.update(hosts: ["192.168.1.2"], port: 47361, includingNewApps: true)
+        link.update(hosts: ["192.168.1.2"], remoteHost: "100.101.2.3", port: 47361, includingNewApps: true)
         #expect(try await state(of: hub) { $0.hasPrefix("Ready") } == "Ready for \(app)")
         // The address goes under the new name and, for a build from before the rename, the old one.
         let given = ["device copy " + HubMessage.addressPath, "device copy " + HubMessage.earlierAddressPath]
         try await waitForCalls(2)
         #expect(called() == given)
+        #expect(try HubMessage.decode(HubMessage.Address.self, from: Data(contentsOf: captured)).remoteHost
+                == "100.101.2.3")
         // The same address at the next discovery is written again, in case the app lost it.
-        link.update(hosts: ["192.168.1.2"], port: 47361, includingNewApps: true)
+        link.update(hosts: ["192.168.1.2"], remoteHost: "100.101.2.3", port: 47361, includingNewApps: true)
         try await waitForCalls(4)
         #expect(called() == given + given)
         // A phone that can't be reached then keeps the address it has, with no retries.
         try FileManager.default.removeItem(at: awake)
-        link.update(hosts: ["192.168.1.2"], port: 47361, includingNewApps: true)
+        link.update(hosts: ["192.168.1.2"], remoteHost: "100.101.2.3", port: 47361, includingNewApps: true)
         try await waitForCalls(6)
         try await Task.sleep(for: .milliseconds(300))
         #expect(called() == given + given + ["device copy " + HubMessage.addressPath, "device info"])
         #expect(try await state(of: hub) { _ in true } == "Ready for \(app)")
         // Without a discovery, nothing is written.
-        link.update(hosts: ["192.168.1.2"], port: 47361, includingNewApps: false)
+        link.update(hosts: ["192.168.1.2"], remoteHost: "100.101.2.3", port: 47361,
+                    includingNewApps: false)
         try await Task.sleep(for: .milliseconds(300))
         #expect(called().count == 6)
         hub.flushWrites()

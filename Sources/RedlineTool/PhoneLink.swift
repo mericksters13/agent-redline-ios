@@ -49,9 +49,9 @@ final class PhoneLink: @unchecked Sendable {
 
     /// Gives the address to every watched app that doesn't have it yet. `includingNewApps` looks
     /// again for apps that weren't installed, and gives it again to those that have it.
-    func update(hosts: [String], port: UInt16, includingNewApps: Bool) {
+    func update(hosts: [String], remoteHost: String? = nil, port: UInt16, includingNewApps: Bool) {
         queue.async {
-            let address = HubMessage.Address(device: self.phone.udid, hosts: hosts, port: port)
+            let address = HubMessage.Address(device: self.phone.udid, hosts: hosts, remoteHost: remoteHost, port: port)
             if address != self.address || includingNewApps {
                 self.address = address
                 self.missing = []

@@ -56,6 +56,9 @@ final class HubWindowModel {
     private(set) var agents: [AgentRow] = []
     /// Where apps reach the hub, as the header says it.
     private(set) var reach = "Starting"
+    var remoteHostText = ""
+    private(set) var remoteHostError: String?
+    private(set) var savingRemoteHost = false
     private let hub: Hub
     private var timer: Timer?
     /// The refresh under way; one at a time, cancelled when the panel closes.
@@ -67,6 +70,32 @@ final class HubWindowModel {
 
     init(hub: Hub) {
         self.hub = hub
+        remoteHostText = hub.remoteHost ?? ""
+    }
+
+    func saveRemoteHost() {
+        guard !savingRemoteHost else { return }
+        savingRemoteHost = true
+        let text = remoteHostText
+        let hub = hub
+        Task {
+            let result = await Self.saveRemoteHost(text, in: hub)
+            savingRemoteHost = false
+            if let message = result.error {
+                remoteHostError = message
+            } else {
+                let host = result.host
+                remoteHostText = host ?? ""
+                remoteHostError = nil
+                refresh()
+            }
+        }
+    }
+
+    @concurrent
+    private nonisolated static func saveRemoteHost(_ text: String, in hub: Hub) async -> (host: String?, error: String?) {
+        do { return (try hub.setRemoteHost(text), nil) }
+        catch { return (nil, error.localizedDescription) }
     }
 
     /// The hub's inbox, for the panel's Open inbox button.
@@ -159,10 +188,12 @@ final class HubWindowModel {
         if newReach != reach { reach = newReach }
     }
 
-    /// Where apps reach the hub, from its latest status: none once the Mac leaves its networks, so
-    /// the panel never shows an address apps can't use.
+    /// Where apps reach the hub, from its latest status.
     nonisolated static func reach(_ status: HubStatus) -> String {
-        guard let host = status.hosts.first else { return "Not on a network, so apps can't reach it" }
+        guard let host = status.hosts.first else {
+            if let remote = status.remoteHost { return "Remote hub at \(remote) · port \(status.port)" }
+            return "Not on a network, so apps can't reach it"
+        }
         return "Apps reach it at \(host) · port \(status.port)"
     }
 

@@ -307,6 +307,7 @@ struct ReportStoreTests {
         // An address left by an older hub has no token.
         try Data(#"{"device":"x","hosts":["mac.local"],"port":47361}"#.utf8).write(to: store.hubAddressFile)
         #expect(store.hubAddress()?.token == nil)
+        #expect(store.hubAddress()?.remoteHost == nil)
         // A simulator app's address says it doesn't upload.
         try Data(#"{"device":"S","hosts":["127.0.0.1"],"port":47361,"token":"t","uploads":false}"#.utf8).write(
             to: store.hubAddressFile

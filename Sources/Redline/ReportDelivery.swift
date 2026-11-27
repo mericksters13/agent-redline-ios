@@ -5,7 +5,8 @@ import Foundation
 ///
 /// Free of UIKit, so it is tested on the Mac.
 enum ReportDelivery {
-    /// Set once a report has reached the Mac's hub, and so iOS has allowed local network access.
+    /// Set once the app has reached the Mac on a local-only address. A remote connection does not
+    /// prove the local network permission prompt has been answered.
     static let hubReachedKey = "RedlineHubReached"
 
     /// How long to wait for the hub.
@@ -74,8 +75,10 @@ enum ReportDelivery {
         store.markDelivered(result.delivered)
         store.pruneDeliveredReports()
         store.recordDelivery(result.outcome)
-        // The hub answered, so iOS has allowed local network access.
-        if result.outcome != .unreachable { UserDefaults.standard.set(true, forKey: hubReachedKey) }
+        // A remote answer does not prove iOS has finished asking about local network access.
+        if result.outcome != .unreachable && address.remoteHost == nil {
+            UserDefaults.standard.set(true, forKey: hubReachedKey)
+        }
         return result.outcome
     }
 

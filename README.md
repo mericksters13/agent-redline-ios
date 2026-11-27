@@ -39,7 +39,7 @@ Redline has two parts:
 
 1. **Your session registers its bundle IDs.** Redline reads them from the app targets of the Xcode project, or XcodeGen `project.yml`, in the session's working directory. It accepts reports only for registered bundle IDs, and keeps them registered after the session closes.
 2. **Redline sets up the build.** It writes the Mac's address and a token to `hub.json` in the data container for the build's bundle ID. On an iPhone, it uses Xcode's device link, because a build can't find the Mac on its own.
-3. **You send a report.** Tap the floating button to enter annotate mode, then tap elements or draw around them, add notes and tap Send. On an iPhone, the build saves the report and sends it over the local network. On a simulator, Redline copies it out of the data container.
+3. **You send a report.** Tap the floating button to enter annotate mode, then tap elements or draw around them, add notes and tap Send. On an iPhone, the build saves the report and sends it to the Mac over the local network or an optional private Tailscale connection. On a simulator, Redline copies it out of the data container.
 4. **Redline delivers it to your session.** It files the report in its inbox, then sends it with each snapshot's path.
 
 Steps 2 and 3 on a device and on a simulator:
@@ -80,7 +80,15 @@ When a report goes through the Codex app, its snapshots arrive as attachments. C
 - A SwiftUI app target with a deployment target of iOS 18 or later.
 - An Xcode project or XcodeGen `project.yml` in your session's working directory. Redline reads the bundle IDs from it.
 - Claude Code, Codex, or both. Claude Code also needs the `claude` command installed and signed in (see [After installing](#after-installing)).
-- For an iPhone: paired with the Mac in Xcode, and on the Mac's local network.
+- For an iPhone: paired with the Mac in Xcode. By default, the phone and Mac must share a local network. The optional Tailscale route lets a paired phone send from another network.
+
+## Send from another network with Tailscale
+
+If Tailscale is already connected on the Mac and iPhone, open Redline's menu bar panel on the Mac. Enter the Mac's Tailscale IPv4 or IPv6 address, or its full MagicDNS name ending in `.ts.net`, under **Remote Hub Address**, then select **Save**. Leave the field empty and save to return to local-only delivery. Redline does not install or configure Tailscale.
+
+Redline must first give the app its `hub.json` over the existing Xcode device link. Pair the iPhone in Xcode and let Redline reach it after setting the address; an already paired phone receives the updated file when reachable. Keep the Mac awake with Redline running. When a remote address is set, the phone tries it before its local addresses. If neither path reaches the Mac, the report stays on the phone and Redline retries when the app returns to the foreground or you send again. The panel's phone state describes Xcode pairing reachability, which can differ from report delivery over Tailscale.
+
+The report protocol still uses raw TCP and does not encrypt report contents itself. The remote path relies on Tailscale's private tunnel for transport encryption; do not expose Redline's port through Funnel or a public endpoint. The paired app and hub still prove they hold their per-device, per-app token before a report is uploaded.
 
 ## Install on the Mac
 

@@ -1340,8 +1340,10 @@ final class DebugSession {
                 sourceFile: sourceFile,
                 patience: patience
             )
-            // The hub answered, so iOS has allowed local network access, even if this picker is gone.
-            if list != nil { UserDefaults.standard.set(true, forKey: ReportDelivery.hubReachedKey) }
+            // A remote answer does not prove iOS has finished asking about local network access.
+            if list != nil && address.remoteHost == nil {
+                UserDefaults.standard.set(true, forKey: ReportDelivery.hubReachedKey)
+            }
             guard !Task.isCancelled, mode == .destination else { return }
             guard let list else {
                 chatList = .unavailable

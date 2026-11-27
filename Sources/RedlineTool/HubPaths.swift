@@ -12,6 +12,7 @@ import Foundation
 /// - `hub/chats/<chat>.json`: the open chats, written by their MCP copies, hooks and waits
 /// - `hub/state.json`: which reports each phone and simulator app has already given
 /// - `hub/tokens.json`: the token each app on each phone was given; secret
+/// - `hub/remote-host.txt`: optional private Tailscale address provisioned to paired phone apps
 /// - `hub/started-chats.json`: the chats the hub started for the phone's "New chat" picks
 /// - `hub/projects.json`: the apps chats have worked on, which the hub keeps watching, with
 ///   `hub/projects.lock` held while a chat adds its apps
@@ -35,6 +36,7 @@ struct HubPaths: Sendable {
     var status: URL { hub.appending(path: "status.json") }
     var pid: URL { hub.appending(path: "hub.pid") }
     var log: URL { hub.appending(path: "hub.log") }
+    var remoteHost: URL { hub.appending(path: "remote-host.txt") }
     /// The token each app on each phone was given; secret, readable only by the user.
     var tokens: URL { hub.appending(path: "tokens.json") }
 

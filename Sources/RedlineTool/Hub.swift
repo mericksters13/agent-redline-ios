@@ -8,9 +8,8 @@ import SystemConfiguration
 
 /// Takes reports off paired phones and simulators and files them in the inbox.
 ///
-/// An app on a phone offers its reports over the local network and the hub copies them over Xcode's
-/// device link; simulator apps' folders are on the Mac, so the hub sees their reports as they're
-/// saved.
+/// An app on a phone offers its reports over the local network or an optional private route;
+/// simulator apps' folders are on the Mac, so the hub sees their reports as they're saved.
 ///
 /// Thread safety: everything that changes while the hub runs is in `state`, a `Mutex`, apart from
 /// `chatsWatchers`, which has its own. `simulators`, `listener`, `handoff`, `discovery` and
@@ -76,6 +75,8 @@ final class Hub: @unchecked Sendable {
         var links: [String: PhoneLink] = [:]
         var phoneStates: [String: HubStatus.Phone] = [:]
         var hosts: [String] = []
+        var remoteHost: String?
+        var isRunning = false
         /// Files with a write already queued on `writer`, which takes the newest state when it runs.
         var queuedWrites: Set<SavedFile> = []
         /// Reports being moved into the inbox, by source key and report ID, so a second copy of one
@@ -124,11 +125,36 @@ final class Hub: @unchecked Sendable {
             log($0)
         }
         let tokens = StoredFile.load([String: String].self, from: paths.tokens, decoder: HubPaths.decoder) { log($0) }
+        let remoteHost = (try? String(contentsOf: paths.remoteHost, encoding: .utf8))
+            .flatMap { try? RemoteHubAddress.parse($0) }
         state.withLock { state in
             state.sources = sources ?? [:]
             state.tokens = tokens ?? [:]
+            state.remoteHost = remoteHost
         }
     }
+
+    /// Saves the optional private route and gives paired phone apps the changed address.
+    /// Called off the main actor because the file write and phone discovery can block.
+    @discardableResult
+    func setRemoteHost(_ text: String) throws -> String? {
+        let host = try RemoteHubAddress.parse(text)
+        if let host {
+            try FileManager.default.createDirectory(at: paths.hub, withIntermediateDirectories: true)
+            try Data(host.utf8).write(to: paths.remoteHost, options: .atomic)
+        } else if FileManager.default.fileExists(atPath: paths.remoteHost.path) {
+            try FileManager.default.removeItem(at: paths.remoteHost)
+        }
+        let shouldDiscover = state.withLock { state -> Bool in
+            guard state.remoteHost != host else { return false }
+            state.remoteHost = host
+            return state.isRunning
+        }
+        if shouldDiscover { queue.async { self.discover(includingNewApps: false) } }
+        return host
+    }
+
+    var remoteHost: String? { state.withLock { $0.remoteHost } }
 
     // MARK: - Lifecycle
 
@@ -198,6 +224,7 @@ final class Hub: @unchecked Sendable {
             discover(includingNewApps: false)
         }
         network.start(queue: queue)
+        state.withLock { $0.isRunning = true }
         return true
     }
 
@@ -214,6 +241,7 @@ final class Hub: @unchecked Sendable {
         lifecycle.withLock {
             guard !isStopped else { return }
             isStopped = true
+            state.withLock { $0.isRunning = false }
             discovery?.cancel()
             chatsWatchers.withLock { watchers in
                 for watcher in watchers ?? [] { watcher.cancel() }
@@ -264,7 +292,10 @@ final class Hub: @unchecked Sendable {
     /// looks again for newly paired phones' apps and simulator apps installed since the last look.
     private func discover(includingNewApps: Bool) {
         let hosts = Self.addresses()
-        state.withLock { $0.hosts = hosts }
+        let remoteHost = state.withLock { state in
+            state.hosts = hosts
+            return state.remoteHost
+        }
         if includingNewApps { simulators?.rescan() }
         // Phones already known still get the new address when the paired list can't be read.
         let links: [PhoneLink]
@@ -277,12 +308,13 @@ final class Hub: @unchecked Sendable {
             links = state.withLock { Array($0.links.values) }
         }
         for link in links {
-            // Off every network, phones keep the address they have, which works again once the Mac
-            // is back on theirs; the new address follows as soon as the Mac has one.
-            if hosts.isEmpty {
+            // Without a local or configured remote route, phones keep their previous address.
+            // A remote route can be provisioned even when no local address is available.
+            if hosts.isEmpty && remoteHost == nil {
                 link.macDidGoOffline()
             } else {
-                link.update(hosts: hosts, port: HubListener.port, includingNewApps: includingNewApps)
+                link.update(hosts: hosts, remoteHost: remoteHost, port: HubListener.port,
+                            includingNewApps: includingNewApps)
             }
         }
         writeStatus()
@@ -795,6 +827,7 @@ final class Hub: @unchecked Sendable {
                 apps: state.currentApps,
                 fixedApps: fixedApps,
                 hosts: state.hosts,
+                remoteHost: state.remoteHost,
                 port: HubListener.port,
                 phones: state.phoneStates.values.sorted { $0.name < $1.name },
                 simulatorContainers: containers

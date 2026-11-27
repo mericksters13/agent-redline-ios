@@ -1,13 +1,14 @@
 #if REDLINE
 import CryptoKit
+import Darwin
 import Foundation
 import Network
 
-/// Sends this app's reports to the Mac's hub over the local network.
+/// Sends this app's reports to the Mac's hub over the local network or an optional private route.
 ///
 /// The hub leaves its address and a token in the app's folder over Xcode's device link, once; the
-/// token shows the hub that the reports come from a phone paired with that Mac. iOS asks once per
-/// app for local network access, the first time a report is sent.
+/// token shows the hub that the reports come from a phone paired with that Mac. iOS can ask once
+/// per app for local network access when a local address is used.
 ///
 /// One connection, one line of JSON per message:
 /// 1. The app says who it is (`Hello`), and the hub proves it holds the app's token
@@ -23,6 +24,8 @@ enum HubLink {
         /// This phone's UDID, which an app can't find out on its own.
         var device: String
         var hosts: [String]
+        /// Optional private Tailscale address left by a newer Mac hub.
+        var remoteHost: String? = nil
         var port: UInt16
         /// Shared by the hub and this app: only a Mac paired with the phone can leave it here.
         ///
@@ -37,6 +40,32 @@ enum HubLink {
         ///
         /// Older hubs leave `uploads` out; they always took uploads.
         var acceptsUploads: Bool { uploads ?? true }
+
+        /// A remote address is tried first so a phone away from the LAN does not wait through
+        /// every local address. Older hub.json files have no remote address.
+        var endpoints: [String] {
+            guard let remoteHost, Self.isPrivateTailscaleHost(remoteHost) else { return hosts }
+            return [remoteHost] + hosts.filter { $0 != remoteHost }
+        }
+
+        private static func isPrivateTailscaleHost(_ host: String) -> Bool {
+            let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+            let octets = parts.compactMap { UInt8($0) }
+            if parts.count == 4, octets.count == 4 {
+                return octets[0] == 100 && (64...127).contains(octets[1])
+            }
+            var ipv6 = in6_addr()
+            if inet_pton(AF_INET6, host, &ipv6) == 1 {
+                let bytes = withUnsafeBytes(of: ipv6) { Array($0) }
+                return bytes.starts(with: [0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0])
+            }
+            let labels = host.lowercased().split(separator: ".", omittingEmptySubsequences: false)
+            return labels.count >= 4 && labels.suffix(2) == ["ts", "net"]
+                && labels.allSatisfy { label in
+                    !label.isEmpty && label.first != "-" && label.last != "-"
+                        && label.utf8.allSatisfy { ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || $0 == 45 }
+                }
+        }
     }
 
     /// Step 1: the app's first line on every connection: which phone and app, so the hub knows
@@ -258,11 +287,11 @@ enum HubLink {
         -> ChatList?
     {
         guard let token = address.token, let port = NWEndpoint.Port(rawValue: address.port) else { return nil }
-        for host in address.hosts {
+        for host in address.endpoints {
             let line = Line(host: host, port: port)
             // Runs at the end of each pass, `continue` included, so a line that never opened is closed too.
             defer { line.close() }
-            guard await line.open(patience: patience) else {
+            guard await line.open(patience: host == address.remoteHost ? min(patience, 8) : patience) else {
                 Log.hubLink.info("Couldn't reach the hub at \(host, privacy: .private)")
                 continue
             }
@@ -351,11 +380,11 @@ enum HubLink {
         // name a folder outside the reports folder.
         let offered = Set(reports.map(\.id))
         var outcome = Outcome.unreachable
-        for host in address.hosts {
+        for host in address.endpoints {
             let line = Line(host: host, port: port)
             // Runs at the end of each pass, `continue` included, so a line that never opened is closed too.
             defer { line.close() }
-            guard await line.open(patience: patience) else {
+            guard await line.open(patience: host == address.remoteHost ? min(patience, 8) : patience) else {
                 Log.hubLink.info("Couldn't reach the hub at \(host, privacy: .private)")
                 continue
             }
