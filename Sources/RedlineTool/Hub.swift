@@ -8,7 +8,7 @@ import SystemConfiguration
 
 /// Takes reports off paired phones and simulators and files them in the inbox.
 ///
-/// An app on a phone offers its reports over the local network or an optional private route;
+/// An app on a phone offers its reports over the local network or over Tailscale;
 /// simulator apps' folders are on the Mac, so the hub sees their reports as they're saved.
 ///
 /// Thread safety: everything that changes while the hub runs is in `state`, a `Mutex`, apart from
@@ -75,8 +75,8 @@ final class Hub: @unchecked Sendable {
         var links: [String: PhoneLink] = [:]
         var phoneStates: [String: HubStatus.Phone] = [:]
         var hosts: [String] = []
+        /// The Mac's Tailscale address, while Tailscale is connected.
         var remoteHost: String?
-        var isRunning = false
         /// Files with a write already queued on `writer`, which takes the newest state when it runs.
         var queuedWrites: Set<SavedFile> = []
         /// Reports being moved into the inbox, by source key and report ID, so a second copy of one
@@ -125,36 +125,11 @@ final class Hub: @unchecked Sendable {
             log($0)
         }
         let tokens = StoredFile.load([String: String].self, from: paths.tokens, decoder: HubPaths.decoder) { log($0) }
-        let remoteHost = (try? String(contentsOf: paths.remoteHost, encoding: .utf8))
-            .flatMap { try? RemoteHubAddress.parse($0) }
         state.withLock { state in
             state.sources = sources ?? [:]
             state.tokens = tokens ?? [:]
-            state.remoteHost = remoteHost
         }
     }
-
-    /// Saves the optional private route and gives paired phone apps the changed address.
-    /// Called off the main actor because the file write and phone discovery can block.
-    @discardableResult
-    func setRemoteHost(_ text: String) throws -> String? {
-        let host = try RemoteHubAddress.parse(text)
-        if let host {
-            try FileManager.default.createDirectory(at: paths.hub, withIntermediateDirectories: true)
-            try Data(host.utf8).write(to: paths.remoteHost, options: .atomic)
-        } else if FileManager.default.fileExists(atPath: paths.remoteHost.path) {
-            try FileManager.default.removeItem(at: paths.remoteHost)
-        }
-        let shouldDiscover = state.withLock { state -> Bool in
-            guard state.remoteHost != host else { return false }
-            state.remoteHost = host
-            return state.isRunning
-        }
-        if shouldDiscover { queue.async { self.discover(includingNewApps: false) } }
-        return host
-    }
-
-    var remoteHost: String? { state.withLock { $0.remoteHost } }
 
     // MARK: - Lifecycle
 
@@ -196,7 +171,11 @@ final class Hub: @unchecked Sendable {
         simulators = SimulatorWatcher(hub: self)
         listener = HubListener(hub: self)
         let hosts = Self.addresses()
-        state.withLock { $0.hosts = hosts }
+        let remoteHost = Self.tailscaleAddress()
+        state.withLock { state in
+            state.hosts = hosts
+            state.remoteHost = remoteHost
+        }
 
         updateApps(isStarting: true)
         // Before anything else, so the menu bar app taking over from this hub finds the apps it was
@@ -218,13 +197,15 @@ final class Hub: @unchecked Sendable {
         timer.setEventHandler { [weak self] in self?.discover(includingNewApps: true) }
         timer.resume()
         discovery = timer
-        // A new Wi-Fi network or address means apps need the new address.
+        // A new Wi-Fi network or address, or Tailscale connecting, means apps need the new address.
         network.pathUpdateHandler = { [weak self] _ in
-            guard let self, Self.addresses() != state.withLock({ $0.hosts }) else { return }
+            guard let self else { return }
+            let now = (hosts: Self.addresses(), remoteHost: Self.tailscaleAddress())
+            let known = state.withLock { (hosts: $0.hosts, remoteHost: $0.remoteHost) }
+            guard now != known else { return }
             discover(includingNewApps: false)
         }
         network.start(queue: queue)
-        state.withLock { $0.isRunning = true }
         return true
     }
 
@@ -241,7 +222,6 @@ final class Hub: @unchecked Sendable {
         lifecycle.withLock {
             guard !isStopped else { return }
             isStopped = true
-            state.withLock { $0.isRunning = false }
             discovery?.cancel()
             chatsWatchers.withLock { watchers in
                 for watcher in watchers ?? [] { watcher.cancel() }
@@ -292,9 +272,10 @@ final class Hub: @unchecked Sendable {
     /// looks again for newly paired phones' apps and simulator apps installed since the last look.
     private func discover(includingNewApps: Bool) {
         let hosts = Self.addresses()
-        let remoteHost = state.withLock { state in
+        let remoteHost = Self.tailscaleAddress()
+        state.withLock { state in
             state.hosts = hosts
-            return state.remoteHost
+            state.remoteHost = remoteHost
         }
         if includingNewApps { simulators?.rescan() }
         // Phones already known still get the new address when the paired list can't be read.
@@ -308,8 +289,8 @@ final class Hub: @unchecked Sendable {
             links = state.withLock { Array($0.links.values) }
         }
         for link in links {
-            // Without a local or configured remote route, phones keep their previous address.
-            // A remote route can be provisioned even when no local address is available.
+            // Off every network, phones keep the address they have, which works again once the Mac
+            // is back on theirs. A Mac with only its Tailscale address still gives that.
             if hosts.isEmpty && remoteHost == nil {
                 link.macDidGoOffline()
             } else {
@@ -528,7 +509,7 @@ final class Hub: @unchecked Sendable {
     /// Files a report the hub asked for.
     ///
     /// Throws, after logging why, when it can't be filed.
-    func storeNow(_ upload: HubMessage.Upload, offeredIn offer: HubMessage.Offer) throws {
+    func storeNow(_ upload: HubMessage.Upload, offeredIn offer: HubMessage.Offer, viaTailscale: Bool = false) throws {
         let total = upload.files.values.reduce(0) { $0 + $1.count }
         guard Self.isSafeName(upload.id), upload.files.keys.allSatisfy(Self.isSafeName), total <= Self.largestReport,
             upload.files["report.json"] != nil
@@ -544,7 +525,8 @@ final class Hub: @unchecked Sendable {
             deviceName: phoneName(offer.device),
             bundleID: offer.bundleID,
             reportID: upload.id,
-            receivedAt: .now
+            receivedAt: .now,
+            viaTailscale: viaTailscale ? true : nil
         )
         try receive(source) { destination in
             try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
@@ -578,9 +560,13 @@ final class Hub: @unchecked Sendable {
     }
 
     /// `storeNow`, on the inbox queue.
-    func store(_ upload: HubMessage.Upload, offeredIn offer: HubMessage.Offer) async throws {
+    func store(_ upload: HubMessage.Upload, offeredIn offer: HubMessage.Offer, viaTailscale: Bool) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-            inbox.async { continuation.resume(with: Result { try self.storeNow(upload, offeredIn: offer) }) }
+            inbox.async {
+                continuation.resume(
+                    with: Result { try self.storeNow(upload, offeredIn: offer, viaTailscale: viaTailscale) }
+                )
+            }
         }
     }
 
@@ -663,6 +649,38 @@ final class Hub: @unchecked Sendable {
         }
         // The name the Mac answers to over Bonjour, as set in Sharing settings.
         if isOnNetwork, let name = SCDynamicStoreCopyLocalHostName(nil) as String? { found.append("\(name).local") }
+        return found
+    }
+
+    /// The Mac's Tailscale address, which a phone on the same tailnet reaches from any network.
+    ///
+    /// Nil while Tailscale isn't installed or isn't connected.
+    static func tailscaleAddress() -> String? {
+        RemoteHubAddress.tailscale(among: tunnelAddresses())
+    }
+
+    /// The addresses of the Mac's tunnel interfaces, which VPNs such as Tailscale make.
+    private static func tunnelAddresses() -> [RemoteHubAddress.InterfaceAddress] {
+        var found: [RemoteHubAddress.InterfaceAddress] = []
+        var list: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list) == 0, let first = list else { return [] }
+        defer { freeifaddrs(list) }
+        for pointer in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            let interface = pointer.pointee
+            let flags = Int32(interface.ifa_flags)
+            let name = String(cString: interface.ifa_name)
+            guard flags & IFF_UP != 0, flags & IFF_RUNNING != 0, name.hasPrefix("utun"),
+                let address = interface.ifa_addr,
+                [UInt8(AF_INET), UInt8(AF_INET6)].contains(address.pointee.sa_family)
+            else { continue }
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            guard
+                getnameinfo(address, socklen_t(address.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST)
+                    == 0
+            else { continue }
+            let text = String(decoding: host.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+            found.append(RemoteHubAddress.InterfaceAddress(interface: name, address: text))
+        }
         return found
     }
 

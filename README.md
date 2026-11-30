@@ -39,7 +39,7 @@ Redline has two parts:
 
 1. **Your session registers its bundle IDs.** Redline reads them from the app targets of the Xcode project, or XcodeGen `project.yml`, in the session's working directory. It accepts reports only for registered bundle IDs, and keeps them registered after the session closes.
 2. **Redline sets up the build.** It writes the Mac's address and a token to `hub.json` in the data container for the build's bundle ID. On an iPhone, it uses Xcode's device link, because a build can't find the Mac on its own.
-3. **You send a report.** Tap the floating button to enter annotate mode, then tap elements or draw around them, add notes and tap Send. On an iPhone, the build saves the report and sends it to the Mac over the local network or an optional private Tailscale connection. On a simulator, Redline copies it out of the data container.
+3. **You send a report.** Tap the floating button to enter annotate mode, then tap elements or draw around them, add notes and tap Send. On an iPhone, the build saves the report and sends it to the Mac over the local network, or over Tailscale when the Mac and the iPhone both have it. On a simulator, Redline copies it out of the data container.
 4. **Redline delivers it to your session.** It files the report in its inbox, then sends it with each snapshot's path.
 
 Steps 2 and 3 on a device and on a simulator:
@@ -80,15 +80,15 @@ When a report goes through the Codex app, its snapshots arrive as attachments. C
 - A SwiftUI app target with a deployment target of iOS 18 or later.
 - An Xcode project or XcodeGen `project.yml` in your session's working directory. Redline reads the bundle IDs from it.
 - Claude Code, Codex, or both. Claude Code also needs the `claude` command installed and signed in (see [After installing](#after-installing)).
-- For an iPhone: paired with the Mac in Xcode. By default, the phone and Mac must share a local network. The optional Tailscale route lets a paired phone send from another network.
+- For an iPhone: paired with the Mac in Xcode, and on the Mac's local network. With [Tailscale](#send-from-another-network-with-tailscale) on both, the iPhone can also send from another network.
 
 ## Send from another network with Tailscale
 
-If Tailscale is already connected on the Mac and iPhone, open Redline's menu bar panel on the Mac. Enter the Mac's Tailscale IPv4 or IPv6 address, or its full MagicDNS name ending in `.ts.net`, under **Remote Hub Address**, then select **Save**. Leave the field empty and save to return to local-only delivery. Redline does not install or configure Tailscale.
+Install Tailscale on the Mac and on the iPhone, and sign in to the same account on both. There is nothing to set in Redline: it finds the Mac's Tailscale address by itself and gives it to the build with the Mac's other addresses. The panel then says "Apps reach it at 192.168.1.24 and over Tailscale". Redline does not install or configure Tailscale.
 
-Redline must first give the app its `hub.json` over the existing Xcode device link. Pair the iPhone in Xcode and let Redline reach it after setting the address; an already paired phone receives the updated file when reachable. Keep the Mac awake with Redline running. When a remote address is set, the phone tries it before its local addresses. If neither path reaches the Mac, the report stays on the phone and Redline retries when the app returns to the foreground or you send again. The panel's phone state describes Xcode pairing reachability, which can differ from report delivery over Tailscale.
+Redline gives the build the address over Xcode's device link, so the iPhone must be near the Mac once after Tailscale connects: on the cable or on the same Wi-Fi. A build installed later also needs that once. Keep the Mac awake with Redline running. The build tries the Mac's local addresses and its Tailscale address at the same time and uses the first that answers, so a send takes no longer at home or away. If none answers, the report stays on the iPhone, and the build retries it on launch, on return to the foreground and with the next Send. A report that came over Tailscale says "over Tailscale" in the panel. Xcode's device link doesn't work over Tailscale, so the panel shows an iPhone that is away as "Away, sends over Tailscale" once a report has come that way, and a new build can't be installed on it until it is back.
 
-The report protocol still uses raw TCP and does not encrypt report contents itself. The remote path relies on Tailscale's private tunnel for transport encryption; do not expose Redline's port through Funnel or a public endpoint. The paired app and hub still prove they hold their per-device, per-app token before a report is uploaded.
+Redline's own connection isn't encrypted. Over Tailscale, Tailscale's tunnel encrypts it; don't open Redline's port with Tailscale Funnel or any other public address. The build and Redline still prove to each other that they hold the build's token before a report is sent.
 
 ## Install on the Mac
 
@@ -332,8 +332,8 @@ A report goes to the session you picked in Send to. With no pick, Redline uses t
 
 ## Privacy and security
 
-- **Local network only.** Redline has no cloud service and no account. An iPhone sends reports to your Mac over your local network, on TCP port 47361. On a simulator, Redline copies them out of the data container on the same Mac. To fill Send to, Redline sends the build the sessions that work on its bundle ID (titles, folder names and last activity) and the branch of its worktree.
-- **Plain TCP, with a token per iPhone and bundle ID.** The connection isn't encrypted, so others on your local network could read a report in transit. Redline generates a random token for each bundle ID on each iPhone and writes it to the data container over Xcode's device link, which only a Mac paired with that iPhone can use. Both sides prove they hold the token with an HMAC-SHA256 challenge-response, so the token itself never crosses the network. The build sends reports only to the Mac that set it up, and Redline rejects anything else. Tokens live in `~/Library/Application Support/Redline/hub/tokens.json`, with mode 0600.
+- **Local network, or your own Tailscale.** Redline has no cloud service and no account. An iPhone sends reports to your Mac over your local network, on TCP port 47361, or over [Tailscale](#send-from-another-network-with-tailscale) when both have it. On a simulator, Redline copies them out of the data container on the same Mac. To fill Send to, Redline sends the build the sessions that work on its bundle ID (titles, folder names and last activity) and the branch of its worktree.
+- **Plain TCP, with a token per iPhone and bundle ID.** The connection isn't encrypted, so others on your local network could read a report in transit; over Tailscale, its tunnel encrypts it. Redline generates a random token for each bundle ID on each iPhone and writes it to the data container over Xcode's device link, which only a Mac paired with that iPhone can use. Both sides prove they hold the token with an HMAC-SHA256 challenge-response, so the token itself never crosses the network. The build sends reports only to the Mac that set it up, and Redline rejects anything else. Tokens live in `~/Library/Application Support/Redline/hub/tokens.json`, with mode 0600.
 - **Internet use.** Redline itself goes online only to create a worktree for a new session: it asks your repository's origin for its main branch and fetches it. Agents it starts use the network as they normally do.
 - **Where reports are kept.** On the device, in the data container under `Library/Application Support/Redline`. The build keeps every report the Mac hasn't confirmed, plus the 20 newest confirmed ones. On the Mac, in `~/Library/Application Support/Redline/inbox`, never deleted automatically. A new Claude Code session also gets a copy of its report in its worktree's `.redline` folder, which git ignores.
 - **What your agent sees.** A delivered report enters the session's context like any other message. Snapshots show whatever was on screen, so don't annotate screens with personal data you don't want in a session.
@@ -377,7 +377,7 @@ In your project, remove the `.redline()` call and the package.
 Start with `redline status` and the menu bar panel. Both show each iPhone's state and the reports in the inbox. Redline logs to `~/Library/Application Support/Redline/hub/hub.log`.
 
 **The build shows "Saved on this iPhone. Couldn't reach the Mac".**
-The build couldn't connect to Redline: Redline isn't running, the Mac is asleep or on a different network from the iPhone, or the build's Local Network access is off (turn it on in Settings > Privacy & Security > Local Network). The report stays on the iPhone, and the build retries it on launch, on return to the foreground and with the next Send. `redline status` shows the addresses builds use to reach the Mac.
+The build couldn't connect to Redline: Redline isn't running, the Mac is asleep or on a different network from the iPhone without [Tailscale](#send-from-another-network-with-tailscale) connected on both, or the build's Local Network access is off (turn it on in Settings > Privacy & Security > Local Network). The report stays on the iPhone, and the build retries it on launch, on return to the foreground and with the next Send. `redline status` shows the addresses builds use to reach the Mac.
 
 **The panel shows an iPhone as Not reachable.**
 Redline couldn't reach the iPhone over Xcode's device link: it is asleep, out of range or on a different network. Wake it. Redline keeps retrying, and retries immediately when the iPhone wakes.

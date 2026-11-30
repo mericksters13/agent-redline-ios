@@ -28,7 +28,7 @@ The npm package doesn't include the demo. Clone the repository to get it.
 
 On a device, Redline finds a new install on its next scan, within 30 minutes. To scan now, click Quit in the menu bar panel and reopen `Redline.app`. The first report sent over the local network can trigger the iOS local network prompt; allow it for local delivery.
 
-To check delivery from another network, first run the Debug demo on an Xcode-paired iPhone and let Redline provision it. If Tailscale is already connected on the Mac and phone, save the Mac's Tailscale IP or full MagicDNS name in the menu bar panel's Remote Hub Address field. Keep the Mac awake with Redline running, turn off Wi-Fi on the phone, then send a short demo note to the intended Codex or Claude Code session. Check that the report arrives in that session and its build worktree. If the route is unavailable, the phone keeps the report and shows that it could not reach the Mac; turn Wi-Fi back on after the check.
+To check delivery from another network, connect Tailscale on the Mac and the iPhone with the same account. Run the Debug demo on the Xcode-paired iPhone while it is near the Mac, and wait until the menu bar panel says "and over Tailscale" and shows the iPhone as Ready. Keep the Mac awake with Redline running, turn off Wi-Fi on the iPhone, then send a short demo note. Check that the report arrives in the intended session, and that its row in the panel says "over Tailscale". If the Mac can't be reached, the iPhone keeps the report and says so; turn Wi-Fi back on after the check.
 
 ## What to try
 

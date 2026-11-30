@@ -4,7 +4,8 @@ import Darwin
 import Foundation
 import Network
 
-/// Sends this app's reports to the Mac's hub over the local network or an optional private route.
+/// Sends this app's reports to the Mac's hub over the local network, or over Tailscale when the Mac
+/// and the phone both have it.
 ///
 /// The hub leaves its address and a token in the app's folder over Xcode's device link, once; the
 /// token shows the hub that the reports come from a phone paired with that Mac. iOS can ask once
@@ -24,7 +25,8 @@ enum HubLink {
         /// This phone's UDID, which an app can't find out on its own.
         var device: String
         var hosts: [String]
-        /// Optional private Tailscale address left by a newer Mac hub.
+        /// The Mac's Tailscale address, left by a hub on a Mac with Tailscale connected. Missing
+        /// from addresses left by an older hub.
         var remoteHost: String? = nil
         var port: UInt16
         /// Shared by the hub and this app: only a Mac paired with the phone can leave it here.
@@ -41,30 +43,29 @@ enum HubLink {
         /// Older hubs leave `uploads` out; they always took uploads.
         var acceptsUploads: Bool { uploads ?? true }
 
-        /// A remote address is tried first so a phone away from the LAN does not wait through
-        /// every local address. Older hub.json files have no remote address.
-        var endpoints: [String] {
-            guard let remoteHost, Self.isPrivateTailscaleHost(remoteHost) else { return hosts }
-            return [remoteHost] + hosts.filter { $0 != remoteHost }
+        /// `remoteHost`, when it is an address Tailscale gives a device: 100.64.0.0/10 or
+        /// fd7a:115c:a1e0::/48. Anything else in the file is left unused.
+        var tailscaleHost: String? {
+            guard let remoteHost, Self.isTailscale(remoteHost) else { return nil }
+            return remoteHost
         }
 
-        private static func isPrivateTailscaleHost(_ host: String) -> Bool {
+        /// Every address the hub may answer at: its Tailscale address, then its local ones. The
+        /// app tries them all at the same time.
+        var endpoints: [String] {
+            guard let tailscaleHost else { return hosts }
+            return [tailscaleHost] + hosts.filter { $0 != tailscaleHost }
+        }
+
+        private static func isTailscale(_ host: String) -> Bool {
             let parts = host.split(separator: ".", omittingEmptySubsequences: false)
             let octets = parts.compactMap { UInt8($0) }
             if parts.count == 4, octets.count == 4 {
                 return octets[0] == 100 && (64...127).contains(octets[1])
             }
             var ipv6 = in6_addr()
-            if inet_pton(AF_INET6, host, &ipv6) == 1 {
-                let bytes = withUnsafeBytes(of: ipv6) { Array($0) }
-                return bytes.starts(with: [0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0])
-            }
-            let labels = host.lowercased().split(separator: ".", omittingEmptySubsequences: false)
-            return labels.count >= 4 && labels.suffix(2) == ["ts", "net"]
-                && labels.allSatisfy { label in
-                    !label.isEmpty && label.first != "-" && label.last != "-"
-                        && label.utf8.allSatisfy { ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || $0 == 45 }
-                }
+            guard inet_pton(AF_INET6, host, &ipv6) == 1 else { return false }
+            return withUnsafeBytes(of: ipv6) { Array($0) }.starts(with: [0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0])
         }
     }
 
@@ -242,7 +243,7 @@ enum HubLink {
     }
 
     /// How the opening of an exchange went.
-    private enum Greeting {
+    private enum Greeting: Sendable {
         /// The hub proved itself; the app's proof for its next line.
         case proven(String)
         /// The hub doesn't know this app, such as one set up by another Mac.
@@ -280,47 +281,111 @@ enum HubLink {
         return .proven(proof)
     }
 
+    /// One address's try at reaching the hub.
+    private struct Attempt: Sendable {
+        var host: String
+        var line: Line
+        /// Nil when nothing answered at the address.
+        var greeting: Greeting?
+    }
+
+    /// How reaching the hub at its addresses went.
+    private struct Reached: Sendable {
+        /// The open line to the hub and the app's proof for its next line. Nil when no address
+        /// proved to be the hub.
+        var hub: (line: Line, proof: String)?
+        /// How it went, when `hub` is nil.
+        var failure = Outcome.unreachable
+        /// Something answered at a local address, so iOS has allowed local network access. An
+        /// answer over Tailscale doesn't show that.
+        var answeredLocally = false
+    }
+
+    /// Tries every address of the hub at the same time and keeps the first that proves it is the
+    /// hub.
+    ///
+    /// A phone on the Mac's network gets its answer there, and a phone away from it gets its
+    /// answer over Tailscale. Neither waits for the other route's addresses to fail first. The
+    /// Tailscale address waits 8 seconds at most: only a local address can be held up by iOS
+    /// asking about local network access.
+    private static func reach(
+        _ address: Address,
+        bundleID: String,
+        token: String,
+        port: NWEndpoint.Port,
+        patience: TimeInterval
+    ) async -> Reached {
+        let tailscaleHost = address.tailscaleHost
+        return await withTaskGroup(of: Attempt.self) { group in
+            for host in address.endpoints {
+                group.addTask {
+                    let line = Line(host: host, port: port)
+                    guard await line.open(patience: host == tailscaleHost ? min(patience, 8) : patience) else {
+                        Log.hubLink.info("Couldn't reach the hub at \(host, privacy: .private)")
+                        line.close()
+                        return Attempt(host: host, line: line, greeting: nil)
+                    }
+                    // Something else may answer at an old address; the hub may be at another one.
+                    let greeting = await greet(line, device: address.device, bundleID: bundleID, token: token)
+                    if case .proven = greeting {} else { line.close() }
+                    return Attempt(host: host, line: line, greeting: greeting)
+                }
+            }
+            var reached = Reached()
+            for await attempt in group {
+                guard let greeting = attempt.greeting else { continue }
+                if attempt.host != tailscaleHost { reached.answeredLocally = true }
+                switch greeting {
+                case .proven(let proof):
+                    // The hub can answer at more than one address; the first is enough, and the
+                    // tries still under way end.
+                    if reached.hub == nil {
+                        reached.hub = (attempt.line, proof)
+                        group.cancelAll()
+                    } else {
+                        attempt.line.close()
+                    }
+                case .refused:
+                    reached.failure = .refused
+                case .notTheHub:
+                    if reached.failure == .unreachable { reached.failure = .interrupted }
+                }
+            }
+            return reached
+        }
+    }
+
     /// Asks the hub which chats a report from this app can go to.
     ///
-    /// Nil when the hub can't be reached or turns the question down.
+    /// `list` is nil when the hub can't be reached or turns the question down.
     static func requestChats(bundleID: String, address: Address, sourceFile: String?, patience: TimeInterval) async
-        -> ChatList?
+        -> (list: ChatList?, answeredLocally: Bool)
     {
-        guard let token = address.token, let port = NWEndpoint.Port(rawValue: address.port) else { return nil }
-        for host in address.endpoints {
-            let line = Line(host: host, port: port)
-            // Runs at the end of each pass, `continue` included, so a line that never opened is closed too.
-            defer { line.close() }
-            guard await line.open(patience: host == address.remoteHost ? min(patience, 8) : patience) else {
-                Log.hubLink.info("Couldn't reach the hub at \(host, privacy: .private)")
-                continue
-            }
-            // Something else may answer at an old address; the hub may be at the next one.
-            guard case .proven(let proof) = await greet(line, device: address.device, bundleID: bundleID, token: token)
-            else { continue }
-            let request: Data
-            do {
-                request = try encode(
-                    ChatsRequest(device: address.device, bundleID: bundleID, proof: proof, sourceFile: sourceFile)
-                )
-            } catch {
-                Log.hubLink.error("Couldn't write the chats request: \(error.localizedDescription, privacy: .public)")
-                return nil
-            }
-            guard await line.send(request), let data = await line.read() else { continue }
-            do {
-                let list = try decode(ChatList.self, from: data)
-                if let refused = list.refused {
-                    Log.hubLink.notice("The hub turned down the chats request: \(refused, privacy: .public)")
-                    return nil
-                }
-                return list
-            } catch {
-                Log.hubLink.error("Couldn't read the hub's chat list: \(error.localizedDescription, privacy: .public)")
-                continue
-            }
+        guard let token = address.token, let port = NWEndpoint.Port(rawValue: address.port) else { return (nil, false) }
+        let reached = await reach(address, bundleID: bundleID, token: token, port: port, patience: patience)
+        guard let (line, proof) = reached.hub else { return (nil, reached.answeredLocally) }
+        defer { line.close() }
+        let request: Data
+        do {
+            request = try encode(
+                ChatsRequest(device: address.device, bundleID: bundleID, proof: proof, sourceFile: sourceFile)
+            )
+        } catch {
+            Log.hubLink.error("Couldn't write the chats request: \(error.localizedDescription, privacy: .public)")
+            return (nil, reached.answeredLocally)
         }
-        return nil
+        guard await line.send(request), let data = await line.read() else { return (nil, reached.answeredLocally) }
+        do {
+            let list = try decode(ChatList.self, from: data)
+            if let refused = list.refused {
+                Log.hubLink.notice("The hub turned down the chats request: \(refused, privacy: .public)")
+                return (nil, reached.answeredLocally)
+            }
+            return (list, reached.answeredLocally)
+        } catch {
+            Log.hubLink.error("Couldn't read the hub's chat list: \(error.localizedDescription, privacy: .public)")
+            return (nil, reached.answeredLocally)
+        }
     }
 
     /// How an attempt to deliver went, kept so the phone can say why a report isn't on the Mac.
@@ -364,7 +429,8 @@ enum HubLink {
     /// Delivers the reports the Mac hasn't confirmed. `patience` is how long to wait for the
     /// connection, which includes iOS asking about local network access the first time.
     ///
-    /// Returns how it went and the reports the Mac now has. Runs off the main actor.
+    /// Returns how it went, the reports the Mac now has, and whether something answered at a
+    /// local address. Runs off the main actor.
     @concurrent
     static func deliver(
         _ reports: [OfferedReport],
@@ -372,87 +438,84 @@ enum HubLink {
         address: Address,
         files: @Sendable (_ reportID: String) -> [String: Data],
         patience: TimeInterval
-    ) async -> (outcome: Outcome, delivered: [String]) {
+    ) async -> (outcome: Outcome, delivered: [String], answeredLocally: Bool) {
         guard let token = address.token, let port = NWEndpoint.Port(rawValue: address.port) else {
-            return (.refused, [])
+            return (.refused, [], false)
         }
+        let reached = await reach(address, bundleID: bundleID, token: token, port: port, patience: patience)
+        guard let (line, proof) = reached.hub else { return (reached.failure, [], reached.answeredLocally) }
+        defer { line.close() }
+        let sent = await send(
+            reports,
+            on: line,
+            proof: proof,
+            device: address.device,
+            bundleID: bundleID,
+            files: files
+        )
+        return (sent.outcome, sent.delivered, reached.answeredLocally)
+    }
+
+    /// Steps 2 to 5 on a line whose hub has proven itself: the offer, the hub's answer, the
+    /// reports it wants and its reply.
+    private static func send(
+        _ reports: [OfferedReport],
+        on line: Line,
+        proof: String,
+        device: String,
+        bundleID: String,
+        files: @Sendable (_ reportID: String) -> [String: Data]
+    ) async -> (outcome: Outcome, delivered: [String]) {
         // Even the hub is only trusted with the reports it was offered: an ID it makes up could
         // name a folder outside the reports folder.
         let offered = Set(reports.map(\.id))
-        var outcome = Outcome.unreachable
-        for host in address.endpoints {
-            let line = Line(host: host, port: port)
-            // Runs at the end of each pass, `continue` included, so a line that never opened is closed too.
-            defer { line.close() }
-            guard await line.open(patience: host == address.remoteHost ? min(patience, 8) : patience) else {
-                Log.hubLink.info("Couldn't reach the hub at \(host, privacy: .private)")
-                continue
-            }
-            // Something else may answer at an old address; the hub may be at the next one.
-            let proof: String
-            switch await greet(line, device: address.device, bundleID: bundleID, token: token) {
-            case .proven(let made):
-                proof = made
-            case .refused:
-                outcome = .refused
-                continue
-            case .notTheHub:
-                outcome = .interrupted
-                continue
-            }
-            let offer: Data
+        let offer: Data
+        do {
+            offer = try encode(Offer(device: device, bundleID: bundleID, proof: proof, reports: reports))
+        } catch {
+            Log.hubLink.error("Couldn't write the offer: \(error.localizedDescription, privacy: .public)")
+            return (.interrupted, [])
+        }
+        guard await line.send(offer), let answerData = await line.read() else { return (.interrupted, []) }
+        let answer: Answer
+        do {
+            answer = try decode(Answer.self, from: answerData)
+        } catch {
+            Log.hubLink.error("Couldn't read the hub's answer: \(error.localizedDescription, privacy: .public)")
+            return (.interrupted, [])
+        }
+        var delivered = answer.delivered.filter(offered.contains)
+        if let refused = answer.refused {
+            Log.hubLink.notice("The hub turned down the reports: \(refused, privacy: .public)")
+            return (.refused, delivered)
+        }
+        guard !answer.wanted.isEmpty else { return (.delivered, delivered) }
+        guard Set(answer.wanted).isSubset(of: offered) else {
+            Log.hubLink.error("The hub asked for a report it wasn't offered")
+            return (.refused, delivered)
+        }
+        for id in answer.wanted {
+            let upload: Data
             do {
-                offer = try encode(Offer(device: address.device, bundleID: bundleID, proof: proof, reports: reports))
+                upload = try encode(Upload(id: id, files: files(id)))
             } catch {
-                Log.hubLink.error("Couldn't write the offer: \(error.localizedDescription, privacy: .public)")
-                return (.interrupted, [])
-            }
-            guard await line.send(offer), let answerData = await line.read() else {
-                outcome = .interrupted
-                continue
-            }
-            let answer: Answer
-            do {
-                answer = try decode(Answer.self, from: answerData)
-            } catch {
-                Log.hubLink.error("Couldn't read the hub's answer: \(error.localizedDescription, privacy: .public)")
-                outcome = .interrupted
-                continue
-            }
-            var delivered = answer.delivered.filter(offered.contains)
-            if let refused = answer.refused {
-                Log.hubLink.notice("The hub turned down the reports: \(refused, privacy: .public)")
-                return (.refused, delivered)
-            }
-            guard !answer.wanted.isEmpty else { return (.delivered, delivered) }
-            guard Set(answer.wanted).isSubset(of: offered) else {
-                Log.hubLink.error("The hub asked for a report it wasn't offered")
-                return (.refused, delivered)
-            }
-            for id in answer.wanted {
-                let upload: Data
-                do {
-                    upload = try encode(Upload(id: id, files: files(id)))
-                } catch {
-                    Log.hubLink.error(
-                        "Couldn't write report \(id, privacy: .public): \(error.localizedDescription, privacy: .public)"
-                    )
-                    return (.interrupted, delivered)
-                }
-                guard await line.send(upload) else { return (.interrupted, delivered) }
-            }
-            guard let replyData = await line.read() else { return (.interrupted, delivered) }
-            let reply: Reply
-            do {
-                reply = try decode(Reply.self, from: replyData)
-            } catch {
-                Log.hubLink.error("Couldn't read the hub's reply: \(error.localizedDescription, privacy: .public)")
+                Log.hubLink.error(
+                    "Couldn't write report \(id, privacy: .public): \(error.localizedDescription, privacy: .public)"
+                )
                 return (.interrupted, delivered)
             }
-            delivered += reply.delivered.filter(offered.contains)
-            return (offered.isSubset(of: Set(delivered)) ? .delivered : .interrupted, delivered)
+            guard await line.send(upload) else { return (.interrupted, delivered) }
         }
-        return (outcome, [])
+        guard let replyData = await line.read() else { return (.interrupted, delivered) }
+        let reply: Reply
+        do {
+            reply = try decode(Reply.self, from: replyData)
+        } catch {
+            Log.hubLink.error("Couldn't read the hub's reply: \(error.localizedDescription, privacy: .public)")
+            return (.interrupted, delivered)
+        }
+        delivered += reply.delivered.filter(offered.contains)
+        return (offered.isSubset(of: Set(delivered)) ? .delivered : .interrupted, delivered)
     }
 
     /// A connection that sends and reads whole lines.

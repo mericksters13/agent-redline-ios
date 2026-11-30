@@ -36,7 +36,6 @@ struct HubPaths: Sendable {
     var status: URL { hub.appending(path: "status.json") }
     var pid: URL { hub.appending(path: "hub.pid") }
     var log: URL { hub.appending(path: "hub.log") }
-    var remoteHost: URL { hub.appending(path: "remote-host.txt") }
     /// The token each app on each phone was given; secret, readable only by the user.
     var tokens: URL { hub.appending(path: "tokens.json") }
 

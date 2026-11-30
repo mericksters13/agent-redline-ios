@@ -5,8 +5,8 @@ import Foundation
 ///
 /// Free of UIKit, so it is tested on the Mac.
 enum ReportDelivery {
-    /// Set once the app has reached the Mac on a local-only address. A remote connection does not
-    /// prove the local network permission prompt has been answered.
+    /// Set once something has answered at one of the Mac's local addresses, and so iOS has allowed
+    /// local network access. An answer over Tailscale doesn't show that.
     static let hubReachedKey = "RedlineHubReached"
 
     /// How long to wait for the hub.
@@ -75,10 +75,7 @@ enum ReportDelivery {
         store.markDelivered(result.delivered)
         store.pruneDeliveredReports()
         store.recordDelivery(result.outcome)
-        // A remote answer does not prove iOS has finished asking about local network access.
-        if result.outcome != .unreachable && address.remoteHost == nil {
-            UserDefaults.standard.set(true, forKey: hubReachedKey)
-        }
+        if result.answeredLocally { UserDefaults.standard.set(true, forKey: hubReachedKey) }
         return result.outcome
     }
 
@@ -99,11 +96,21 @@ enum ReportDelivery {
     }
 
     /// What the toast after Send says, so a report that didn't reach the Mac says why.
-    static func toast(for outcome: HubLink.Outcome?, notes: String, to destination: String? = nil) -> String {
+    ///
+    /// `hasTailscale` is whether the Mac left its Tailscale address, so both routes were tried.
+    static func toast(
+        for outcome: HubLink.Outcome?,
+        notes: String,
+        to destination: String? = nil,
+        hasTailscale: Bool = false
+    ) -> String {
         switch outcome {
         case .delivered: "Sent \(notes) to \(destination ?? "the Mac")"
         case .noHub, nil: "Saved \(notes) on this iPhone"
-        case .unreachable: "Saved on this iPhone. Couldn't reach the Mac"
+        case .unreachable:
+            hasTailscale
+                ? "Saved on this iPhone. Couldn't reach the Mac on Wi-Fi or Tailscale"
+                : "Saved on this iPhone. Couldn't reach the Mac"
         case .refused: "Saved on this iPhone. The Mac didn't accept it"
         case .interrupted: "Saved on this iPhone. Sending to the Mac stopped"
         }

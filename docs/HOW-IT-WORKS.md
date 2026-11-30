@@ -16,13 +16,13 @@ Redline reads bundle IDs from the app targets of the Xcode projects in a chat's 
 **iPhone.** Redline writes `hub.json` into each app's data container over Xcode's device link (`devicectl device copy to`). The file holds:
 
 - the Mac's IPv4 addresses on Wi-Fi and Ethernet (not VPN links), its `.local` name and port 47361
-- an optional private Tailscale IP or full MagicDNS name, set in the Mac app's Remote Hub Address field
+- the Mac's Tailscale address, while Tailscale is connected on the Mac
 - the phone's ID, which an app can't find out on its own
 - a token for that phone and app
 
 Redline looks for paired phones and the apps installed on them when it starts, when the set of apps it takes reports for changes, and every 30 minutes. At each look it writes the file again, in case an app was reinstalled. It also writes it again when the Mac's address changes. An app installed on a phone after the last look waits for the next one.
 
-The remote field is absent in older `hub.json` files. When present, the app tries it first, then the local addresses. Only Tailscale's private IP ranges and full `.ts.net` MagicDNS names are accepted for that field. Redline must reach the phone once through Xcode's device link to provision or change it. The Mac must be awake and running Redline, and Tailscale must already be connected on both devices. An unreachable route leaves reports on the phone to be offered again on activation or Send. The Mac panel's phone state refers to the Xcode device link, so it may say Not reachable while a previously provisioned phone still sends a report over Tailscale.
+Redline finds the Tailscale address among the Mac's own network interfaces: the tunnel that holds an address in Tailscale's IPv6 range (`fd7a:115c:a1e0::/48`), and that tunnel's address in `100.64.0.0/10`. Nothing is entered, and without Tailscale the file has no such address. The app uses it only when it is in one of those two ranges. Redline must reach the phone once through Xcode's device link after Tailscale connects, to leave the address; the device link itself doesn't work over Tailscale. The Mac must be awake and running Redline, and Tailscale must be connected on both devices.
 
 A phone that can't be reached is tried again after 30 seconds, then after waits that double up to 5 minutes. When a phone announces on the network that it woke, Redline tries again at once.
 
@@ -30,7 +30,7 @@ A phone that can't be reached is tried again after 30 seconds, then after waits 
 
 ## How a report reaches the Mac
 
-The app sends every report the Mac hasn't confirmed when it launches, each time it comes back to the foreground, and with each Send. On an iPhone, one connection carries them, one line of JSON per message:
+The app sends every report the Mac hasn't confirmed when it launches, each time it comes back to the foreground, and with each Send. On an iPhone, it tries every address in `hub.json` at the same time and keeps the first connection whose far end proves it is the hub. So a phone on the Mac's network doesn't wait for the Tailscale address, and a phone away from it doesn't wait for the local ones. That connection carries the reports, one line of JSON per message:
 
 1. The app says who it is, and Redline proves it holds the app's token.
 2. The app offers its reports, with its own proof.
@@ -38,7 +38,7 @@ The app sends every report the Mac hasn't confirmed when it launches, each time 
 4. The app sends each wanted report's files.
 5. Redline confirms what it now has.
 
-Each proof is an HMAC of both sides' random values for that connection, keyed with the token. So the token never crosses the network, and a proof can't be used again. Redline's raw TCP connection is not encrypted. On the optional remote route, Tailscale's private tunnel provides transport encryption; on the local route, report files cross the network as they are. Do not expose the listener through Funnel or a public endpoint.
+Each proof is an HMAC of both sides' random values for that connection, keyed with the token. So the token never crosses the network, and a proof can't be used again. Redline's own connection isn't encrypted: over the local network the report files cross as they are, and over Tailscale its tunnel encrypts them. Don't open the port with Tailscale Funnel or any other public address.
 
 ## How a chat is chosen
 

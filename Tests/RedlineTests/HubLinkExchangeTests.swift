@@ -24,19 +24,48 @@ struct HubLinkExchangeTests {
         HubLink.Address(device: "D", hosts: ["127.0.0.1"], port: port, token: "t")
     }
 
-    @Test func onlyPrivateRemoteAddressesAreUsedBeforeLocalHosts() {
+    @Test func onlyATailscaleAddressIsTriedBesideTheLocalOnes() {
         var address = address(port: 1)
         #expect(address.endpoints == ["127.0.0.1"])
+        #expect(address.tailscaleHost == nil)
         address.remoteHost = "100.101.2.3"
         #expect(address.endpoints == ["100.101.2.3", "127.0.0.1"])
+        #expect(address.tailscaleHost == "100.101.2.3")
         address.remoteHost = "fd7a:115c:a1e0::1"
         #expect(address.endpoints.first == "fd7a:115c:a1e0::1")
-        address.remoteHost = "mac.tailnet.ts.net"
-        #expect(address.endpoints.first == "mac.tailnet.ts.net")
-        address.remoteHost = "example.com"
-        #expect(address.endpoints == ["127.0.0.1"])
-        address.remoteHost = "8.8.8.8"
-        #expect(address.endpoints == ["127.0.0.1"])
+        for other in ["mac.tailnet.ts.net", "example.com", "8.8.8.8", "100.128.0.1"] {
+            address.remoteHost = other
+            #expect(address.endpoints == ["127.0.0.1"])
+            #expect(address.tailscaleHost == nil)
+        }
+    }
+
+    @Test func aPhoneOnTheMacsNetworkDoesNotWaitForTheTailscaleAddress() async throws {
+        defer { try? FileManager.default.removeItem(at: store.root) }
+        let id = try fileReport()
+        let hub = try ScriptedHub(script: [
+            #"{"delivered":[],"want":["\#(id)"]}"#,
+            #"{"delivered":["\#(id)"]}"#,
+        ])
+        defer { hub.stop() }
+        var address = address(port: try #require(await hub.start()))
+        // Nothing answers there: the phone's Tailscale is off.
+        address.remoteHost = "100.101.2.3"
+        let clock = ContinuousClock()
+        let start = clock.now
+        let result = await HubLink.deliver(
+            store.undeliveredReports(),
+            bundleID: "com.example.app",
+            address: address,
+            files: { store.reportFiles($0) },
+            patience: 8
+        )
+        #expect(result.outcome == .delivered)
+        #expect(result.delivered == [id])
+        // The local address answered, which is what shows iOS allowed local network access.
+        #expect(result.answeredLocally)
+        // Every address is tried at the same time, so the one that doesn't answer costs no wait.
+        #expect(clock.now - start < .seconds(4))
     }
 
     @Test func aFailedRemoteRouteFallsBackAndQueuedReportCanBeRetried() async throws {
@@ -181,6 +210,7 @@ struct HubLinkExchangeTests {
             patience: 0.5
         )
         #expect(result.outcome == .unreachable)
+        #expect(!result.answeredLocally)
         #expect(clock.now - start < .seconds(10))
     }
 
@@ -197,7 +227,7 @@ struct HubLinkExchangeTests {
         let clock = ContinuousClock()
         let start = clock.now
         request.cancel()
-        #expect(await request.value == nil)
+        #expect(await request.value.list == nil)
         #expect(clock.now - start < .seconds(10))
     }
 }

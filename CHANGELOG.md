@@ -4,6 +4,14 @@ Notable changes to Redline. The format follows [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+### Added
+
+- An iPhone can send reports from another network, such as cellular, when Tailscale is connected on the Mac and the iPhone. There is nothing to set in Redline: it finds the Mac's Tailscale address by itself and gives it to the build over Xcode's device link, so the iPhone must be near the Mac once after Tailscale connects. The panel says "over Tailscale" where apps reach the Mac and on each report that came that way, and shows an iPhone that is away as "Away, sends over Tailscale". A report that can't reach the Mac either way stays on the iPhone, as before.
+
+### Changed
+
+- A build tries all of the Mac's addresses at the same time and uses the first that answers. Until now it tried them one after another, so an address that didn't answer held up the next one.
+
 ## [0.1.9] - 2026-10-14
 
 ### Changed

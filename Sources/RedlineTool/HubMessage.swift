@@ -13,7 +13,7 @@ enum HubMessage {
         /// The phone's UDID, which an app can't find out on its own.
         var device: String
         var hosts: [String]
-        /// Optional private Tailscale address. Absent in older hub.json files.
+        /// The Mac's Tailscale address, while Tailscale is connected. Absent in older hub.json files.
         var remoteHost: String? = nil
         var port: UInt16
         /// Shared by the hub and the app the address was given to.

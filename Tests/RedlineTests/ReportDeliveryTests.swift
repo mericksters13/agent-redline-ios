@@ -89,6 +89,14 @@ struct ReportDeliveryTests {
         #expect(
             ReportDelivery.toast(for: .unreachable, notes: "1 note") == "Saved on this iPhone. Couldn't reach the Mac"
         )
+        // The Mac left its Tailscale address, so both routes were tried.
+        #expect(
+            ReportDelivery.toast(for: .unreachable, notes: "1 note", hasTailscale: true)
+                == "Saved on this iPhone. Couldn't reach the Mac on Wi-Fi or Tailscale"
+        )
+        #expect(
+            ReportDelivery.toast(for: .delivered, notes: "1 note", hasTailscale: true) == "Sent 1 note to the Mac"
+        )
         #expect(
             ReportDelivery.toast(for: .refused, notes: "1 note") == "Saved on this iPhone. The Mac didn't accept it"
         )

@@ -1334,16 +1334,15 @@ final class DebugSession {
         let patience = ReportDelivery.patience
         let sourceFile = sourceFile
         chatsRequest = Task {
-            let list = await HubLink.requestChats(
+            let (list, answeredLocally) = await HubLink.requestChats(
                 bundleID: bundleID,
                 address: address,
                 sourceFile: sourceFile,
                 patience: patience
             )
-            // A remote answer does not prove iOS has finished asking about local network access.
-            if list != nil && address.remoteHost == nil {
-                UserDefaults.standard.set(true, forKey: ReportDelivery.hubReachedKey)
-            }
+            // Something answered at a local address, so iOS has allowed local network access, even if
+            // this picker is gone.
+            if answeredLocally { UserDefaults.standard.set(true, forKey: ReportDelivery.hubReachedKey) }
             guard !Task.isCancelled, mode == .destination else { return }
             guard let list else {
                 chatList = .unavailable
@@ -1497,7 +1496,17 @@ final class DebugSession {
                     store: store,
                     logger: logger
                 )
-                show(Toast(message: ReportDelivery.toast(for: outcome, notes: notes, to: destination?.title)))
+                refreshHubAddress()
+                show(
+                    Toast(
+                        message: ReportDelivery.toast(
+                            for: outcome,
+                            notes: notes,
+                            to: destination?.title,
+                            hasTailscale: hubAddress?.tailscaleHost != nil
+                        )
+                    )
+                )
             } catch let tooLarge as ReportStore.TooLarge {
                 logger.error(
                     "The report is \(tooLarge.bytes) bytes, over the \(ReportStore.largestReport) the Mac takes"

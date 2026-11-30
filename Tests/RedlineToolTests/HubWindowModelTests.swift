@@ -83,7 +83,7 @@ struct HubWindowModelTests {
             _ = try report("20261004-09\(minute)000", at: quiet.addingTimeInterval(TimeInterval(60 * (minute + 1))))
         }
 
-        let (rows, lastReport) = HubWindowModel.readReports(paths: paths, limit: 2)
+        let (rows, lastReport, _) = HubWindowModel.readReports(paths: paths, limit: 2)
         #expect(rows.count == 2)
         #expect(!rows.contains { $0.device == "Quiet iPhone" })
         #expect(lastReport["00000000-0000000000000002"] == quiet)
@@ -292,9 +292,28 @@ struct HubWindowModelTests {
             simulatorContainers: 0
         )
         #expect(HubWindowModel.reach(status) == "Apps reach it at 192.168.1.20 · port 8765")
-        // The Mac left its network: the old address is gone.
+        // Tailscale is connected: phones away from the Mac's network reach it too.
+        status.remoteHost = "100.101.2.3"
+        #expect(HubWindowModel.reach(status) == "Apps reach it at 192.168.1.20 and over Tailscale")
         status.hosts = []
+        #expect(HubWindowModel.reach(status) == "Apps reach it over Tailscale")
+        // The Mac left its network: the old address is gone.
+        status.remoteHost = nil
         #expect(HubWindowModel.reach(status) == "Not on a network, so apps can't reach it")
+    }
+
+    @Test func aPhoneAwayFromTheMacThatSendsOverTailscaleIsNotShownAsUnableToSend() {
+        func phone(_ state: PhoneState?) -> HubStatus.Phone {
+            HubStatus.Phone(name: "P", udid: "U", state: state?.description ?? "", phoneState: state)
+        }
+        let away = phone(.unreachable(retryInSeconds: 30))
+        #expect(HubWindowModel.isAwayOnTailscale(away, lastReportOverTailscale: true))
+        // Its last report came over the local network: Xcode's link not reaching it is all there is to say.
+        #expect(!HubWindowModel.isAwayOnTailscale(away, lastReportOverTailscale: false))
+        // A phone the link reaches is ready, whichever way its last report came.
+        #expect(!HubWindowModel.isAwayOnTailscale(phone(.ready(apps: ["a"])), lastReportOverTailscale: true))
+        #expect(!HubWindowModel.isAwayOnTailscale(phone(.noWatchedApps), lastReportOverTailscale: true))
+        #expect(!HubWindowModel.isAwayOnTailscale(phone(nil), lastReportOverTailscale: true))
     }
 
     @Test func phonesSayWhyTheyCantTakeReports() {
