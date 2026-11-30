@@ -25,8 +25,9 @@ enum HubLink {
         /// This phone's UDID, which an app can't find out on its own.
         var device: String
         var hosts: [String]
-        /// The Mac's Tailscale address, left by a hub on a Mac with Tailscale connected. Missing
-        /// from addresses left by an older hub.
+        /// The Mac's Tailscale address, left by a hub on a Mac with Tailscale connected.
+        ///
+        /// Missing from addresses left by an older hub.
         var remoteHost: String? = nil
         var port: UInt16
         /// Shared by the hub and this app: only a Mac paired with the phone can leave it here.
@@ -43,15 +44,18 @@ enum HubLink {
         /// Older hubs leave `uploads` out; they always took uploads.
         var acceptsUploads: Bool { uploads ?? true }
 
-        /// `remoteHost`, when it is an address Tailscale gives a device: 100.64.0.0/10 or
-        /// fd7a:115c:a1e0::/48. Anything else in the file is left unused.
+        /// `remoteHost`, when it is an address Tailscale gives a device.
+        ///
+        /// Those are in 100.64.0.0/10 or fd7a:115c:a1e0::/48. Anything else in the file is left
+        /// unused.
         var tailscaleHost: String? {
             guard let remoteHost, Self.isTailscale(remoteHost) else { return nil }
             return remoteHost
         }
 
-        /// Every address the hub may answer at: its Tailscale address, then its local ones. The
-        /// app tries them all at the same time.
+        /// Every address the hub may answer at: its Tailscale address, then its local ones.
+        ///
+        /// The app tries them all at the same time.
         var endpoints: [String] {
             guard let tailscaleHost else { return hosts }
             return [tailscaleHost] + hosts.filter { $0 != tailscaleHost }
@@ -291,13 +295,15 @@ enum HubLink {
 
     /// How reaching the hub at its addresses went.
     private struct Reached: Sendable {
-        /// The open line to the hub and the app's proof for its next line. Nil when no address
-        /// proved to be the hub.
+        /// The open line to the hub and the app's proof for its next line.
+        ///
+        /// Nil when no address proved to be the hub.
         var hub: (line: Line, proof: String)?
         /// How it went, when `hub` is nil.
         var failure = Outcome.unreachable
-        /// Something answered at a local address, so iOS has allowed local network access. An
-        /// answer over Tailscale doesn't show that.
+        /// Something answered at a local address, so iOS has allowed local network access.
+        ///
+        /// An answer over Tailscale doesn't show that.
         var answeredLocally = false
     }
 

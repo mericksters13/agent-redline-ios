@@ -294,8 +294,12 @@ final class Hub: @unchecked Sendable {
             if hosts.isEmpty && remoteHost == nil {
                 link.macDidGoOffline()
             } else {
-                link.update(hosts: hosts, remoteHost: remoteHost, port: HubListener.port,
-                            includingNewApps: includingNewApps)
+                link.update(
+                    hosts: hosts,
+                    remoteHost: remoteHost,
+                    port: HubListener.port,
+                    includingNewApps: includingNewApps
+                )
             }
         }
         writeStatus()
@@ -675,7 +679,15 @@ final class Hub: @unchecked Sendable {
             else { continue }
             var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
             guard
-                getnameinfo(address, socklen_t(address.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST)
+                getnameinfo(
+                    address,
+                    socklen_t(address.pointee.sa_len),
+                    &host,
+                    socklen_t(host.count),
+                    nil,
+                    0,
+                    NI_NUMERICHOST
+                )
                     == 0
             else { continue }
             let text = String(decoding: host.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)

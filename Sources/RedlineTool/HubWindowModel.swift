@@ -167,12 +167,14 @@ final class HubWindowModel {
         if newReach != reach { reach = newReach }
     }
 
-    /// Where apps reach the hub, from its latest status: none once the Mac leaves its networks, so
-    /// the panel never shows an address apps can't use. With Tailscale connected, it says so in
-    /// place of the port, which never changes.
+    /// Where apps reach the hub, from its latest status.
+    ///
+    /// None once the Mac leaves its networks, so the panel never shows an address apps can't use.
+    /// With Tailscale connected, it says so in place of the port, which never changes.
     nonisolated static func reach(_ status: HubStatus) -> String {
         guard let host = status.hosts.first else {
-            return status.remoteHost == nil ? "Not on a network, so apps can't reach it" : "Apps reach it over Tailscale"
+            return status.remoteHost == nil
+                ? "Not on a network, so apps can't reach it" : "Apps reach it over Tailscale"
         }
         guard status.remoteHost != nil else { return "Apps reach it at \(host) · port \(status.port)" }
         return "Apps reach it at \(host) and over Tailscale"

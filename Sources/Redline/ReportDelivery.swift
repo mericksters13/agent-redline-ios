@@ -5,8 +5,9 @@ import Foundation
 ///
 /// Free of UIKit, so it is tested on the Mac.
 enum ReportDelivery {
-    /// Set once something has answered at one of the Mac's local addresses, and so iOS has allowed
-    /// local network access. An answer over Tailscale doesn't show that.
+    /// Set once something has answered at one of the Mac's local addresses.
+    ///
+    /// iOS has then allowed local network access. An answer over Tailscale doesn't show that.
     static let hubReachedKey = "RedlineHubReached"
 
     /// How long to wait for the hub.

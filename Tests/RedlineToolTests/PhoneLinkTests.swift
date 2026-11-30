@@ -100,8 +100,10 @@ struct PhoneLinkTests {
         let given = ["device copy " + HubMessage.addressPath, "device copy " + HubMessage.earlierAddressPath]
         try await waitForCalls(2)
         #expect(called() == given)
-        #expect(try HubMessage.decode(HubMessage.Address.self, from: Data(contentsOf: captured)).remoteHost
-                == "100.101.2.3")
+        #expect(
+            try HubMessage.decode(HubMessage.Address.self, from: Data(contentsOf: captured)).remoteHost
+                == "100.101.2.3"
+        )
         // The same address at the next discovery is written again, in case the app lost it.
         link.update(hosts: ["192.168.1.2"], remoteHost: "100.101.2.3", port: 47361, includingNewApps: true)
         try await waitForCalls(4)
@@ -114,8 +116,12 @@ struct PhoneLinkTests {
         #expect(called() == given + given + ["device copy " + HubMessage.addressPath, "device info"])
         #expect(try await state(of: hub) { _ in true } == "Ready for \(app)")
         // Without a discovery, nothing is written.
-        link.update(hosts: ["192.168.1.2"], remoteHost: "100.101.2.3", port: 47361,
-                    includingNewApps: false)
+        link.update(
+            hosts: ["192.168.1.2"],
+            remoteHost: "100.101.2.3",
+            port: 47361,
+            includingNewApps: false
+        )
         try await Task.sleep(for: .milliseconds(300))
         #expect(called().count == 6)
         hub.flushWrites()

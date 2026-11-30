@@ -34,8 +34,9 @@ enum RemoteHubAddress {
         return isTailscaleIPv6(host)
     }
 
-    /// `isTailscale` for an address's 4 or 16 bytes, such as a connection's far end. An IPv4
-    /// address written as IPv6 (::ffff:100.64.0.1) counts as the IPv4 address it is.
+    /// `isTailscale` for an address's 4 or 16 bytes, such as a connection's far end.
+    ///
+    /// An IPv4 address written as IPv6 (::ffff:100.64.0.1) counts as the IPv4 address it is.
     static func isTailscale(_ bytes: [UInt8]) -> Bool {
         switch bytes.count {
         case 4:

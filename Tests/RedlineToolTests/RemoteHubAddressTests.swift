@@ -30,7 +30,9 @@ struct RemoteHubAddressTests {
         let ethernet = [address("en0", "100.101.2.3"), address("en0", "fd7a:115c:a1e0::1")]
         #expect(RemoteHubAddress.tailscale(among: ethernet) == nil)
         // Another VPN's address is never given for a Tailscale tunnel next to it.
-        let both = [address("utun2", "100.64.0.9"), address("utun4", "fd7a:115c:a1e0::1"), address("utun4", "10.0.0.2")]
+        let both = [
+            address("utun2", "100.64.0.9"), address("utun4", "fd7a:115c:a1e0::1"), address("utun4", "10.0.0.2"),
+        ]
         #expect(RemoteHubAddress.tailscale(among: both) == "fd7a:115c:a1e0::1")
     }
 
@@ -49,7 +51,9 @@ struct RemoteHubAddressTests {
         // A connection's far end, as its bytes.
         #expect(RemoteHubAddress.isTailscale([100, 101, 2, 3]))
         #expect(!RemoteHubAddress.isTailscale([192, 168, 1, 2]))
-        #expect(RemoteHubAddress.isTailscale([0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0] + Array(repeating: 0, count: 9) + [1]))
+        #expect(
+            RemoteHubAddress.isTailscale([0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0] + Array(repeating: 0, count: 9) + [1])
+        )
         // An IPv4 address written as IPv6.
         let mapped: [UInt8] = Array(repeating: 0, count: 10) + [0xff, 0xff]
         #expect(RemoteHubAddress.isTailscale(mapped + [100, 101, 2, 3]))
