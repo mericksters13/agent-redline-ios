@@ -65,7 +65,11 @@ struct SceneHook: UIViewRepresentable {
         override func didMoveToWindow() {
             super.didMoveToWindow()
             guard let window, !(window is OverlayWindow), let scene = window.windowScene else { return }
+            #if REDLINE_DEBUG
             DebugSession.shared.install(in: scene, sourceFile: sourceFile)
+            #else
+            TestFlightGate.installWhenAllowed(in: scene, sourceFile: sourceFile)
+            #endif
         }
     }
 }

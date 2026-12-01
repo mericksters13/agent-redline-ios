@@ -1279,7 +1279,7 @@ final class DebugSession {
 
     // MARK: - Where reports go
 
-    private func refreshHubAddress() {
+    func refreshHubAddress() {
         let address = store.hubAddress()
         if address != hubAddress { hubAddress = address }
     }

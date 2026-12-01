@@ -27,6 +27,11 @@ enum AccessibilityTree {
     /// only.
     static func enableAutomation() {
         guard automation == .notTried else { return }
+        #if !REDLINE_DEBUG
+        // A Release build (the TestFlight trait) may go to the App Store, which takes public APIs only:
+        // no private call is compiled in. SwiftUI screens may show fewer elements; UIKit views still can.
+        automation = .unavailable
+        #else
         guard let handle = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW) else {
             Log.accessibility.error("Couldn't open libAccessibility; SwiftUI screens may show no elements")
             automation = .unavailable
@@ -40,6 +45,7 @@ enum AccessibilityTree {
         typealias Setter = @convention(c) (Int32) -> Void
         unsafeBitCast(symbol, to: Setter.self)(1)
         automation = .on
+        #endif
     }
 
     /// The views to read in `windows`: each window, or only what a presented sheet shows.

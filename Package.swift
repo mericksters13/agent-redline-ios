@@ -4,7 +4,16 @@ import PackageDescription
 // Everything in the kit is compiled only for debug configurations. Release and
 // other release-type configurations (such as TestFlight) get an empty module
 // whose public modifier returns the view unchanged.
-let debugOnly: [SwiftSetting] = [.define("REDLINE", .when(configuration: .debug))]
+//
+// The `TestFlight` trait, off by default, compiles the kit into Release builds too, without its
+// private accessibility call (`REDLINE_DEBUG` is Debug-only). Such a build shows Redline only in a
+// sandbox install (TestFlight) that a pairing link from the Mac has paired (`RedlinePairing`), so
+// the same build in the App Store shows nothing, asks for nothing and sends nothing.
+let debugOnly: [SwiftSetting] = [
+    .define("REDLINE", .when(configuration: .debug)),
+    .define("REDLINE_DEBUG", .when(configuration: .debug)),
+    .define("REDLINE", .when(traits: ["TestFlight"])),
+]
 
 let package = Package(
     name: "Redline",
@@ -14,6 +23,12 @@ let package = Package(
     products: [
         .library(name: "Redline", targets: ["Redline"]),
         .executable(name: "redline", targets: ["RedlineTool"]),
+    ],
+    traits: [
+        .trait(
+            name: "TestFlight",
+            description: "Compile Redline into Release builds; it shows only in a paired TestFlight install."
+        ),
     ],
     targets: [
         .target(name: "Redline", swiftSettings: debugOnly),

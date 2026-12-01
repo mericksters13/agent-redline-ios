@@ -13,7 +13,9 @@ extension View {
     /// attachment's source file is the one the Mac sees.
     ///
     /// Nothing else is needed: no Info.plist keys, permissions or build settings. In Release
-    /// builds, including TestFlight, nothing is installed.
+    /// builds, including TestFlight, nothing is installed, unless the app turns on the package's
+    /// `TestFlight` trait: then it shows only in a TestFlight install paired with the Mac
+    /// (`RedlinePairing`), and never in an App Store install.
     ///
     /// - Parameter sourceFile: Leave it out. The compiler fills it in, and the Mac uses it to
     ///   tell which project folder the app was built from.
@@ -33,4 +35,25 @@ extension View {
     @inlinable
     public func redline(sourceFile: StaticString = #filePath) -> some View { self }
     #endif
+}
+
+/// Pairs a build with the Mac from a link, for a build that Xcode's device link can't reach, such as
+/// one installed from TestFlight (the package's `TestFlight` trait).
+public enum RedlinePairing {
+    /// Takes a Redline pairing link (`<the app's URL scheme>://redline/pair?address=…`) that opened
+    /// the app. Call it first wherever the app handles its links.
+    ///
+    /// - Returns: True when the link is Redline's, so the app doesn't treat it as one of its own.
+    ///   Always false in a build Redline is compiled out of.
+    @MainActor
+    @discardableResult
+    public static func handle(_ url: URL) -> Bool {
+        #if REDLINE && canImport(UIKit)
+        guard PairingLink.isPairing(url) else { return false }
+        Task { await PairingLink.accept(url) }
+        return true
+        #else
+        return false
+        #endif
+    }
 }
