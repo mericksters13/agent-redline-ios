@@ -39,7 +39,7 @@ let usage = """
           app runs it by itself once a day.
       redline remove
           Removes Redline's hooks from Codex and Claude Code settings, and Cursor's from an earlier
-          setup. Other hooks stay.
+          setup, and the Claude Code permission rule for redline update. Other hooks and rules stay.
       redline hook <claude | codex> prompt
           Run by the agents' hooks, with the event's JSON on standard input.
       redline hub [--app <bundle ID> ...]
