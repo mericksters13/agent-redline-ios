@@ -62,6 +62,7 @@ struct HubStatus: Codable, Sendable {
     var fixedApps: [String]? = nil
     /// Where apps reach the hub.
     var hosts: [String]
+    var remoteHost: String? = nil
     var port: UInt16
     var phones: [Phone]
     var simulatorContainers: Int

@@ -12,6 +12,7 @@ import Foundation
 /// - `hub/chats/<chat>.json`: the open chats, written by their MCP copies, hooks and waits
 /// - `hub/state.json`: which reports each phone and simulator app has already given
 /// - `hub/tokens.json`: the token each app on each phone was given; secret
+/// - `hub/remote-host.txt`: optional private Tailscale address provisioned to paired phone apps
 /// - `hub/started-chats.json`: the chats the hub started for the phone's "New chat" picks
 /// - `hub/projects.json`: the apps chats have worked on, which the hub keeps watching, with
 ///   `hub/projects.lock` held while a chat adds its apps

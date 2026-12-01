@@ -4,7 +4,7 @@ import Network
 
 /// Where apps send their reports: the app says who it is and each side proves it holds the
 /// app's token, then an offer, the hub's answer, the reports it asked for, and its reply, one line
-/// of JSON each, over the local network.
+/// of JSON each, over the local network or over Tailscale.
 ///
 /// Thread safety: `listener` and `browser` are written once in `start()` and read only in `stop()`.
 final class HubListener: @unchecked Sendable {
@@ -111,7 +111,7 @@ final class HubListener: @unchecked Sendable {
             }
             waiting.remove(upload.id)
             do {
-                try await hub.store(upload, offeredIn: offer)
+                try await hub.store(upload, offeredIn: offer, viaTailscale: lines.isOverTailscale)
             } catch {
                 // The hub logged why; the report isn't counted as delivered, so it's offered again.
             }
@@ -160,6 +160,17 @@ final class HubListener: @unchecked Sendable {
 
         init(connection: NWConnection) {
             self.connection = connection
+        }
+
+        /// Whether the app connected from a Tailscale address, so its reports came over Tailscale.
+        var isOverTailscale: Bool {
+            guard case .hostPort(let host, _) = connection.endpoint else { return false }
+            switch host {
+            case .ipv4(let address): return RemoteHubAddress.isTailscale(Array(address.rawValue))
+            case .ipv6(let address): return RemoteHubAddress.isTailscale(Array(address.rawValue))
+            case .name: return false
+            @unknown default: return false
+            }
         }
 
         func open() async -> Bool {

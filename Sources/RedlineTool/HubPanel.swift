@@ -289,12 +289,19 @@ private struct ReportRowView: View {
         .buttonStyle(.plain)
     }
 
+    /// "Test iPhone · 2 minutes ago", the time kept current by the system, and "over Tailscale"
+    /// for a report sent from away from the Mac's network.
+    private var source: Text {
+        let base = Text("\(report.device) · \(Text(.currentDate, format: .reference(to: report.receivedAt)))")
+        return report.viaTailscale ? Text("\(base) · over Tailscale") : base
+    }
+
     private var row: some View {
         HStack(alignment: .top, spacing: 12) {
             Thumbnail(url: report.thumbnail)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text("\(report.device) · \(Text(.currentDate, format: .reference(to: report.receivedAt)))")
+                source
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

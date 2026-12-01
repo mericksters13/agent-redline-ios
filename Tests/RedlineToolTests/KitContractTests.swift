@@ -39,10 +39,10 @@ struct KitContractTests {
                 )
         )
         // The other way: what the hub leaves on the phone, the kit reads.
-        let left = HubMessage.Address(device: "D", hosts: ["h"], port: 1, token: "t")
+        let left = HubMessage.Address(device: "D", hosts: ["h"], remoteHost: "100.101.2.3", port: 1, token: "t")
         #expect(
             try HubLink.decode(HubLink.Address.self, from: HubMessage.encode(left).dropLast())
-                == HubLink.Address(device: "D", hosts: ["h"], port: 1, token: "t")
+                == HubLink.Address(device: "D", hosts: ["h"], remoteHost: "100.101.2.3", port: 1, token: "t")
         )
 
         let hello = HubLink.Hello(device: "D", bundleID: "com.example.app", nonce: "a")

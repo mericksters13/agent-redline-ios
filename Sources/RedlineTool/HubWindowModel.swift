@@ -33,6 +33,8 @@ final class HubWindowModel {
         var folder: URL
         var device: String
         var receivedAt: Date
+        /// Sent over Tailscale, from a phone away from the Mac's network.
+        var viaTailscale = false
         var agent: String
         var chat: String
         var isWaiting: Bool
@@ -46,6 +48,8 @@ final class HubWindowModel {
         var reports: [ReportRow]
         /// When each device last sent a report, from every report in the inbox.
         var lastReport: [String: Date]
+        /// The devices whose last report came over Tailscale.
+        var lastReportOverTailscale: Set<String> = []
         var simulators: [(udid: String, name: String)]
     }
 
@@ -137,13 +141,17 @@ final class HubWindowModel {
     private func apply(_ state: HubState) {
         let last = state.lastReport
         let phones = state.status.phones.map {
-            DeviceRow(
+            let isAway = Self.isAwayOnTailscale(
+                $0,
+                lastReportOverTailscale: state.lastReportOverTailscale.contains($0.udid)
+            )
+            return DeviceRow(
                 id: $0.udid,
                 name: $0.name,
                 kind: $0.model ?? "iPhone",
-                state: Self.phoneState($0),
+                state: isAway ? "Away, sends over Tailscale" : Self.phoneState($0),
                 lastReport: last[$0.udid],
-                isActive: $0.phoneState?.isReady ?? $0.state.hasPrefix("Ready")
+                isActive: isAway || ($0.phoneState?.isReady ?? $0.state.hasPrefix("Ready"))
             )
         }
         let simulators = state.simulators.map {
@@ -159,11 +167,27 @@ final class HubWindowModel {
         if newReach != reach { reach = newReach }
     }
 
-    /// Where apps reach the hub, from its latest status: none once the Mac leaves its networks, so
-    /// the panel never shows an address apps can't use.
+    /// Where apps reach the hub, from its latest status.
+    ///
+    /// None once the Mac leaves its networks, so the panel never shows an address apps can't use.
+    /// With Tailscale connected, it says so in place of the port, which never changes.
     nonisolated static func reach(_ status: HubStatus) -> String {
-        guard let host = status.hosts.first else { return "Not on a network, so apps can't reach it" }
-        return "Apps reach it at \(host) · port \(status.port)"
+        guard let host = status.hosts.first else {
+            return status.remoteHost == nil
+                ? "Not on a network, so apps can't reach it" : "Apps reach it over Tailscale"
+        }
+        guard status.remoteHost != nil else { return "Apps reach it at \(host) · port \(status.port)" }
+        return "Apps reach it at \(host) and over Tailscale"
+    }
+
+    /// Whether a phone is away from the Mac's network and still sends: Xcode's device link can't
+    /// reach it, and its last report came over Tailscale.
+    ///
+    /// The device link and Tailscale are separate routes, so "Not reachable" alone would say that
+    /// such a phone can't send reports while they arrive.
+    nonisolated static func isAwayOnTailscale(_ phone: HubStatus.Phone, lastReportOverTailscale: Bool) -> Bool {
+        guard lastReportOverTailscale, case .unreachable = phone.phoneState else { return false }
+        return true
     }
 
     /// Where refreshes read the inbox and run simctl, which block.
@@ -176,13 +200,14 @@ final class HubWindowModel {
             loader.async {
                 let status = hub.statusSnapshot()
                 let watched = hub.watchedSimulators()
-                let (reports, lastReport) = readReports(paths: hub.paths)
+                let (reports, lastReport, overTailscale) = readReports(paths: hub.paths)
                 let simulators = fetchBootedSimulators().filter { watched.contains($0.udid) }
                 continuation.resume(
                     returning: HubState(
                         status: status,
                         reports: reports,
                         lastReport: lastReport,
+                        lastReportOverTailscale: overTailscale,
                         simulators: simulators
                     )
                 )
@@ -208,12 +233,13 @@ final class HubWindowModel {
     /// looked.
     private nonisolated static let knownSources = Mutex<[URL: ReportSource]>([:])
 
-    /// The newest reports in the inbox, with where each went, and when each device last sent one,
-    /// from every report in the inbox rather than only those shown.
+    /// The newest reports in the inbox, with where each went, and when each device last sent one
+    /// and whether that one came over Tailscale, from every report in the inbox rather than only
+    /// those shown.
     ///
     /// Only the newest `limit` are read beyond their source.json, and each source.json only once.
     nonisolated static func readReports(paths: HubPaths, limit: Int = 30) -> (
-        rows: [ReportRow], lastReport: [String: Date]
+        rows: [ReportRow], lastReport: [String: Date], lastReportOverTailscale: Set<String>
     ) {
         let files = FileManager.default
         let known = knownSources.withLock { $0 }
@@ -234,7 +260,11 @@ final class HubWindowModel {
             }
         }
         knownSources.withLock { $0 = Dictionary(all, uniquingKeysWith: { first, _ in first }) }
-        let lastReport = Dictionary(all.map { ($0.source.device, $0.source.receivedAt) }, uniquingKeysWith: max)
+        let lastSource = Dictionary(all.map { ($0.source.device, $0.source) }) { first, second in
+            first.receivedAt >= second.receivedAt ? first : second
+        }
+        let lastReport = lastSource.mapValues(\.receivedAt)
+        let overTailscale = Set(lastSource.filter { $0.value.viaTailscale == true }.keys)
         // Reports received in the same second keep their order: dates keep their milliseconds, and
         // the folder breaks a tie, its name read once for each rather than at every comparison.
         let newest = all.map { (folder: $0.folder, source: $0.source, name: $0.folder.lastPathComponent) }.sorted {
@@ -250,6 +280,7 @@ final class HubWindowModel {
                 folder: folder,
                 device: report.source.deviceName,
                 receivedAt: report.source.receivedAt,
+                viaTailscale: report.source.viaTailscale == true,
                 agent: agent,
                 chat: chat,
                 isWaiting: isWaiting,
@@ -257,7 +288,7 @@ final class HubWindowModel {
                 notes: notes(of: listing)
             )
         }
-        return (Array(rows), lastReport)
+        return (Array(rows), lastReport, overTailscale)
     }
 
     /// The agent and chat a report went to: what the hub saved when it delivered it, or the

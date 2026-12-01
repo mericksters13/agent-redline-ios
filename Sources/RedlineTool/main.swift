@@ -514,10 +514,12 @@ func printStatus(_ paths: HubPaths) {
             print(
                 "Hub running (pid \(pid)) since \(status.startedAt.formatted(date: .omitted, time: .shortened)), for \(status.apps.joined(separator: ", "))"
             )
+            // The Tailscale address last, marked, since it is the one a phone away from the Mac uses.
+            let reach = status.hosts + [status.remoteHost.map { "\($0) (Tailscale)" }].compactMap { $0 }
             print(
-                status.hosts.isEmpty
+                reach.isEmpty
                     ? "  Not on a network, so apps can't reach it"
-                    : "  Apps reach it at \(status.hosts.joined(separator: ", ")), port \(status.port)"
+                    : "  Apps reach it at \(reach.joined(separator: ", ")), port \(status.port)"
             )
             for phone in status.phones {
                 print(

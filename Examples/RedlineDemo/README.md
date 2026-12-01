@@ -26,7 +26,9 @@ The npm package doesn't include the demo. Clone the repository to get it.
 3. **Open a Claude Code or Codex session** in your clone. Redline reads the demo's bundle ID from `RedlineDemo.xcodeproj` when the session registers, so finish any bundle ID change first. A Codex session registers on your next message to it.
 4. **Run the demo** on a device or simulator. Run builds the Debug configuration, the only one that includes the kit.
 
-On a device, Redline finds a new install on its next scan, within 30 minutes. To scan now, click Quit in the menu bar panel and reopen `Redline.app`. The first report sent from an iPhone triggers the iOS local network prompt; allow it, or reports can't reach the Mac.
+On a device, Redline finds a new install on its next scan, within 30 minutes. To scan now, click Quit in the menu bar panel and reopen `Redline.app`. The first report sent over the local network can trigger the iOS local network prompt; allow it for local delivery.
+
+To check delivery from another network, connect Tailscale on the Mac and the iPhone with the same account. Run the Debug demo on the Xcode-paired iPhone while it is near the Mac, and wait until the menu bar panel says "and over Tailscale" and shows the iPhone as Ready. Keep the Mac awake with Redline running, turn off Wi-Fi on the iPhone, then send a short demo note. Check that the report arrives in the intended session, and that its row in the panel says "over Tailscale". If the Mac can't be reached, the iPhone keeps the report and says so; turn Wi-Fi back on after the check.
 
 ## What to try
 

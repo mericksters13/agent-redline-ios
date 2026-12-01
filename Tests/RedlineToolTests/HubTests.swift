@@ -166,6 +166,29 @@ struct HubTests {
         hub.flushWrites()
     }
 
+    @Test func aReportSentOverTailscaleSaysSoInThePanel() throws {
+        let hub = try hub()
+        let token = hub.issueToken(device: phone, bundleID: app)
+        let local = HubMessage.Offer.Report(id: "20261004-120000", finishedAt: .now)
+        let remote = HubMessage.Offer.Report(id: "20261004-130000", finishedAt: .now)
+        let offered = offer(token: token, reports: [local, remote])
+        try hub.storeNow(HubMessage.Upload(id: local.id, files: ["report.json": Data("{}".utf8)]), offeredIn: offered)
+        var read = HubWindowModel.readReports(paths: paths)
+        #expect(read.rows.map(\.viaTailscale) == [false])
+        #expect(read.lastReportOverTailscale.isEmpty)
+
+        try hub.storeNow(
+            HubMessage.Upload(id: remote.id, files: ["report.json": Data("{}".utf8)]),
+            offeredIn: offered,
+            viaTailscale: true
+        )
+        read = HubWindowModel.readReports(paths: paths)
+        // Newest first.
+        #expect(read.rows.map(\.viaTailscale) == [true, false])
+        #expect(read.lastReportOverTailscale == [phone])
+        hub.flushWrites()
+    }
+
     @Test func reportsReceivedInTheSameSecondShowNewestFirst() throws {
         let hub = try hub()
         let second = Date(timeIntervalSince1970: 1_791_000_000)

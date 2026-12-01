@@ -12,5 +12,10 @@ struct ReportSource: Codable, Sendable {
     var bundleID: String
     var reportID: String
     var receivedAt: Date
+    /// True for a report a phone sent over Tailscale.
+    ///
+    /// Nil for one sent over the local network or taken from a simulator, and in a source an
+    /// earlier hub saved.
+    var viaTailscale: Bool? = nil
 }
 #endif
