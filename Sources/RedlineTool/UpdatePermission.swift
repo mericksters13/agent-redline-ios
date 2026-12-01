@@ -93,13 +93,15 @@ enum UpdatePermission {
             terminator: " "
         )
         let answer = readLine()?.trimmingCharacters(in: .whitespaces).lowercased() ?? ""
-        defaults?.set(true, forKey: askedKey)
         guard answer == "y" || answer == "yes" else {
+            defaults?.set(true, forKey: askedKey)
             print("Claude Code: left as it was. Claude Code asks you before it runs redline update.")
             return true
         }
+        // A yes is kept only once the rule is in, so a failed write asks again at the next setup.
         do {
             try AgentSettings.update(file) { adding(to: $0) }
+            defaults?.set(true, forKey: askedKey)
             print("Claude Code: added \(rule) to \(file.path).")
             return true
         } catch {

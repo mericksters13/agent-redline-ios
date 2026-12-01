@@ -19,7 +19,6 @@ final class AutoUpdate: Sendable {
 
     private struct State {
         var checkedAt: Date?
-        var isUpdating = false
     }
 
     /// How often the app looks for a release.
@@ -30,7 +29,7 @@ final class AutoUpdate: Sendable {
     static let firstLookDelay: TimeInterval = 30
 
     /// The installed `redline` command, which the update runs.
-    static var command: URL { URL.homeDirectory.appending(path: ".local/bin/redline") }
+    static var command: URL { AgentSettings.homeDirectory().appending(path: ".local/bin/redline") }
 
     init(paths: HubPaths, log: @escaping @Sendable (String) -> Void) {
         self.paths = paths
@@ -59,10 +58,13 @@ final class AutoUpdate: Sendable {
 
     /// Looks for a release when the last look was at least `interval` ago, and starts the update
     /// when the release is newer.
+    ///
+    /// An update that fails leaves this app running, and the next look that is due tries again. An
+    /// update still running when one is due is safe: `redline update` runs one at a time.
     private func look(after interval: TimeInterval) {
         dispatchPrecondition(condition: .onQueue(queue))
         let isDue = state.withLock { state in
-            guard !state.isUpdating, Date.now.timeIntervalSince(state.checkedAt ?? .distantPast) >= interval else {
+            guard Date.now.timeIntervalSince(state.checkedAt ?? .distantPast) >= interval else {
                 return false
             }
             state.checkedAt = .now
@@ -84,7 +86,6 @@ final class AutoUpdate: Sendable {
         log("Redline \(latest) is out; updating in the background (output: \(output.path))")
         do {
             try Self.spawnDetached(command, ["update"], output: output)
-            state.withLock { $0.isUpdating = true }
         } catch {
             log("Couldn't start redline update: \(error.localizedDescription)")
         }
