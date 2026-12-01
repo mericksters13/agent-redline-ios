@@ -172,10 +172,11 @@ jobs:
       - name: Check that the version agrees everywhere
         run: |
           package="$(node -p "require('./package.json').version")"
-          command="$(sed -n 's/^let version = "\(.*\)"$/\1/p' Sources/RedlineTool/main.swift)"
+          command="$(sed -n 's/^    static let version = "\(.*\)"$/\1/p' Sources/RedlineTool/Update.swift)"
           app="$(sed -n 's/^version="\(.*\)"$/\1/p' scripts/build-hub-app.sh)"
-          if [ "$package" != "$command" ] || [ "$package" != "$app" ]; then
-            echo "::error::package.json says $package, Sources/RedlineTool/main.swift says $command, scripts/build-hub-app.sh says $app."
+          kit="$(sed -n 's/^    static let kitVersion = "\(.*\)"$/\1/p' Sources/Redline/HubLink.swift)"
+          if [ "$package" != "$command" ] || [ "$package" != "$app" ] || [ "$package" != "$kit" ]; then
+            echo "::error::package.json says $package, Sources/RedlineTool/Update.swift says $command, scripts/build-hub-app.sh says $app, Sources/Redline/HubLink.swift says $kit."
             exit 1
           fi
 
