@@ -348,18 +348,27 @@ struct HubWindowModelTests {
     }
 
     @Test func aFailedCheckSaysWhatHappensToReportsAndWhatToDo() {
-        let claude: [(ClaudeCLI.Readiness, state: String, command: String)] = [
-            (.needs(.install), "Command not found", "curl -fsSL https://claude.ai/install.sh | bash"),
-            (.doesNotRun, "Command doesn't run", "curl -fsSL https://claude.ai/install.sh | bash"),
-            (.needs(.update), "Command too old", "claude update"),
-            (.needs(.signIn), "Not signed in", "claude auth login"),
+        let claude: [(ClaudeCLI.Readiness, state: String, command: String, button: String?)] = [
+            (.needs(.install), "Command not found", "curl -fsSL https://claude.ai/install.sh | bash", nil),
+            (.doesNotRun, "Command doesn't run", "curl -fsSL https://claude.ai/install.sh | bash", nil),
+            (.needs(.update), "Command too old", "claude update", "Update"),
+            (.needs(.signIn), "Not signed in", "claude auth login", "Sign in"),
         ]
-        for (readiness, state, command) in claude {
+        for (readiness, state, command, button) in claude {
             let row = HubWindowModel.claudeRow(readiness)
             #expect(row.health == .broken)
             #expect(row.state == state)
-            #expect(row.advice == "Reports for new or closed chats wait in the inbox. To fix, run:")
+            // The hint names the button when there is one.
+            #expect(
+                row.advice
+                    == "Reports for new or closed chats wait in the inbox. "
+                    + (button.map { "To fix, click \($0.replacing(" ", with: "\u{00A0}")), or run:" }
+                        ?? "To fix, run:")
+            )
             #expect(row.command == command)
+            // Signing in and updating have a button that runs the command in Terminal; installing
+            // runs a download, so it keeps only the command to copy.
+            #expect(row.terminalFixTitle == button)
         }
         // Connected but silent, or running with its socket gone, as after an update that moved it.
         for codex in [
