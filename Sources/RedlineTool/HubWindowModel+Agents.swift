@@ -109,15 +109,20 @@ extension HubWindowModel {
     nonisolated static func claudeRow(_ readiness: ClaudeCLI.Readiness) -> AgentRow {
         /// A failed check's row: reports wait until the user runs the command for `need`.
         func broken(_ state: String, need: ClaudeCLI.Need) -> AgentRow {
-            AgentRow(
+            var row = AgentRow(
                 .claude,
                 state: state,
                 health: .broken,
-                advice: "Reports for new or closed chats wait in the inbox. To fix, run:",
                 command: ClaudeCLI.command(for: need),
                 // Signing in and updating run the command's own flow; installing is left to the user.
                 terminalFix: need == .install ? nil : need
             )
+            // Names the button under the command, when there is one, kept on one line when it wraps.
+            let fix =
+                row.terminalFixTitle.map { "To fix, click \($0.replacing(" ", with: "\u{00A0}")), or run:" }
+                ?? "To fix, run:"
+            row.advice = "Reports for new or closed chats wait in the inbox. \(fix)"
+            return row
         }
         return switch readiness {
         case .ready: AgentRow(.claude, state: "Ready", health: .working)

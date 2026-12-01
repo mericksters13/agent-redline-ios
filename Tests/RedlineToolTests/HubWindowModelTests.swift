@@ -358,7 +358,13 @@ struct HubWindowModelTests {
             let row = HubWindowModel.claudeRow(readiness)
             #expect(row.health == .broken)
             #expect(row.state == state)
-            #expect(row.advice == "Reports for new or closed chats wait in the inbox. To fix, run:")
+            // The hint names the button when there is one.
+            #expect(
+                row.advice
+                    == "Reports for new or closed chats wait in the inbox. "
+                    + (button.map { "To fix, click \($0.replacing(" ", with: "\u{00A0}")), or run:" }
+                        ?? "To fix, run:")
+            )
             #expect(row.command == command)
             // Signing in and updating have a button that runs the command in Terminal; installing
             // runs a download, so it keeps only the command to copy.
