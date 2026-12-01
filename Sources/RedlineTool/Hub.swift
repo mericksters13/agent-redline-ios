@@ -427,9 +427,13 @@ final class Hub: @unchecked Sendable {
             state.builds[bundleID, default: 0] += 1
             return state.builds[bundleID, default: 0]
         }
-        for delay in Self.looksAfterBuild {
+        for (index, delay) in Self.looksAfterBuild.enumerated() {
             queue.asyncAfter(deadline: .now() + delay) { [weak self] in
                 guard let self, state.withLock({ !$0.isStopping && $0.builds[bundleID] == build }) else { return }
+                // Once per build, however many changes it made.
+                if index == 0 {
+                    log("Xcode built \(bundleID ?? "an app") for iPhones; looking for it on the paired phones")
+                }
                 for link in state.withLock({ Array($0.links.values) }) {
                     link.lookAgain(for: bundleID)
                 }

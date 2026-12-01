@@ -8,7 +8,8 @@ import Synchronization
 ///
 /// The update runs the installer, which stops this app and opens the new one. So it runs as the
 /// installed `redline` command, whose path the installer's stop doesn't match, in a session of its
-/// own, which launchd doesn't end with the app's process group.
+/// own, which launchd doesn't end with the app's process group, and not as this app's child: the
+/// installer finds the app to stop with `pgrep` and `pkill`, which skip their own ancestors.
 final class AutoUpdate: Sendable {
     private let paths: HubPaths
     private let log: @Sendable (String) -> Void
@@ -82,7 +83,7 @@ final class AutoUpdate: Sendable {
         let output = paths.hub.appending(path: "update.log")
         log("Redline \(latest) is out; updating in the background (output: \(output.path))")
         do {
-            try Self.spawnInNewSession(command, ["update"], output: output)
+            try Self.spawnDetached(command, ["update"], output: output)
             state.withLock { $0.isUpdating = true }
         } catch {
             log("Couldn't start redline update: \(error.localizedDescription)")
@@ -91,7 +92,10 @@ final class AutoUpdate: Sendable {
 
     /// Starts `executable` in a session of its own, with no input and its output appended to
     /// `output`, and doesn't wait for it.
-    static func spawnInNewSession(_ executable: URL, _ arguments: [String], output: URL) throws {
+    ///
+    /// A shell in the new session starts it in the background and exits at once, so it isn't this
+    /// process's descendant: launchd becomes its parent.
+    static func spawnDetached(_ executable: URL, _ arguments: [String], output: URL) throws {
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
@@ -102,13 +106,18 @@ final class AutoUpdate: Sendable {
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
         posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT))
-        let argv = ([executable.path] + arguments).map { strdup($0) } + [nil]
+        // The command and its arguments go to the shell as $0 and $@, so none is parsed as code.
+        let shell = "/bin/sh"
+        let argv = ([shell, "-c", #""$0" "$@" &"#, executable.path] + arguments).map { strdup($0) } + [nil]
         defer {
             for argument in argv { free(argument) }
         }
         var pid: pid_t = 0
-        let status = posix_spawn(&pid, executable.path, &actions, &attributes, argv, environ)
+        let status = posix_spawn(&pid, shell, &actions, &attributes, argv, environ)
         guard status == 0 else { throw POSIXError(POSIXErrorCode(rawValue: status) ?? .EIO) }
+        // The shell exits as soon as it has started the command; collected, it leaves no zombie.
+        var shellStatus: Int32 = 0
+        waitpid(pid, &shellStatus, 0)
     }
 }
 #endif
