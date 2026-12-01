@@ -26,14 +26,34 @@ extension HubWindowModel {
         /// The command to run in Terminal for it, shown on a line of its own to copy; nil when there
         /// is none.
         var command: String?
+        /// The claude command's fix that a button runs in Terminal, such as its sign-in; nil when
+        /// there is no button.
+        var terminalFix: ClaudeCLI.Need?
 
-        init(_ agent: Agent, state: String, health: Health, advice: String? = nil, command: String? = nil) {
+        /// The button's title for `terminalFix`.
+        var terminalFixTitle: String? {
+            switch terminalFix {
+            case .signIn: "Sign in"
+            case .update: "Update"
+            case .install, nil: nil
+            }
+        }
+
+        init(
+            _ agent: Agent,
+            state: String,
+            health: Health,
+            advice: String? = nil,
+            command: String? = nil,
+            terminalFix: ClaudeCLI.Need? = nil
+        ) {
             id = agent.rawValue
             name = agent.name
             self.state = state
             self.health = health
             self.advice = advice
             self.command = command
+            self.terminalFix = terminalFix
         }
     }
 
@@ -94,7 +114,9 @@ extension HubWindowModel {
                 state: state,
                 health: .broken,
                 advice: "Reports for new or closed chats wait in the inbox. To fix, run:",
-                command: ClaudeCLI.command(for: need)
+                command: ClaudeCLI.command(for: need),
+                // Signing in and updating run the command's own flow; installing is left to the user.
+                terminalFix: need == .install ? nil : need
             )
         }
         return switch readiness {

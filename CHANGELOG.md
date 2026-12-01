@@ -4,6 +4,10 @@ Notable changes to Redline. The format follows [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+### Added
+
+- The Claude Code row in Redline's menu has a **Sign in** button when the `claude` command isn't signed in, and an **Update** button when it is too old. The button opens Terminal running `claude auth login` or `claude update`, with the same `claude` command and `CLAUDE_CONFIG_DIR` that delivery uses. You finish signing in in your browser; Redline never sees it. The command to copy stays.
+
 ## [0.1.10] - 2026-12-01
 
 ### Added

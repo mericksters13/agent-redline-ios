@@ -209,6 +209,8 @@ private struct AgentRowView: View {
     let agent: HubWindowModel.AgentRow
     /// The command was copied; reset when it changes.
     @State private var isCopied = false
+    /// The button's Terminal didn't open; reset when the command changes.
+    @State private var couldNotOpen = false
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -255,12 +257,28 @@ private struct AgentRowView: View {
                         .accessibilityLabel("Copy command")
                     }
                 }
+                if let need = agent.terminalFix, let title = agent.terminalFixTitle {
+                    Button(title) { couldNotOpen = !ClaudeCLI.openInTerminal(need) }
+                        .controlSize(.small)
+                        .help("Run \(ClaudeCLI.command(for: need)) in Terminal")
+                        .padding(.top, 2)
+                    if couldNotOpen {
+                        Text("Couldn't open Terminal. Copy the command and run it there.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 5)
-        .accessibilityElement(children: .combine)
-        .onChange(of: agent.command) { isCopied = false }
+        // Its own elements, so VoiceOver reaches both the copy button and the Terminal button.
+        .accessibilityElement(children: .contain)
+        .onChange(of: agent.command) {
+            isCopied = false
+            couldNotOpen = false
+        }
     }
 
     /// Shaped apart from the round note numbers, so a failure doesn't read as one more note.
