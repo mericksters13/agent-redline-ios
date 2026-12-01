@@ -26,14 +26,34 @@ extension HubWindowModel {
         /// The command to run in Terminal for it, shown on a line of its own to copy; nil when there
         /// is none.
         var command: String?
+        /// The claude command's fix that a button runs in Terminal, such as its sign-in; nil when
+        /// there is no button.
+        var terminalFix: ClaudeCLI.Need?
 
-        init(_ agent: Agent, state: String, health: Health, advice: String? = nil, command: String? = nil) {
+        /// The button's title for `terminalFix`.
+        var terminalFixTitle: String? {
+            switch terminalFix {
+            case .signIn: "Sign in"
+            case .update: "Update"
+            case .install, nil: nil
+            }
+        }
+
+        init(
+            _ agent: Agent,
+            state: String,
+            health: Health,
+            advice: String? = nil,
+            command: String? = nil,
+            terminalFix: ClaudeCLI.Need? = nil
+        ) {
             id = agent.rawValue
             name = agent.name
             self.state = state
             self.health = health
             self.advice = advice
             self.command = command
+            self.terminalFix = terminalFix
         }
     }
 
@@ -89,13 +109,20 @@ extension HubWindowModel {
     nonisolated static func claudeRow(_ readiness: ClaudeCLI.Readiness) -> AgentRow {
         /// A failed check's row: reports wait until the user runs the command for `need`.
         func broken(_ state: String, need: ClaudeCLI.Need) -> AgentRow {
-            AgentRow(
+            var row = AgentRow(
                 .claude,
                 state: state,
                 health: .broken,
-                advice: "Reports for new or closed chats wait in the inbox. To fix, run:",
-                command: ClaudeCLI.command(for: need)
+                command: ClaudeCLI.command(for: need),
+                // Signing in and updating run the command's own flow; installing is left to the user.
+                terminalFix: need == .install ? nil : need
             )
+            // Names the button under the command, when there is one, kept on one line when it wraps.
+            let fix =
+                row.terminalFixTitle.map { "To fix, click \($0.replacing(" ", with: "\u{00A0}")), or run:" }
+                ?? "To fix, run:"
+            row.advice = "Reports for new or closed chats wait in the inbox. \(fix)"
+            return row
         }
         return switch readiness {
         case .ready: AgentRow(.claude, state: "Ready", health: .working)
