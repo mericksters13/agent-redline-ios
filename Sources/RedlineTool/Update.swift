@@ -12,7 +12,7 @@ enum Update {
     /// latest release.
     ///
     /// The same as `HubLink.kitVersion`, `version` in scripts/build-hub-app.sh and package.json.
-    static let version = "0.1.9"
+    static let version = "0.1.10"
 
     /// The repository whose releases are installed.
     static let repository = "mericksters13/agent-redline-ios"

@@ -25,7 +25,7 @@ enum HubLink {
     /// A hub older than this updates itself.
     ///
     /// The same as `version` in Sources/RedlineTool/main.swift and in package.json.
-    static let kitVersion = "0.1.9"
+    static let kitVersion = "0.1.10"
 
     /// What the hub leaves in the app's folder.
     struct Address: Codable, Equatable, Sendable {

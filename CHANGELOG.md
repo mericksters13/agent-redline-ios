@@ -10,12 +10,20 @@ Notable changes to Redline. The format follows [Keep a Changelog](https://keepac
 - Redline updates itself. The menu bar app looks for a newer release when it starts and once a day, and runs `redline update` in the background when there is one. A build now sends its kit version to the Mac, and a kit newer than the Mac's also starts that look. Older builds and older Macs still work with each other.
 - In a terminal, the installer and `redline setup` ask once whether Claude Code may run `redline update` without asking. On yes they add one permission rule, `Bash(redline update)`, to Claude Code's user settings. `redline remove` and the uninstaller take it out. Without a terminal, as when an agent installs Redline, the checklist lists it as Optional for you to do.
 - Redline notices when Xcode builds a watched app for iPhones and looks for the install on the paired iPhones 20 and 90 seconds later. Until now a first install on an iPhone waited for the next 30-minute scan, or for Redline to be quit and opened again.
-- An iPhone can send reports from another network, such as cellular, when Tailscale is connected on the Mac and the iPhone. There is nothing to set in Redline: it finds the Mac's Tailscale address by itself and gives it to the build over Xcode's device link, so the iPhone must be near the Mac once after Tailscale connects. The panel says "over Tailscale" where apps reach the Mac and on each report that came that way, and shows an iPhone that is away as "Away, sends over Tailscale". A report that can't reach the Mac either way stays on the iPhone, as before.
 
 ### Changed
 
 - Coding agents now run the Mac installer themselves when you ask them to install or update Redline. INSTALL.md treats your request as the approval, and the agent hands you the command only when its own safety check refuses to run it. Until now the agent always handed you the command.
 - The installer and `redline setup` no longer ask you to sign in the `claude` command. Open Claude Code chats take reports without it. When a report needs a new or closed chat, Redline asks you to run `claude auth login`, as before, and the report waits until then. The checklist marks the sign-in as Later.
+
+## [0.1.10] - 2026-12-01
+
+### Added
+
+- An iPhone can send reports from another network, such as cellular, when Tailscale is connected on the Mac and the iPhone. There is nothing to set in Redline: it finds the Mac's Tailscale address by itself and gives it to the build over Xcode's device link, so the iPhone must be near the Mac once after Tailscale connects. The panel says "over Tailscale" where apps reach the Mac and on each report that came that way, and shows an iPhone that is away as "Away, sends over Tailscale". A report that can't reach the Mac either way stays on the iPhone, as before.
+
+### Changed
+
 - A build tries all of the Mac's addresses at the same time and uses the first that answers. Until now it tried them one after another, so an address that didn't answer held up the next one.
 
 ## [0.1.9] - 2026-10-14
@@ -127,7 +135,8 @@ Notable changes to Redline. The format follows [Keep a Changelog](https://keepac
 
 First public release.
 
-[Unreleased]: https://github.com/mericksters13/agent-redline-ios/compare/0.1.9...HEAD
+[Unreleased]: https://github.com/mericksters13/agent-redline-ios/compare/0.1.10...HEAD
+[0.1.10]: https://github.com/mericksters13/agent-redline-ios/compare/0.1.9...0.1.10
 [0.1.9]: https://github.com/mericksters13/agent-redline-ios/compare/0.1.8...0.1.9
 [0.1.8]: https://github.com/mericksters13/agent-redline-ios/compare/0.1.7...0.1.8
 [0.1.7]: https://github.com/mericksters13/agent-redline-ios/compare/0.1.6...0.1.7
