@@ -97,5 +97,28 @@ struct ClaudeCLITests {
         #expect(ClaudeCLI.instruction(for: .update).hasSuffix("claude update"))
         #expect(ClaudeCLI.instruction(for: .signIn).hasSuffix("claude auth login"))
     }
+
+    @Test func theButtonRunsTheClaudeCommandDeliveryChecks() throws {
+        let claude = URL(filePath: "/Users/someone/.local/bin/claude")
+        let signIn = try #require(ClaudeCLI.terminalScript(for: .signIn, claude: claude, configFolder: nil))
+        #expect(signIn.hasPrefix("#!/bin/zsh\n"))
+        #expect(signIn.contains("\n'/Users/someone/.local/bin/claude' auth login\n"))
+        // With none in the hub, one the terminal's startup files set is cleared.
+        #expect(signIn.contains("\nunset CLAUDE_CONFIG_DIR\n"))
+        #expect(!signIn.contains("export CLAUDE_CONFIG_DIR"))
+        // The hub's config folder, so the sign-in lands where delivery looks. Quotes in a path are
+        // kept as text, never run.
+        let update = try #require(
+            ClaudeCLI.terminalScript(
+                for: .update,
+                claude: URL(filePath: "/Users/o'neil/bin/claude"),
+                configFolder: "/Users/o'neil/work claude"
+            )
+        )
+        #expect(update.contains("\nexport CLAUDE_CONFIG_DIR='/Users/o'\\''neil/work claude'\n"))
+        #expect(update.contains("\n'/Users/o'\\''neil/bin/claude' update\n"))
+        // Installing downloads and runs a script, which the user does themselves.
+        #expect(ClaudeCLI.terminalScript(for: .install, claude: claude, configFolder: nil) == nil)
+    }
 }
 #endif

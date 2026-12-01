@@ -10,6 +10,7 @@ Notable changes to Redline. The format follows [Keep a Changelog](https://keepac
 - Redline updates itself. The menu bar app looks for a newer release when it starts and once a day, and runs `redline update` in the background when there is one. A build now sends its kit version to the Mac, and a kit newer than the Mac's also starts that look. Older builds and older Macs still work with each other.
 - In a terminal, the installer and `redline setup` ask once whether Claude Code may run `redline update` without asking. On yes they add one permission rule, `Bash(redline update)`, to Claude Code's user settings. `redline remove` and the uninstaller take it out. Without a terminal, as when an agent installs Redline, the checklist lists it as Optional for you to do.
 - Redline notices when Xcode builds a watched app for iPhones and looks for the install on the paired iPhones 20 and 90 seconds later. Until now a first install on an iPhone waited for the next 30-minute scan, or for Redline to be quit and opened again.
+- The Claude Code row in Redline's menu has a **Sign in** button when the `claude` command isn't signed in, and an **Update** button when it is too old. The button opens Terminal running `claude auth login` or `claude update`, with the same `claude` command and `CLAUDE_CONFIG_DIR` that delivery uses. You finish signing in in your browser; Redline never sees it. The command to copy stays.
 
 ### Changed
 

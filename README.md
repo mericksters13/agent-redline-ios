@@ -144,7 +144,7 @@ The checklist names the steps only you can take, each with its command. The usua
 Two items can wait:
 
 - **Optional: let Claude Code update Redline without asking.** Run `~/.local/bin/redline setup` in your terminal and answer yes. An agent never adds this rule for you.
-- **Later: sign in the `claude` command.** Open Claude Code sessions take reports without it. Redline uses it only to start a new session or resume a closed one, and when a report needs that, a notification asks you to run `claude auth login`. The report waits in the inbox until then. Its sign-in is separate from the Claude app's.
+- **Later: sign in the `claude` command.** Open Claude Code sessions take reports without it. Redline uses it only to start a new session or resume a closed one. When a report needs that, a notification asks you to sign in, and the Claude Code row in Redline's menu has a **Sign in** button that runs `claude auth login` in Terminal. The report waits in the inbox until then. Its sign-in is separate from the Claude app's.
 
 On first launch, macOS asks whether Redline may show notifications. If your projects live in `~/Documents`, macOS also asks for access to that folder. Allow it: Redline reads each session's project folder to learn which bundle IDs it builds. If macOS reports a new background item, that is Redline's login item.
 
@@ -305,7 +305,7 @@ With `.contain` alone, the stack is pickable but has no name of its own, so Redl
 Click the Redline icon in the menu bar to open the panel:
 
 - **Devices:** paired iPhones, and running simulators with one of your builds installed, each with its last report. An iPhone that can't take reports right now is dimmed, with the reason, such as Not reachable or No watched app installed.
-- **Agents:** Claude Code and Codex, whichever are installed, and whether reports can reach their sessions right now. When they can't, the row says what happens to reports meanwhile and what to do: for Claude Code, a command with a button that copies it; for Codex, open or reopen the Codex app.
+- **Agents:** Claude Code and Codex, whichever are installed, and whether reports can reach their sessions right now. When they can't, the row says what happens to reports meanwhile and what to do: for Claude Code, a command with a button that copies it, and, when the `claude` command isn't signed in or is too old, a **Sign in** or **Update** button that opens Terminal running that command; for Codex, open or reopen the Codex app.
 - **Reports:** the 30 newest, each with its first snapshot, device, arrival time, the session it went to (or why it is waiting) and its first notes. Click one to see its snapshots and notes side by side. **Open in Claude Code** or **Open in Codex** reopens that session, and **Show in Finder** shows the report folder.
 - At the bottom, **Open inbox** opens the inbox folder, and **Quit** stops Redline.
 
@@ -403,7 +403,7 @@ The installer signs Redline with your Apple Development certificate when it can 
 The Codex app isn't installed, isn't running or doesn't respond. The Agents row in the panel says which. Open the Codex app. If it still doesn't respond after you reopen it, a Codex update may have changed how Redline reaches it: [update Redline](#update). If reports never arrive at all, open `/hooks` in Codex and trust "Report delivery". If you installed Codex after Redline, run `~/.local/bin/redline setup`.
 
 **A notification says to run `claude auth login`.**
-The report needs a new Claude Code session, or a closed one resumed, and the `claude` command, which does that, isn't signed in or is too old for the Claude app. Open sessions don't need it. The report waits in the inbox, and Redline delivers it once the command is ready. Run `claude auth login`, or `claude update` when the panel says the command is too old.
+The report needs a new Claude Code session, or a closed one resumed, and the `claude` command, which does that, isn't signed in or is too old for the Claude app. Open sessions don't need it. The report waits in the inbox, and Redline delivers it once the command is ready. Click **Sign in** or **Update** in the Agents row of Redline's menu: it opens Terminal running `claude auth login` or `claude update`, and you finish signing in in your browser. Redline never sees your sign-in. You can also run the command yourself.
 
 **A report waits in the inbox.**
 The panel says why, for example when several sessions work in the same worktree and none was picked. Pick a session in Send to for the next report. To deliver the waiting ones, ask a session to call `check_messages` (Claude Code sessions started after the install) or to run `redline check` in the project folder.
