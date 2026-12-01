@@ -4,8 +4,11 @@ Notable changes to Redline. The format follows [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+## [0.1.11] - 2026-12-01
+
 ### Added
 
+- The menu bar panel has a Tailscale row, and "Set up Tailscale" opens a window with three steps that each check themselves: Tailscale on this Mac, with a direct download of Tailscale's standalone app; Tailscale on the iPhone, with a QR code for its App Store page; and a check from your app. "Check" opens the app on the iPhone over Xcode's device link, and the app connects to the Mac's Tailscale address and proves it reached Redline. The app, the window and the panel show the result. A failed check shows the most likely fix, such as turning Tailscale on, signing in to the same account or unlocking the iPhone. A build or a Mac without the check keeps working with the other as before.
 - The Claude Code row in Redline's menu has a **Sign in** button when the `claude` command isn't signed in, and an **Update** button when it is too old. The button opens Terminal running `claude auth login` or `claude update`, with the same `claude` command and `CLAUDE_CONFIG_DIR` that delivery uses. You finish signing in in your browser; Redline never sees it. The command to copy stays.
 
 ## [0.1.10] - 2026-12-01
@@ -127,7 +130,8 @@ Notable changes to Redline. The format follows [Keep a Changelog](https://keepac
 
 First public release.
 
-[Unreleased]: https://github.com/mericksters13/agent-redline-ios/compare/0.1.10...HEAD
+[Unreleased]: https://github.com/mericksters13/agent-redline-ios/compare/0.1.11...HEAD
+[0.1.11]: https://github.com/mericksters13/agent-redline-ios/compare/0.1.10...0.1.11
 [0.1.10]: https://github.com/mericksters13/agent-redline-ios/compare/0.1.9...0.1.10
 [0.1.9]: https://github.com/mericksters13/agent-redline-ios/compare/0.1.8...0.1.9
 [0.1.8]: https://github.com/mericksters13/agent-redline-ios/compare/0.1.7...0.1.8

@@ -392,6 +392,7 @@ final class DebugSession {
             guard !Task.isCancelled else { return }
             offerRecentScreenshot()
             offerUndeliveredReports()
+            checkTailscaleIfAsked()
         }
 
         // Launch arguments for checking layouts on a device without touching it:
@@ -1244,6 +1245,29 @@ final class DebugSession {
         let patience = ReportDelivery.patience
         Task(priority: .utility) { [store] in
             _ = await ReportDelivery.deliver(from: store, bundleID: Bundle.main.bundleIdentifier, patience: patience)
+        }
+    }
+
+    /// Set once this launch's Tailscale check has started, so it runs once.
+    @ObservationIgnored private var checkedTailscale = false
+
+    /// Runs the Tailscale check the Mac asked for when it opened the app, and says how it went.
+    ///
+    /// The Mac opens the app over Xcode's device link with the check's ID in its environment, from
+    /// its Tailscale setup window. Nothing runs without it.
+    private func checkTailscaleIfAsked() {
+        guard !checkedTailscale,
+            let id = ProcessInfo.processInfo.environment[HubLink.checkVariable], !id.isEmpty,
+            let address = store.hubAddress(), let bundleID = Bundle.main.bundleIdentifier
+        else { return }
+        checkedTailscale = true
+        let patience = ReportDelivery.patience
+        Task {
+            switch await HubLink.checkTailscale(id: id, bundleID: bundleID, address: address, patience: patience) {
+            case .reached: show(Toast(message: "This app reaches the Mac over Tailscale"))
+            case .unreachable: showFailure("This app can't reach the Mac over Tailscale. The Mac shows the fix.")
+            case .notSent: showFailure("This app couldn't reach the Mac to check Tailscale")
+            }
         }
     }
 

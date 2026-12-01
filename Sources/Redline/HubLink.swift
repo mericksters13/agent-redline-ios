@@ -147,6 +147,106 @@ enum HubLink {
         var sourceFile: String?
     }
 
+    /// Sent when the hub opened the app to check Tailscale, in place of an offer.
+    struct CheckRequest: Codable, Equatable, Sendable {
+        /// Always "check": tells this request from an offer.
+        var kind = "check"
+        var device: String
+        var bundleID: String
+        var proof: String
+        /// The check the hub asked for when it opened the app.
+        var id: String
+        /// Whether the app reached the Mac's Tailscale address; false when it says so over a local
+        /// address.
+        var reached: Bool
+    }
+
+    /// The hub's answer to a check.
+    struct CheckReply: Codable, Equatable, Sendable {
+        var refused: String? = nil
+    }
+
+    /// The variable the hub sets in the app's environment when it opens the app to check
+    /// Tailscale, holding the check's ID.
+    ///
+    /// Must match the Mac's `TailscaleCheck.variable`.
+    static let checkVariable = "REDLINE_CHECK_TAILSCALE"
+
+    /// How a Tailscale check went, as the app tells the person holding the phone.
+    enum CheckOutcome: Equatable, Sendable {
+        /// The app reached the Mac over Tailscale, and the hub has the result.
+        case reached
+        /// The Mac's Tailscale address didn't answer; the hub heard so over a local address.
+        case unreachable
+        /// The hub couldn't be told either way.
+        case notSent
+    }
+
+    /// Checks that the app reaches the Mac over Tailscale, as the hub asked when it opened the app.
+    ///
+    /// Tries only the Mac's Tailscale address first, which only Tailscale carries, so a local
+    /// network can't make the check pass. When it doesn't answer, the app says so to the hub over a
+    /// local address.
+    @concurrent
+    static func checkTailscale(id: String, bundleID: String, address: Address, patience: TimeInterval) async
+        -> CheckOutcome
+    {
+        guard let token = address.token, let port = NWEndpoint.Port(rawValue: address.port) else { return .notSent }
+        if let host = address.tailscaleHost {
+            let line = Line(host: host, port: port)
+            defer { line.close() }
+            if await line.open(patience: min(patience, 8)),
+                case .proven(let proof) = await greet(line, device: address.device, bundleID: bundleID, token: token),
+                await sendCheck(id: id, reached: true, on: line, proof: proof, address: address, bundleID: bundleID)
+            {
+                return .reached
+            }
+        }
+        var local = address
+        local.remoteHost = nil
+        let reached = await reach(local, bundleID: bundleID, token: token, port: port, patience: patience)
+        guard let (line, proof) = reached.hub else { return .notSent }
+        defer { line.close() }
+        let sent = await sendCheck(id: id, reached: false, on: line, proof: proof, address: address, bundleID: bundleID)
+        return sent ? .unreachable : .notSent
+    }
+
+    /// Sends the check's result on a line whose hub has proven itself, and reads the hub's answer.
+    ///
+    /// True when the hub took it.
+    private static func sendCheck(
+        id: String,
+        reached: Bool,
+        on line: Line,
+        proof: String,
+        address: Address,
+        bundleID: String
+    ) async -> Bool {
+        let request: Data
+        do {
+            request = try encode(
+                CheckRequest(device: address.device, bundleID: bundleID, proof: proof, id: id, reached: reached)
+            )
+        } catch {
+            Log.hubLink.error("Couldn't write the Tailscale check: \(error.localizedDescription, privacy: .public)")
+            return false
+        }
+        guard await line.send(request), let data = await line.read() else { return false }
+        do {
+            let reply = try decode(CheckReply.self, from: data)
+            if let refused = reply.refused {
+                Log.hubLink.notice("The hub turned down the Tailscale check: \(refused, privacy: .public)")
+                return false
+            }
+            return true
+        } catch {
+            Log.hubLink.error(
+                "Couldn't read the hub's answer to the check: \(error.localizedDescription, privacy: .public)"
+            )
+            return false
+        }
+    }
+
     /// An open chat a report can go to.
     struct Chat: Codable, Equatable, Sendable, Identifiable {
         var id: String

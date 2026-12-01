@@ -95,6 +95,29 @@ struct Devicectl: Sendable {
             ))?.status == 0
     }
 
+    /// Opens an app on the phone, quitting it first if it runs, with `environment` added to the
+    /// app's environment.
+    ///
+    /// devicectl passes on its own variables that start with `DEVICECTL_CHILD_`, without that
+    /// start. Returns nil once the app is open, else why it couldn't be opened, such as on a locked
+    /// phone, one Xcode's device link can't reach, or one without the app.
+    func launch(_ bundleID: String, on udid: String, environment: [String: String]) -> String? {
+        var variables = ProcessInfo.processInfo.environment
+        for (name, value) in environment { variables["DEVICECTL_CHILD_" + name] = value }
+        let arguments = ["device", "process", "launch", "--device", udid, "--terminate-existing", "--quiet", bundleID]
+        let result: (status: Int32, output: Data)
+        do {
+            result = try Self.run(executable, arguments: arguments, environment: variables, includingErrors: true)
+        } catch {
+            return "devicectl didn't start: \(error.localizedDescription)"
+        }
+        guard result.status != 0 else { return nil }
+        // Quiet, devicectl writes only its error: the first line says what went wrong.
+        let text = String(decoding: result.output, as: UTF8.self)
+        let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        return line.isEmpty ? "devicectl exited with \(result.status)" : line
+    }
+
     /// Runs devicectl and decodes the JSON it writes.
     ///
     /// Throws when it can't start, fails, or writes something that doesn't decode.
@@ -115,14 +138,20 @@ struct Devicectl: Sendable {
 
     /// Runs a command and returns its exit status and standard output.
     ///
-    /// Throws when it can't start.
-    static func run(_ executable: URL, arguments: [String]) throws -> (status: Int32, output: Data) {
+    /// `includingErrors` adds its standard error to the output. Throws when it can't start.
+    static func run(
+        _ executable: URL,
+        arguments: [String],
+        environment: [String: String]? = nil,
+        includingErrors: Bool = false
+    ) throws -> (status: Int32, output: Data) {
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
+        if let environment { process.environment = environment }
         let pipe = Pipe()
         process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
+        process.standardError = includingErrors ? pipe : FileHandle.nullDevice
         try process.run()
         let output = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
