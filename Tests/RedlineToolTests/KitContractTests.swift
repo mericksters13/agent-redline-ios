@@ -48,8 +48,16 @@ struct KitContractTests {
         let hello = HubLink.Hello(device: "D", bundleID: "com.example.app", nonce: "a")
         #expect(
             try kitToMac(hello, as: HubMessage.Hello.self)
-                == HubMessage.Hello(kind: "hello", device: "D", bundleID: "com.example.app", nonce: "a")
+                == HubMessage.Hello(
+                    kind: "hello",
+                    device: "D",
+                    bundleID: "com.example.app",
+                    nonce: "a",
+                    version: HubLink.kitVersion
+                )
         )
+        // The kit and the Mac tool are released together, at one version.
+        #expect(HubLink.kitVersion == Update.version)
         let challenge = HubMessage.Challenge(nonce: "h", proof: "p")
         #expect(
             try HubLink.decode(HubLink.Challenge.self, from: HubMessage.encode(challenge).dropLast())

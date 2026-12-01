@@ -24,6 +24,8 @@ DEFAULT_REPO="https://github.com/mericksters13/agent-redline-ios"
 LABEL="com.agentredline.hub"
 # The bundle identifier of the earlier version's app, Agentic Debugging.app.
 OLD_LABEL="com.iosagenticdebuggingkit.hub"
+# Where redline setup keeps the person's answer about Claude Code's permission rule for redline update.
+SETUP_DOMAIN="com.agentredline.setup"
 # Added to ~/.zprofile when ~/.local/bin isn't on PATH. Removed on uninstall by this exact text.
 # shellcheck disable=SC2016 # $HOME and $PATH are for the login shell to expand.
 PATH_LINE='export PATH="$HOME/.local/bin:$PATH" # Added by the Redline installer'
@@ -69,13 +71,14 @@ set_paths() {
 usage() {
     cat <<'USAGE'
 Installs Redline on this Mac: the redline command, the Redline menu bar app, the Codex hook and
-Claude Code's MCP server. Running it again updates Redline.
+Claude Code's MCP server. Running it again updates Redline, as redline update does with the latest
+release. The menu bar app also updates itself once a day.
 
 Usage:
   install.sh                install or update
   install.sh uninstall      remove Redline; saved reports stay
-  install.sh --no-input     never wait for input: don't run claude update or claude auth login,
-                            list them instead. On by default when a coding agent or CI runs it,
+  install.sh --no-input     never wait for input: don't run claude update or ask about
+                            Claude Code's permission rule for redline update; list them instead. On by default when a coding agent or CI runs it,
                             and with REDLINE_NO_INPUT=1.
   install.sh --no-start     install, but don't start Redline or add the login item
                             (for tests and CI); with uninstall, leave launchd alone
@@ -95,8 +98,9 @@ step() {
     printf '\n==> %s\n' "$1"
 }
 
-# Adds a line to the checklist: a status (Done, Needs you, Skipped, Stopped) and one or more lines
-# of text, the later ones indented under the first. Paths in the home folder are shown with ~.
+# Adds a line to the checklist: a status (Done, Needs you, Optional, Later, Skipped, Stopped) and
+# one or more lines of text, the later ones indented under the first. Paths in the home folder are
+# shown with ~.
 item() {
     local status="$1" first=true line tilde="~"
     shift
@@ -683,7 +687,9 @@ remove_old_file() {
     fi
 }
 
-# What the claude command still needs, from the user, to start new chats.
+# What the claude command still needs, from the user, to start new chats. Its sign-in isn't asked
+# for here: open chats take reports without it, and Redline asks for claude auth login when a
+# report needs a new or closed chat.
 check_claude() {
     local version
     find_claude
@@ -703,8 +709,24 @@ check_claude() {
     if "$CLAUDE" auth status >/dev/null 2>&1; then
         item "Done" "Claude Code: the claude command is signed in"
     else
-        item "Needs you" "Claude Code: the claude command isn't signed in. It starts new chats for reports, with its own sign-in, separate from the Claude app's." \
-            "Run: claude auth login"
+        item "Later" "Claude Code: the claude command isn't signed in. Open chats take reports without it." \
+            "When a report needs a new or closed chat, Redline asks you to run: claude auth login"
+    fi
+}
+
+# Whether Claude Code may run redline update without asking: the one permission rule redline setup
+# offers, and adds only when the person answers yes in a terminal. Never added here, since an
+# agent may be running the installer.
+check_update_rule() {
+    local settings="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
+    [ -n "$CLAUDE" ] || [ -d "$HOME/.claude" ] || return 0
+    if grep -qF '"Bash(redline update)"' "$settings" 2>/dev/null; then
+        item "Done" "Updates: Claude Code can run redline update without asking"
+    elif [ "$(defaults read "$SETUP_DOMAIN" askedToAllowUpdates 2>/dev/null)" = "1" ]; then
+        item "Skipped" "Updates: Claude Code asks you before it runs redline update, as you chose"
+    else
+        item "Optional" "Updates: to let Claude Code run redline update without asking, run this in your terminal and answer yes:" \
+            "$COMMAND setup"
     fi
 }
 
@@ -861,6 +883,7 @@ install() {
     run_setup
     remove_old_install
     check_claude
+    check_update_rule
     register_mcp
     start_redline
     check_codex
@@ -1076,6 +1099,7 @@ uninstall() {
     fi
 
     rm -rf "$CACHE"
+    defaults delete "$SETUP_DOMAIN" >/dev/null 2>&1 || true
     item "Done" "Kept your reports in $DATA. Delete that folder to remove them."
     if [ -d "$OLD_DATA" ] && [ ! -L "$OLD_DATA" ]; then item "Done" "Kept the earlier version's reports in $OLD_DATA"; fi
     if [ -e "$HOME/.codex/hooks.json.before-redline" ] || [ -e "$HOME/.claude/settings.json.before-redline" ]; then

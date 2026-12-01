@@ -476,6 +476,22 @@ struct HubTests {
         #expect(stranger.proof == nil)
         #expect(stranger.refused != nil)
 
+        // A build with a newer kit starts the menu bar app's update; one with the same kit, an older
+        // one or none doesn't, and neither does an app this hub doesn't know.
+        let newer = Mutex<[String]>([])
+        hub.whenKitIsNewer = { kit in newer.withLock { $0.append(kit) } }
+        for kit in ["99.0.0", Update.version, "0.0.1", nil] {
+            _ = hub.challenge(
+                HubMessage.Hello(kind: "hello", device: phone, bundleID: app, nonce: "a", version: kit),
+                nonce: "h"
+            )
+        }
+        _ = hub.challenge(
+            HubMessage.Hello(kind: "hello", device: "someone", bundleID: app, nonce: "a", version: "99.0.0"),
+            nonce: "h"
+        )
+        #expect(newer.withLock { $0 } == ["99.0.0"])
+
         let reports: [HubMessage.Offer.Report] = [.init(id: "20261004-031600", finishedAt: .now)]
         #expect(hub.answerNow(offer(token: token, reports: reports), nonces: nonces).refused == nil)
         // A proof from another connection, such as one seen on the network, isn't taken.

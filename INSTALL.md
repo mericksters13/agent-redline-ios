@@ -1,43 +1,57 @@
 # Installing Redline: instructions for coding agents
 
-This file is for a coding agent, such as Claude Code or Codex, that a user asked to "install Redline and add it to this app". Follow the steps in order. The user's own guide is the [README](https://github.com/mericksters13/agent-redline-ios#readme).
+This file is for a coding agent, such as Claude Code or Codex, that a user asked to "install Redline and add it to this app", or to "update Redline" (see [Updating Redline](#updating-redline)). Follow the steps in order. The user's own guide is the [README](https://github.com/mericksters13/agent-redline-ios#readme).
 
 Redline has two parts: a Mac side (the `redline` command and the `Redline.app` menu bar app) that one installer sets up, and a Swift package, `Redline`, that goes into the user's iOS app with one line, `.redline()`.
 
 ## Rules
 
-- **Never ask for, type or handle credentials.** Signing in the `claude` command (`claude auth login`) and trusting the Codex hook are the user's to do. List them for the user at the end.
-- **Never run `sudo`.** When the installer stops with a `sudo` command, give that command to the user, then have them run the installer again.
-- **If you do run the installer** at the user's request, don't run it as root, and don't pass it `--no-start`: that option is for tests and CI.
+- **The user's request is the approval.** "Install Redline" or "update Redline" approves running Redline's installer on this Mac. You run it; you don't hand it to the user, unless your own safety check refuses to run it (see step 1).
+- **Never ask for, type or handle credentials.** Signing in the `claude` command (`claude auth login`) and trusting the Codex hook are the user's to do.
+- **Never run `sudo`.** When the installer stops with a `sudo` command, give that command to the user, then run the installer again once they say it's done.
+- **Never add the Claude Code permission rule yourself.** The installer and `redline setup` ask the user, in their own terminal, whether Claude Code may run `redline update` without asking. Don't edit `~/.claude/settings.json` or answer that question for them.
+- **Don't run the installer as root**, and don't pass it `--no-start`: that option is for tests and CI.
 - **Change only what these steps name** in the user's project: the package dependency and the `.redline()` line. No Info.plist keys, permissions, build settings or build phases are needed.
 
-## 1. Hand the user the Mac installer
+## 1. Run the Mac installer
 
-Don't run the installer yourself. It downloads and runs code that changes the Mac outside the project, which agent safety checks (Claude Code's auto mode, Codex's sandbox) block or stop to ask about. It's the one step the user takes.
+Once you've read this guide and found the app (step 2), your first message, before you change anything, says in a few lines what you'll do:
 
-Once you've read this guide and found the app (step 2), your first message, before you change anything, says in a few lines:
+- install the Mac side (the `redline` command and the Redline menu bar app), which builds from source with Xcode, so the first run takes a few minutes;
+- add the `Redline` package to the app target and `.redline()` to the root view.
 
-- what you'll change in their project: the `Redline` package on the app target and `.redline()` on the root view;
-- the one command for them to run in their own terminal, for the Mac side:
+Then run the installer in the background, since it can take longer than a foreground command may run:
 
-  ```sh
-  npx agent-redline-ios
-  ```
+```sh
+npx --yes agent-redline-ios@latest --no-input
+```
 
-  It installs the `redline` command and the Redline menu bar app, and connects Claude Code and Codex. It builds from source with Xcode, so the first run takes a few minutes, and it ends with a checklist. `npx` needs Node.js 18 or later; without it, give them this instead, which downloads the same installer and runs it only when the download worked:
+`npx` needs Node.js 18 or later. Without it, run this instead, which downloads the same installer and runs it only when the download worked:
 
-  ```sh
-  (f="$(mktemp)" && trap 'rm -f "$f"' EXIT && curl -fsSL https://raw.githubusercontent.com/mericksters13/agent-redline-ios/main/install.sh -o "$f" && bash "$f")
-  ```
+```sh
+(f="$(mktemp)" && trap 'rm -f "$f"' EXIT && curl -fsSL https://raw.githubusercontent.com/mericksters13/agent-redline-ios/main/install.sh -o "$f" && bash "$f" --no-input)
+```
 
-Then carry on with steps 2 to 5 while they run it.
+Carry on with steps 2 to 5 while it runs, and check its result (below) when it exits.
 
-If the user asks you to run it anyway, run `npx --yes agent-redline-ios@latest --no-input` in the background (it can take longer than a foreground command may run) and wait for it to exit.
+**If your safety check refuses to run it**, such as Claude Code's auto mode blocking a command that downloads and runs code, don't try another way around the check. Give the user the command to run in their own terminal (`npx agent-redline-ios`, or the curl command above without `--no-input`), say why, and carry on with steps 2 to 5. Then check the result the same way, once they say it finished.
 
-**Checking it finished.** The installer writes `~/Library/Application Support/Redline/install-report.txt`. An install that stops while replacing the earlier version, Agentic Debugging, writes it to `~/Library/Caches/Redline/install-report.txt` instead, so check both and use the newer. A report counts only when the file was modified after you handed over the command: compare its modification time, to the second (`stat -f '%Sm' -t '%Y-%m-%d %H:%M:%S' <file>`), with the time you sent your message. An older report is from an earlier run, so the user still has to run the installer.
+**Checking it finished.** The installer writes `~/Library/Application Support/Redline/install-report.txt`. An install that stops while replacing the earlier version, Agentic Debugging, writes it to `~/Library/Caches/Redline/install-report.txt` instead, so check both and use the newer. A report counts only when the file was modified after the installer started: compare its modification time, to the second (`stat -f '%Sm' -t '%Y-%m-%d %H:%M:%S' <file>`), with the time you started it. An older report is from an earlier run.
 
-- It worked when the report starts with `Redline install checklist`. Items marked Needs you don't mean it failed.
-- It stopped when the report starts with `Redline is not installed.`: the Stopped line names the problem and its one fix, such as `sudo xcodebuild -license accept`. Give the user that fix and ask them to run the installer again.
+- It worked when the report starts with `Redline install checklist`. Items marked Needs you, Optional or Later don't mean it failed.
+- It stopped when the report starts with `Redline is not installed.`: the Stopped line names the problem and its one fix. When the fix is yours to make, make it and run the installer again. When it needs `sudo`, such as `sudo xcodebuild -license accept`, or the App Store, give the user the fix, and run the installer again once they say it's done.
+
+## Updating Redline
+
+When the user asks you to update Redline, run this in the background and wait for it to exit:
+
+```sh
+redline update
+```
+
+It installs the latest release when it is newer than the installed one, the same way the installer does, and changes no settings that aren't Redline's. It prints the installer's checklist, which it also saves to `install-report.txt`. If `redline` isn't on `PATH` yet, run `~/.local/bin/redline update`. If Redline isn't installed, follow step 1 instead.
+
+When the user has allowed it in `redline setup`, Claude Code runs `redline update` without a permission prompt. Otherwise Claude Code may ask the user first; if your safety check refuses the command, give it to the user to run. The menu bar app also updates itself once a day, so an update is rarely needed by hand.
 
 ## 2. Find the app's project
 
@@ -149,18 +163,22 @@ If the project has its own build instructions (a Makefile, a script, or rules in
 
 ## 6. Tell the user what is left
 
-End with a short message that gives:
+End with a short message that gives only the steps the user must take, each with its exact command or click:
 
-1. Every **Needs you** item from the installer's checklist (`install-report.txt`), with its exact command or click. These are typically:
-   - `claude auth login` (or `claude update`), when the `claude` command isn't signed in or is too old for the Claude app.
+1. Every **Needs you** item from the installer's checklist (`install-report.txt`). These are typically:
+   - `claude update`, when the `claude` command is too old for the Claude app.
    - In Codex, open `/hooks` and trust "Report delivery".
    - Open a new terminal window, when the installer added `~/.local/bin` to `PATH`.
-2. After the Mac installer finishes, open Redline and run `redline doctor --project <app-project-folder>` (or `~/.local/bin/redline doctor` if PATH is not ready). It checks the running Mac app, project access, report storage, Local Network access and a chat for the app, including chats in other checkouts. Follow the **Incomplete** actions you can resolve, then rerun doctor after each setup change. For a macOS permission prompt, tell the user which access Redline needs and let them approve it; an agent cannot grant that access. Exit `0` means the Mac checks passed; exit `1` means a step remains. Doctor uses a temporary storage probe without changing agent settings, contacting an iOS app or sending a report.
+2. The **Optional** item, when the checklist has it: to let Claude Code update Redline without asking, the user runs `~/.local/bin/redline setup` in their own terminal and answers yes.
 3. Start a new Claude Code chat in the project, or restart this one: a chat loads Redline's MCP server when it starts. A Codex chat registers the next time the user sends it a message.
-4. Open Redline and allow Local Network and, when projects are there, Documents access. If Local Network was denied, enable Redline in System Settings > Privacy & Security > Local Network. Notifications are optional.
-5. Run the Debug build on a simulator or a physical iPhone. For an iPhone, pair it with Xcode, accept trust prompts, and enable Developer Mode in Settings > Privacy & Security; restart and confirm Enable. Keep it on the Mac's local network and allow the app's Local Network prompt. If denied, enable the app in Settings > Privacy & Security > Local Network. After the first install, quit and reopen Redline to rescan.
+4. Allow Redline's macOS prompts: Local Network and, when projects are there, Documents access. If Local Network was denied, enable Redline in System Settings > Privacy & Security > Local Network. Notifications are optional.
+5. Run the Debug build on a simulator or a physical iPhone. For an iPhone, pair it with Xcode, accept trust prompts, and enable Developer Mode in Settings > Privacy & Security; restart and confirm Enable. Keep it on the Mac's local network and allow the app's Local Network prompt. If denied, enable the app in Settings > Privacy & Security > Local Network. Redline finds the first install on the iPhone by itself, within two minutes of Xcode's build.
 6. Tap the floating Redline button, tap an element, write a note and tap Send. The first time, pick this chat in Send to. Confirm the note and snapshot arrive; neither the installer checklist nor doctor proves delivery.
 
-If the user hasn't run the installer yet, or it stopped, say that first, with the command or the fix.
+Before you send that message, run `redline doctor --project <app-project-folder>` yourself (or `~/.local/bin/redline doctor` if PATH is not ready). It checks the running Mac app, project access, report storage, Local Network access and a chat for the app, including chats in other checkouts. Fix the **Incomplete** items you can, rerun doctor after each fix, and pass on the rest. For a macOS permission prompt, tell the user which access Redline needs and let them approve it; an agent cannot grant that access. Exit `0` means the Mac checks passed; exit `1` means a step remains. Doctor uses a temporary storage probe without changing agent settings, contacting an iOS app or sending a report.
+
+Don't list `claude auth login`. Open chats take reports without it. When a report needs a new or closed Claude Code chat, Redline asks the user to run it, and the report waits until then.
+
+If the installer stopped, or the user still has to run it because your safety check refused it, say that first, with the command or the fix.
 
 To remove Redline later, the user runs `npx agent-redline-ios uninstall`. Saved reports stay in `~/Library/Application Support/Redline`.

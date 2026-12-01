@@ -8,7 +8,7 @@ import UserNotifications
 
 /// The tool's version, which the MCP server reports. scripts/build-hub-app.sh writes the same
 /// into the app bundle.
-let version = "0.1.9"
+let version = Update.version
 
 /// The help text printed for `redline` with no or unknown arguments.
 let usage = """
@@ -27,11 +27,16 @@ let usage = """
           Checks Mac setup for the first report, using the running Redline Mac app.
           Does not change agent settings or send a report. An access probe may show a system prompt.
       redline setup [--no-input]
-          Checks that the claude command is installed, new enough and signed in, running claude
-          update and claude auth login in this terminal when needed, and adds the Codex hook that
-          hands reports to a chat when nothing else can. Claude Code needs no hooks, and Cursor's
-          from an earlier setup are removed. Other hooks stay as they are. With --no-input, or with
-          no terminal, it only prints what you need to run.
+          Checks that the claude command is installed and new enough, running claude update in
+          this terminal when needed, and adds the Codex hook that hands reports to a chat when
+          nothing else can. Claude Code needs no hooks, and Cursor's from an earlier setup are
+          removed. Other hooks stay as they are. Asks once whether Claude Code may run redline
+          update without asking. With --no-input, or with no terminal, it only prints what you
+          need to run.
+      redline update
+          Installs the latest release of Redline when it is newer than this one, the same way the
+          installer does. Asks nothing and changes no settings that aren't Redline's. The menu bar
+          app runs it by itself once a day.
       redline remove
           Removes Redline's hooks from Codex and Claude Code settings, and Cursor's from an earlier
           setup. Other hooks stay.
@@ -233,6 +238,10 @@ case "app":
     hub.whenListenerFails = { reason in
         Task { @MainActor in failToStart("\(reason). Phones and simulators can't send reports without it.") }
     }
+    // The app keeps itself up to date: once a day, and when a build has a newer kit than this hub.
+    // Set before the hub starts, like the handler above, since connections read it.
+    let updates = AutoUpdate(paths: paths) { hub.log($0) }
+    hub.whenKitIsNewer = { updates.kitIsNewer($0) }
     // Before the hub starts: once its status is written, the menu bar app opening next can ask
     // it to stop, and a hub without these handlers would be ended without letting go of its
     // hand-overs. A stop asked for while the hub starts waits until it has started.
@@ -241,6 +250,7 @@ case "app":
         failToStart("Another hub is running and didn't stop. Quit it, then open Redline again.")
     }
     HubAppContext.hub = hub
+    updates.start()
     // Report notifications come from Redline; macOS asks the user once. They show while the
     // panel is open too.
     UNUserNotificationCenter.current().delegate = ForegroundNotifications.shared
@@ -330,11 +340,12 @@ case "setup", "remove":
         printError(usage)
         exit(64)
     }
-    // First: new Claude Code chats need the claude command signed in. What's still missing is
-    // printed for the user, and setup goes on, so the other agents still get their hooks. It
-    // doesn't fail setup: the exit status says whether a settings file couldn't be updated, which
-    // the installer reads, and the installer checks the claude command on its own. An installed
-    // claude command counts too: the hub offers new Claude chats whenever it finds one.
+    // First: new Claude Code chats need the claude command, signed in, which delivery asks for
+    // when a report needs one. What's still missing is printed for the user, and setup goes on,
+    // so the other agents still get their hooks. It doesn't fail setup: the exit status says
+    // whether a settings file couldn't be updated, which the installer reads, and the installer
+    // checks the claude command on its own. An installed claude command counts too: the hub
+    // offers new Claude chats whenever it finds one.
     if adding,
         AgentSettings.isPresent(.claude) || AgentCommand.isClaudeAppInstalled() || AgentCommand.locate(.claude) != nil,
         ClaudeCLI.prepare(isAsking: options.isEmpty && isatty(STDIN_FILENO) != 0)
@@ -342,6 +353,16 @@ case "setup", "remove":
         print("Claude Code: the claude command is signed in and ready to start new chats.")
     }
     var failed = false
+    // The one permission rule Redline offers Claude Code, so agents can run redline update.
+    if adding {
+        if AgentSettings.isPresent(.claude) || AgentCommand.locate(.claude) != nil,
+            !UpdatePermission.offer(isAsking: options.isEmpty && isatty(STDIN_FILENO) != 0)
+        {
+            failed = true
+        }
+    } else if !UpdatePermission.remove() {
+        failed = true
+    }
     for agent in Agent.allCases {
         // The hub offers Codex chats whenever it finds the codex command, so its hook goes in
         // even before Codex has made its settings folder.
@@ -401,6 +422,13 @@ case "setup", "remove":
 
 case "status":
     printStatus(paths)
+
+case "update":
+    guard arguments.count == 1 else {
+        printError(usage)
+        exit(64)
+    }
+    exit(Update.run(paths: paths))
 
 default:
     print(usage, terminator: "")

@@ -12,13 +12,13 @@ import SystemConfiguration
 /// simulator apps' folders are on the Mac, so the hub sees their reports as they're saved.
 ///
 /// Thread safety: everything that changes while the hub runs is in `state`, a `Mutex`, apart from
-/// `chatsWatchers`, which has its own. `simulators`, `listener`, `handoff`, `discovery` and
+/// `chatsWatchers`, which has its own. `simulators`, `builds`, `listener`, `handoff`, `discovery` and
 /// `pidLock` are written once in `start()`, before any source, queue or listener that reads them
 /// starts, and only read afterwards; `start()` and `stop()` run under `lifecycle`, so a stop
 /// waits for a start under way, and `stop()` runs once and leaves `hub.pid` alone unless
 /// `start()` took the lock.
-/// `whenListenerFails` is set before `start()` and only read afterwards. `logDescriptor` is used
-/// only on `writer`.
+/// `whenListenerFails` and `whenKitIsNewer` are set before `start()` and only read afterwards.
+/// `logDescriptor` is used only on `writer`.
 ///
 /// Lives for the whole process: PhoneLink, HubListener, SimulatorWatcher and Handoff hold it
 /// unowned.
@@ -38,6 +38,7 @@ final class Hub: @unchecked Sendable {
     /// It runs no hooks, so its chats are found from its own files.
     private let claudeChats: @Sendable () -> [ClaudeSessions.Session]
     private var simulators: SimulatorWatcher?
+    private var builds: PhoneBuildWatcher?
     private var listener: HubListener?
     private var doctor: DoctorConnection?
     private var handoff: Handoff?
@@ -84,6 +85,9 @@ final class Hub: @unchecked Sendable {
         var filing: Set<String> = []
         /// Set once `stop()` has drained the inbox: no report is filed after the last writes.
         var isStopping = false
+        /// How many times each app was built for iPhones, so only the looks after its last build
+        /// run; nil's for builds that can't be told apart.
+        var builds: [String?: Int] = [:]
     }
 
     private enum SavedFile: CustomStringConvertible {
@@ -100,9 +104,12 @@ final class Hub: @unchecked Sendable {
 
     /// How often the hub looks for newly paired phones and the apps newly installed on them.
     ///
-    /// Changes to the Mac's network, and apps installed on a simulator, are noticed as they happen;
-    /// for simulators this is only a backstop.
+    /// Changes to the Mac's network, apps installed on a simulator, and apps Xcode builds for
+    /// iPhones are noticed as they happen; for those this is only a backstop.
     static let discoveryInterval: TimeInterval = 1800
+    /// How long after Xcode builds a watched app for iPhones the hub looks for it on the paired
+    /// phones: Xcode installs it after the build, which takes seconds to a minute or two.
+    static let looksAfterBuild: [TimeInterval] = [20, 90]
     /// hub.log is moved to hub.log.1 once it grows past this.
     static let largestLog = 5_000_000
 
@@ -169,6 +176,7 @@ final class Hub: @unchecked Sendable {
         // Everything a source or queue reads is in place before any of them starts.
         handoff = Handoff(hub: self)
         simulators = SimulatorWatcher(hub: self)
+        builds = PhoneBuildWatcher(hub: self)
         listener = HubListener(hub: self)
         let hosts = Self.addresses()
         let remoteHost = Self.tailscaleAddress()
@@ -186,6 +194,7 @@ final class Hub: @unchecked Sendable {
         ChatDirectory.warm(paths: paths)
         handoff?.handOverRecent()
         simulators?.rescan()
+        builds?.start()
         listener?.start()
         // A listener that failed at once has stopped the hub, and `whenListenerFails` says so.
         guard !isStopped else { return true }
@@ -234,6 +243,7 @@ final class Hub: @unchecked Sendable {
             // queued meanwhile, or reports that rescan finds, must not start new chats.
             handoff?.finish()
             simulators?.stop()
+            builds?.stop()
             // A connection the listener took can still be filing a report: it finishes, with its
             // delivered ID queued to write, and later uploads are turned down.
             inbox.sync { state.withLock { $0.isStopping = true } }
@@ -251,6 +261,10 @@ final class Hub: @unchecked Sendable {
 
     /// Set before `start()` by the menu bar app, which shows why the listener failed and then exits.
     var whenListenerFails: (@Sendable (String) -> Void)?
+
+    /// Set before `start()` by the menu bar app, which updates itself when a build sends a newer kit
+    /// version than this hub's.
+    var whenKitIsNewer: (@Sendable (String) -> Void)?
 
     /// The hub can't take reports without its listener: it stops, so the next chat starts a new
     /// one, and exits, or first tells `whenListenerFails`.
@@ -402,6 +416,27 @@ final class Hub: @unchecked Sendable {
         }
     }
 
+    /// Xcode built `bundleID` for iPhones, or some app when nil: once Xcode has likely installed
+    /// it, the paired phones that didn't have it are looked at again, so a first install gets the
+    /// hub's address in a minute or two.
+    ///
+    /// Each new build of the app moves the looks to after it.
+    func appWasBuiltForPhones(_ bundleID: String?) {
+        if let bundleID, !apps.contains(bundleID) { return }
+        let build = state.withLock { state in
+            state.builds[bundleID, default: 0] += 1
+            return state.builds[bundleID, default: 0]
+        }
+        for delay in Self.looksAfterBuild {
+            queue.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, state.withLock({ !$0.isStopping && $0.builds[bundleID] == build }) else { return }
+                for link in state.withLock({ Array($0.links.values) }) {
+                    link.lookAgain(for: bundleID)
+                }
+            }
+        }
+    }
+
     private func link(for phone: Devicectl.Phone) -> PhoneLink {
         state.withLock { state in
             if let link = state.links[phone.udid] { return link }
@@ -453,6 +488,9 @@ final class Hub: @unchecked Sendable {
                 refused: "The app needs this Mac's address again; it gets it the next time Xcode can reach the phone."
             )
         }
+        // Only from an app this hub gave an address. The update installs the latest release, never
+        // the version the app names.
+        if let kit = hello.version, Update.isNewer(kit, than: Update.version) { whenKitIsNewer?(kit) }
         let nonces = HubMessage.Nonces(app: hello.nonce, hub: nonce)
         return HubMessage.Challenge(nonce: nonce, proof: HubMessage.proof(.hub, token: token, nonces: nonces))
     }

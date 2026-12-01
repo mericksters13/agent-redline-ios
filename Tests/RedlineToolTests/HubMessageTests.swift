@@ -12,6 +12,15 @@ struct HubMessageTests {
                 from: Data(#"{"bundleID":"com.example.app","device":"D","kind":"hello","nonce":"a"}"#.utf8)
             ) == HubMessage.Hello(kind: "hello", device: "D", bundleID: "com.example.app", nonce: "a")
         )
+        // A newer kit says its version; a build with an older kit leaves it out, as above.
+        #expect(
+            try HubMessage.decode(
+                HubMessage.Hello.self,
+                from: Data(
+                    #"{"bundleID":"com.example.app","device":"D","kind":"hello","nonce":"a","version":"0.2.0"}"#.utf8
+                )
+            ).version == "0.2.0"
+        )
         #expect(
             String(decoding: HubMessage.encode(HubMessage.Challenge(nonce: "h", proof: "p")), as: UTF8.self)
                 == #"{"nonce":"h","proof":"p"}"# + "\n"
