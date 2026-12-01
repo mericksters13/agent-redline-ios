@@ -68,6 +68,9 @@ struct HubPanel: View {
                 ForEach(model.devices) { DeviceRowView(device: $0) }
             }
             Divider().overlay(Color.white.opacity(0.12)).padding(.top, 4)
+            section("Tailscale")
+            TailscaleRowView(row: model.tailscale) { model.perform($0) }
+            Divider().overlay(Color.white.opacity(0.12)).padding(.top, 4)
             // Shown once the agents installed are known, which never holds the panel up.
             if !model.agents.isEmpty {
                 section("Agents")
@@ -164,6 +167,56 @@ struct HubPanel: View {
             .frame(minHeight: 28)
             .padding(.horizontal, 4)
             .contentShape(Rectangle())
+    }
+}
+
+/// Whether reports reach this Mac from other networks over Tailscale, and the one thing to do next.
+private struct TailscaleRowView: View {
+    let row: TailscaleSetup.Row
+    let perform: (TailscaleSetup.Row.Action) -> Void
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: "globe")
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .frame(width: 24)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("Send from anywhere")
+                        .font(.callout.weight(.semibold))
+                    Spacer(minLength: 0)
+                    Text(row.state)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                if let detail = row.detail {
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let action = row.action, let title = row.actionTitle {
+                    Button {
+                        perform(action)
+                    } label: {
+                        Text(title)
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 28)
+                            .background(Color.white.opacity(0.12), in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 2)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 5)
+        .accessibilityElement(children: .contain)
     }
 }
 

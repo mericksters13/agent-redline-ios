@@ -51,6 +51,9 @@ final class HubWindowModel {
         /// The devices whose last report came over Tailscale.
         var lastReportOverTailscale: Set<String> = []
         var simulators: [(udid: String, name: String)]
+        /// The latest Tailscale check of each paired phone.
+        var tailscaleChecks: [String: TailscaleCheck] = [:]
+        var isTailscaleInstalled = false
     }
 
     private(set) var devices: [DeviceRow] = []
@@ -60,6 +63,8 @@ final class HubWindowModel {
     private(set) var agents: [AgentRow] = []
     /// Where apps reach the hub, as the header says it.
     private(set) var reach = "Starting"
+    /// The Tailscale row: whether reports reach this Mac from other networks, and what to do next.
+    private(set) var tailscale = TailscaleSetup.row(mac: .notInstalled, phones: [])
     private let hub: Hub
     private var timer: Timer?
     /// The refresh under way; one at a time, cancelled when the panel closes.
@@ -165,6 +170,38 @@ final class HubWindowModel {
         if newReports != reports { reports = newReports }
         let newReach = Self.reach(state.status)
         if newReach != reach { reach = newReach }
+        let newTailscale = Self.tailscaleRow(state)
+        if newTailscale != tailscale { tailscale = newTailscale }
+    }
+
+    /// The Tailscale row, from the Mac's Tailscale address, each phone's check and where each phone's
+    /// last report came from.
+    nonisolated static func tailscaleRow(_ state: HubState) -> TailscaleSetup.Row {
+        let mac = TailscaleSetup.Mac(isInstalled: state.isTailscaleInstalled, address: state.status.remoteHost)
+        let phones = state.status.phones.map {
+            TailscaleSetup.Phone(
+                udid: $0.udid,
+                name: $0.name,
+                status: TailscaleSetup.PhoneStatus(
+                    check: state.tailscaleChecks[$0.udid],
+                    lastReportOverTailscale: state.lastReportOverTailscale.contains($0.udid)
+                )
+            )
+        }
+        return TailscaleSetup.row(mac: mac, phones: phones)
+    }
+
+    /// Does what the Tailscale row's button says.
+    func perform(_ action: TailscaleSetup.Row.Action) {
+        switch action {
+        case .setUp:
+            TailscaleSetupWindow.show(hub: hub)
+        case .openTailscale:
+            TailscaleApp.open()
+        case .check(let udid):
+            hub.checkTailscale(phone: udid)
+            refresh()
+        }
     }
 
     /// Where apps reach the hub, from its latest status.
@@ -208,7 +245,9 @@ final class HubWindowModel {
                         reports: reports,
                         lastReport: lastReport,
                         lastReportOverTailscale: overTailscale,
-                        simulators: simulators
+                        simulators: simulators,
+                        tailscaleChecks: hub.tailscaleChecks(),
+                        isTailscaleInstalled: TailscaleApp.url() != nil
                     )
                 )
             }

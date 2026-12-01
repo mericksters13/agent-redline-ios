@@ -110,6 +110,37 @@ struct KitContractTests {
             try HubMessage.decode(HubMessage.ChatsRequest.self, from: try HubLink.encode(offer).dropLast())
         }
 
+        let check = HubLink.CheckRequest(device: "D", bundleID: "com.example.app", proof: "p", id: "c1", reached: true)
+        #expect(
+            try kitToMac(check, as: HubMessage.CheckRequest.self)
+                == HubMessage.CheckRequest(
+                    kind: "check",
+                    device: "D",
+                    bundleID: "com.example.app",
+                    proof: "p",
+                    id: "c1",
+                    reached: true
+                )
+        )
+        // A check isn't taken for an offer, nor for a question about chats.
+        #expect(throws: DecodingError.self) {
+            try HubMessage.decode(HubMessage.Offer.self, from: try HubLink.encode(check).dropLast())
+        }
+        let asChats = try? HubMessage.decode(HubMessage.ChatsRequest.self, from: try HubLink.encode(check).dropLast())
+        #expect(asChats?.kind != "chats")
+        #expect(
+            try HubLink.decode(HubLink.CheckReply.self, from: HubMessage.encode(HubMessage.CheckReply()).dropLast())
+                == HubLink.CheckReply()
+        )
+        #expect(
+            try HubLink.decode(
+                HubLink.CheckReply.self,
+                from: HubMessage.encode(HubMessage.CheckReply(refused: "why")).dropLast()
+            ) == HubLink.CheckReply(refused: "why")
+        )
+        // The hub opens the app with the check's ID in the variable the kit reads.
+        #expect(HubLink.checkVariable == TailscaleCheck.variable)
+
         let list = HubMessage.ChatList(
             agents: ["claude", "codex"],
             chats: [

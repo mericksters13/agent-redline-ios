@@ -81,6 +81,12 @@ final class HubListener: @unchecked Sendable {
             _ = await lines.send(HubMessage.encode(await hub.chats(request, nonces: nonces)))
             return
         }
+        // Opened by the hub to check Tailscale, the app says whether it reached the Mac that way.
+        if let request = try? HubMessage.decode(HubMessage.CheckRequest.self, from: second), request.kind == "check" {
+            let reply = hub.checkArrived(request, nonces: nonces, overTailscale: lines.isOverTailscale)
+            _ = await lines.send(HubMessage.encode(reply))
+            return
+        }
         let offer: HubMessage.Offer
         do {
             offer = try HubMessage.decode(HubMessage.Offer.self, from: second)

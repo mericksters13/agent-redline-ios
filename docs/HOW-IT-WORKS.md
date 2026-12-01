@@ -38,6 +38,8 @@ The app sends every report the Mac hasn't confirmed when it launches, each time 
 4. The app sends each wanted report's files.
 5. Redline confirms what it now has.
 
+In place of an offer, an app can send a Tailscale check. The Mac's setup window opens the app over Xcode's device link with `devicectl device process launch`, which passes the check's ID in the app's environment (`REDLINE_CHECK_TAILSCALE`). The app connects to the Mac's Tailscale address only, says who it is, and sends `{"kind":"check","reached":true,...}` with its proof. Redline counts the check as passed only when the connection came from a Tailscale address. When that address doesn't answer within 8 seconds, the app sends the check with `"reached":false` over a local address instead, so Redline can show the fix. An app that doesn't answer within 45 seconds fails the check: its Redline is too old to know the check, or it reached the Mac by no route. An app without the check, and a Mac without it, keep working with each other as before.
+
 Each proof is an HMAC of both sides' random values for that connection, keyed with the token. So the token never crosses the network, and a proof can't be used again. Redline's own connection isn't encrypted: over the local network the report files cross as they are, and over Tailscale its tunnel encrypts them. Don't open the port with Tailscale Funnel or any other public address.
 
 ## How a chat is chosen
