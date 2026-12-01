@@ -101,7 +101,7 @@ enum Update {
             return 1
         }
         // Held until the process exits, which lets go of the lock.
-        print("Redline \(version) is installed. Looking for a newer release.")
+        print("\(Date.now.formatted(.iso8601)) Redline \(version) is installed. Looking for a newer release.")
         guard let tag = latestReleaseTag() else {
             print(
                 "Couldn't read the latest release from GitHub. Check your internet connection, then run redline update again."
@@ -144,6 +144,8 @@ enum Update {
         environment["REDLINE_REPO"] = nil
         installer.environment = environment
         installer.standardInput = FileHandle.nullDevice
+        // What this process printed comes before the installer's own output, in a log file too.
+        fflush(stdout)
         do {
             try installer.run()
         } catch {
