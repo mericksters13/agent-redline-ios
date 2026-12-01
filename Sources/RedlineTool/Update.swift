@@ -135,6 +135,10 @@ enum Update {
             print("Couldn't save the installer to \(folder.path): \(error.localizedDescription)")
             return 1
         }
+        // The installer stops the app, and gives up when the app is still handing a report over
+        // after 15 seconds: so the update waits for that first.
+        let hub = HubProcess.running(paths)
+        if let hub { waitForHandoffs(by: hub, paths: paths) }
         // The installer outside a checkout downloads the source at REDLINE_REF: the release's tag.
         let installer = Process()
         installer.executableURL = URL(filePath: "/bin/bash")
@@ -153,7 +157,41 @@ enum Update {
             return 1
         }
         installer.waitUntilExit()
+        if installer.terminationStatus != 0, let hub { reopenIfStopped(hub, paths: paths) }
         return installer.terminationStatus
+    }
+
+    /// The longest the update waits for the app to finish handing reports over.
+    static let longestHandoffWait: TimeInterval = 10 * 60
+
+    /// Waits, at most `longestHandoffWait`, while the hub `pid` hands a report over to its chat.
+    private static func waitForHandoffs(by pid: Int32, paths: HubPaths) {
+        let end = Date.now.addingTimeInterval(longestHandoffWait)
+        var isWaiting = false
+        while Inbox.reportsHandedOver(by: pid, paths: paths) > 0, Date.now < end {
+            if !isWaiting {
+                print("Redline is handing a report over to its chat. Waiting for that before updating.")
+                fflush(stdout)
+                isWaiting = true
+            }
+            Thread.sleep(forTimeInterval: 2)
+        }
+    }
+
+    /// After a failed install: opens the app again when the installer stopped it, and when the
+    /// installer told it to stop but gave up while it handed a report over, once it has quit.
+    ///
+    /// Nothing else opens it again: the app isn't kept alive by launchd.
+    private static func reopenIfStopped(_ pid: Int32, paths: HubPaths) {
+        let end = Date.now.addingTimeInterval(longestHandoffWait)
+        while HubProcess.running(paths) == pid, Inbox.reportsHandedOver(by: pid, paths: paths) > 0, Date.now < end {
+            Thread.sleep(forTimeInterval: 2)
+        }
+        // A handoff can end just before the app quits.
+        for _ in 0..<10 where HubProcess.running(paths) == pid { Thread.sleep(forTimeInterval: 1) }
+        guard HubProcess.running(paths) == nil else { return }
+        print("The update failed after it stopped Redline. Opening Redline again.")
+        HubProcess.startIfNeeded(paths)
     }
 }
 #endif

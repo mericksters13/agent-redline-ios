@@ -308,8 +308,9 @@ mcp_entry_is_ours() {
 # Removes Redline's hooks from the agent settings file $1 without the redline command, for
 # uninstall, as redline remove would: hooks that run the command at $2 (empty when another command
 # holds Redline's path), or the earlier version's agentic-debugging with a hook's arguments, go;
-# groups left empty go; everything else stays, even another tool's command named redline. Prints
-# removed, unchanged, unreadable or unwritable.
+# groups left empty go; so does the Bash(redline update) permission rule that setup may add;
+# everything else stays, even another tool's command named redline. Prints removed, unchanged,
+# unreadable or unwritable.
 remove_hooks_from() {
     /usr/bin/osascript -l JavaScript - "$1" "$2" 2>/dev/null <<'JS'
 function run(argv) {
@@ -332,7 +333,16 @@ function run(argv) {
             agents.indexOf(args[0]) >= 0 && events.indexOf(args[1]) >= 0;
     }
     var hooks = settings && settings.hooks, changed = false;
-    if (!hooks || typeof hooks !== "object") return "unchanged";
+    // The rule setup adds to Claude Code's settings when the person says yes, as in
+    // Sources/RedlineTool/UpdatePermission.swift; other rules stay.
+    var permissions = settings && settings.permissions;
+    if (permissions && Array.isArray(permissions.allow) && permissions.allow.indexOf("Bash(redline update)") >= 0) {
+        permissions.allow = permissions.allow.filter(function (rule) { return rule !== "Bash(redline update)"; });
+        if (permissions.allow.length === 0) delete permissions.allow;
+        if (Object.keys(permissions).length === 0) delete settings.permissions;
+        changed = true;
+    }
+    if (!hooks || typeof hooks !== "object") hooks = {};
     Object.keys(hooks).forEach(function (event) {
         if (!Array.isArray(hooks[event])) return;
         var kept = [];
@@ -349,7 +359,7 @@ function run(argv) {
         if (kept.length) hooks[event] = kept; else delete hooks[event];
     });
     if (!changed) return "unchanged";
-    if (Object.keys(hooks).length === 0) delete settings.hooks;
+    if (settings.hooks && Object.keys(hooks).length === 0) delete settings.hooks;
     var out = $.NSString.alloc.initWithUTF8String(JSON.stringify(settings, null, 2) + "\n");
     return out.writeToFileAtomicallyEncodingError(argv[0], true, $.NSUTF8StringEncoding, null) ? "removed" : "unwritable";
 }
@@ -930,7 +940,7 @@ remove_hooks() {
     fi
     for file in "$HOME/.codex/hooks.json" "$HOME/.claude/settings.json" "$HOME/.cursor/hooks.json"; do
         [ "$file" != "$failed" ] && [ -e "$file" ] || continue
-        grep -qE "/(redline|agentic-debugging)' hook " "$file" 2>/dev/null
+        grep -qE "/(redline|agentic-debugging)' hook |\"Bash\\(redline update\\)\"" "$file" 2>/dev/null
         rc=$?
         [ "$rc" -ne 1 ] || continue
         if [ "$rc" -ne 0 ]; then
@@ -945,7 +955,7 @@ remove_hooks() {
         [ "$result" != "unchanged" ] || continue
         found=true
         if [ "$result" = "removed" ]; then
-            item "Done" "Hooks: removed Redline's hooks from $file; other hooks stay"
+            item "Done" "Hooks: removed Redline's hooks and its permission rule from $file; the rest stays"
         else
             kept=true
             item "Needs you" "Hooks: couldn't remove Redline's hooks from $file (${result:-failed})." \
