@@ -42,9 +42,11 @@ final class LayoutPrototypeTests: XCTestCase {
             attach("Parent layout Left", in: app)
         }
         app.buttons["Cancel"].tap()
-        // The bar hides while a finger picks; it must be back once the pick is over.
-        XCTAssertTrue(app.buttons["Close annotate mode"].isHittable)
-        app.buttons["Close annotate mode"].tap()
+        // The bar hides while a finger picks; it must be back once the pick is over. It comes back
+        // with an animation, which a slow simulator hasn't finished when the tap on Cancel returns.
+        let close = app.buttons["Close annotate mode"]
+        wait(for: [expectation(for: NSPredicate(format: "isHittable == true"), evaluatedWith: close)], timeout: 5)
+        close.tap()
         XCTAssertTrue(report.waitForExistence(timeout: 5))
         return text
     }
