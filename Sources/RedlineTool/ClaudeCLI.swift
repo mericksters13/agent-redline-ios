@@ -157,8 +157,8 @@ enum ClaudeCLI {
     }
 
     /// The script Terminal runs when the panel's button fixes `need`: the claude command at
-    /// `claude`, with `configFolder` as `CLAUDE_CONFIG_DIR` when the hub has one, so it signs in
-    /// or updates the command delivery checks.
+    /// `claude`, with `configFolder` as `CLAUDE_CONFIG_DIR` when the hub has one and none when it
+    /// doesn't, so it signs in or updates the command delivery checks.
     ///
     /// Nil for a need without a button: installing runs a download, which the user does themselves.
     static func terminalScript(for need: Need, claude: URL, configFolder: String?) -> String? {
@@ -170,7 +170,9 @@ enum ClaudeCLI {
         }
         func quoted(_ text: String) -> String { "'" + text.replacing("'", with: #"'\''"#) + "'" }
         var lines = ["#!/bin/zsh", "# Opened by Redline's menu bar panel."]
-        if let configFolder { lines.append("export CLAUDE_CONFIG_DIR=\(quoted(configFolder))") }
+        // Without one in the hub, a value the terminal's startup files export is cleared, so the
+        // command signs in the same settings folder that delivery checks.
+        lines.append(configFolder.map { "export CLAUDE_CONFIG_DIR=\(quoted($0))" } ?? "unset CLAUDE_CONFIG_DIR")
         lines += [
             "\(quoted(claude.path)) \(arguments)",
             #"echo "\nWhen this is done, close this window and open Redline's menu again.""#,

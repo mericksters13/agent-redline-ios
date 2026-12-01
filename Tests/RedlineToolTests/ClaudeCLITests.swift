@@ -103,7 +103,9 @@ struct ClaudeCLITests {
         let signIn = try #require(ClaudeCLI.terminalScript(for: .signIn, claude: claude, configFolder: nil))
         #expect(signIn.hasPrefix("#!/bin/zsh\n"))
         #expect(signIn.contains("\n'/Users/someone/.local/bin/claude' auth login\n"))
-        #expect(!signIn.contains("CLAUDE_CONFIG_DIR"))
+        // With none in the hub, one the terminal's startup files set is cleared.
+        #expect(signIn.contains("\nunset CLAUDE_CONFIG_DIR\n"))
+        #expect(!signIn.contains("export CLAUDE_CONFIG_DIR"))
         // The hub's config folder, so the sign-in lands where delivery looks. Quotes in a path are
         // kept as text, never run.
         let update = try #require(
