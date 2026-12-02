@@ -112,10 +112,15 @@ enum Update {
             print("The latest release, \(tag), has no version number, so it wasn't installed.")
             return 1
         }
-        guard isNewer(latest, than: version) else {
+        // An install that replaced this command but not the app leaves the app older: the update
+        // goes on until both are the release's.
+        let app = installedAppVersion()
+        let installed = olderVersion(version, app)
+        guard isNewer(latest, than: installed) else {
             print("Redline \(version) is up to date. The latest release is \(latest).")
             return 0
         }
+        if installed != version { print("The menu bar app is still Redline \(installed).") }
         print("Installing Redline \(latest).")
         guard let url = URL(string: "https://raw.githubusercontent.com/\(repository)/\(tag)/install.sh"),
             let script = download(url)
@@ -159,6 +164,17 @@ enum Update {
         installer.waitUntilExit()
         if installer.terminationStatus != 0, let hub { reopenIfStopped(hub, paths: paths) }
         return installer.terminationStatus
+    }
+
+    /// The menu bar app's version, when it's installed and says one.
+    static func installedAppVersion() -> String? {
+        HubProcess.installedApp().flatMap { Bundle(url: $0)?.infoDictionary?["CFBundleShortVersionString"] as? String }
+    }
+
+    /// The older of this command's version and the app's, or the command's without an app.
+    static func olderVersion(_ command: String, _ app: String?) -> String {
+        guard let app, isNewer(command, than: app) else { return command }
+        return app
     }
 
     /// The longest the update waits for the app to finish handing reports over.

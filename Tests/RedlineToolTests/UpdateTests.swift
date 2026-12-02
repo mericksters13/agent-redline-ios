@@ -13,6 +13,14 @@ struct UpdateTests {
         #expect(!Update.isNewer("0.1.8", than: "0.1.9"))
     }
 
+    @Test func countsTheOlderOfTheCommandAndTheApp() {
+        // An install that replaced the command but not the app still needs the update.
+        #expect(Update.olderVersion("0.1.10", "0.1.9") == "0.1.9")
+        #expect(Update.olderVersion("0.1.9", "0.1.10") == "0.1.9")
+        #expect(Update.olderVersion("0.1.10", "0.1.10") == "0.1.10")
+        #expect(Update.olderVersion("0.1.10", nil) == "0.1.10")
+    }
+
     @Test func takesTheVersionFromAReleaseTag() {
         #expect(Update.version(inTag: "0.1.10") == "0.1.10")
         #expect(Update.version(inTag: "v0.2.0") == "0.2.0")
