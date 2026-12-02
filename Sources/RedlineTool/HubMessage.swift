@@ -105,6 +105,28 @@ enum HubMessage {
         var sourceFile: String?
     }
 
+    /// Sent by the app when the hub opened it to check Tailscale, in place of an offer.
+    ///
+    /// The app sends it over the Mac's Tailscale address. When that address doesn't answer, it
+    /// sends it over a local one with `reached` false, so the hub hears why.
+    struct CheckRequest: Codable, Equatable, Sendable {
+        /// Always "check": tells this request from an offer, which has no kind.
+        var kind: String
+        var device: String
+        var bundleID: String
+        var proof: String
+        /// The check the hub asked for when it opened the app.
+        var id: String
+        /// Whether the app reached the Mac's Tailscale address.
+        var reached: Bool
+    }
+
+    /// The hub's answer to a check.
+    struct CheckReply: Codable, Equatable, Sendable {
+        /// Why the check was turned down, when it was.
+        var refused: String? = nil
+    }
+
     /// An open chat a report can go to.
     struct Chat: Codable, Equatable, Sendable {
         /// The agent's own ID for the chat: Claude Code's session ID, Codex's thread ID.

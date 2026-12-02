@@ -92,6 +92,32 @@ struct HubLinkExchangeTests {
         #expect(hub.lines.count == 3)
     }
 
+    @Test func aTailscaleAddressThatDoesntAnswerIsReportedOverALocalOne() async throws {
+        let hub = try ScriptedHub(script: ["{}"])
+        defer { hub.stop() }
+        var address = address(port: try #require(await hub.start()))
+        // Nothing answers there: the phone's Tailscale is off.
+        address.remoteHost = "100.101.2.3"
+        let outcome = await HubLink.checkTailscale(id: "c1", bundleID: "com.example.app", address: address, patience: 5)
+        #expect(outcome == .unreachable)
+        let lines = hub.lines
+        #expect(lines.count == 2)
+        let hello = try HubLink.decode(HubLink.Hello.self, from: Data(lines[0].utf8))
+        let check = try HubLink.decode(HubLink.CheckRequest.self, from: Data(lines[1].utf8))
+        #expect(check.kind == "check")
+        #expect(check.id == "c1")
+        #expect(!check.reached)
+        #expect(check.proof == HubLink.proof(.app, token: "t", appNonce: hello.nonce, hubNonce: "h"))
+    }
+
+    @Test func aCheckTheHubTurnsDownIsNotSent() async throws {
+        let hub = try ScriptedHub(script: [#"{"refused":"The app needs this Mac's address again."}"#])
+        defer { hub.stop() }
+        let address = address(port: try #require(await hub.start()))
+        let outcome = await HubLink.checkTailscale(id: "c1", bundleID: "com.example.app", address: address, patience: 5)
+        #expect(outcome == .notSent)
+    }
+
     @Test func aReportTheHubWantsIsUploadedAndConfirmed() async throws {
         defer { try? FileManager.default.removeItem(at: store.root) }
         let id = try fileReport()

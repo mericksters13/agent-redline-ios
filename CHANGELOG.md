@@ -4,8 +4,11 @@ Notable changes to Redline. The format follows [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+## [0.1.11] - 2026-12-01
+
 ### Added
 
+- The menu bar panel has a Tailscale row, and "Set up Tailscale" opens a window with three steps that each check themselves: Tailscale on this Mac, with a direct download of Tailscale's standalone app; Tailscale on the iPhone, with a QR code for its App Store page; and a check from your app. "Check" opens the app on the iPhone over Xcode's device link, and the app connects to the Mac's Tailscale address and proves it reached Redline. The app, the window and the panel show the result. A failed check shows the most likely fix, such as turning Tailscale on, signing in to the same account or unlocking the iPhone. A build or a Mac without the check keeps working with the other as before.
 - `redline update` installs the latest release when it is newer than the installed one, the same way the installer does. It asks nothing and changes no settings that aren't Redline's.
 - Redline updates itself. The menu bar app looks for a newer release when it starts and once a day, and runs `redline update` in the background when there is one. A build now sends its kit version to the Mac, and a kit newer than the Mac's also starts that look. Older builds and older Macs still work with each other.
 - In a terminal, the installer and `redline setup` ask once whether Claude Code may run `redline update` without asking. On yes they add one permission rule, `Bash(redline update)`, to Claude Code's user settings. `redline remove` and the uninstaller take it out. Without a terminal, as when an agent installs Redline, the checklist lists it as Optional for you to do.
@@ -136,7 +139,8 @@ Notable changes to Redline. The format follows [Keep a Changelog](https://keepac
 
 First public release.
 
-[Unreleased]: https://github.com/mericksters13/agent-redline-ios/compare/0.1.10...HEAD
+[Unreleased]: https://github.com/mericksters13/agent-redline-ios/compare/0.1.11...HEAD
+[0.1.11]: https://github.com/mericksters13/agent-redline-ios/compare/0.1.10...0.1.11
 [0.1.10]: https://github.com/mericksters13/agent-redline-ios/compare/0.1.9...0.1.10
 [0.1.9]: https://github.com/mericksters13/agent-redline-ios/compare/0.1.8...0.1.9
 [0.1.8]: https://github.com/mericksters13/agent-redline-ios/compare/0.1.7...0.1.8

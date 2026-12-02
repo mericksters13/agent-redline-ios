@@ -189,6 +189,93 @@ struct HubTests {
         hub.flushWrites()
     }
 
+    /// A Tailscale check with the proof an app holding `token` makes on the tests' connection.
+    private func check(token: String, id: String = "c1", reached: Bool) -> HubMessage.CheckRequest {
+        HubMessage.CheckRequest(
+            kind: "check",
+            device: phone,
+            bundleID: app,
+            proof: HubMessage.proof(.app, token: token, nonces: nonces),
+            id: id,
+            reached: reached
+        )
+    }
+
+    @Test func aTailscaleCheckPassesOnlyWhenTheAppCameOverTailscale() throws {
+        let hub = try hub()
+        let token = hub.issueToken(device: phone, bundleID: app)
+        #expect(
+            hub.checkArrived(check(token: token, reached: true), nonces: nonces, overTailscale: true).refused == nil
+        )
+        #expect(hub.tailscaleChecks()[phone]?.result == .reached)
+        #expect(hub.tailscaleChecks()[phone]?.bundleID == app)
+
+        // Said over a local address: the Mac's Tailscale address didn't answer.
+        _ = hub.checkArrived(check(token: token, id: "c2", reached: false), nonces: nonces, overTailscale: false)
+        #expect(hub.tailscaleChecks()[phone]?.result == .failed(.unreachable))
+        // A local connection can't pass, whatever the app says.
+        _ = hub.checkArrived(check(token: token, id: "c3", reached: true), nonces: nonces, overTailscale: false)
+        #expect(hub.tailscaleChecks()[phone]?.result == .failed(.unreachable))
+        hub.flushWrites()
+    }
+
+    @Test func aTailscaleCheckWithoutTheTokensProofIsTurnedDown() throws {
+        let hub = try hub()
+        _ = hub.issueToken(device: phone, bundleID: app)
+        let reply = hub.checkArrived(check(token: "not the token", reached: true), nonces: nonces, overTailscale: true)
+        #expect(reply.refused != nil)
+        #expect(hub.tailscaleChecks().isEmpty)
+        hub.flushWrites()
+    }
+
+    @Test func aPhoneWithNoAppSetUpFailsItsCheckAtOnce() throws {
+        let hub = try hub()
+        hub.checkTailscale(phone: phone)
+        #expect(hub.tailscaleChecks()[phone]?.result == .failed(.noApp))
+        hub.flushWrites()
+    }
+
+    @Test func aPhoneThatCantBeReachedFailsItsCheck() async throws {
+        try FileManager.default.createDirectory(at: paths.hub, withIntermediateDirectories: true)
+        // devicectl fails to open the app, as on a locked phone.
+        let hub = Hub(
+            paths: paths,
+            devicectl: Devicectl(executable: URL(filePath: "/usr/bin/false")),
+            apps: [app],
+            claudeChats: { [] }
+        )
+        hub.phoneDidChange(
+            Devicectl.Phone(udid: phone, name: "Test iPhone", model: "iPhone 17 Pro"),
+            state: .ready(apps: [app])
+        )
+        hub.checkTailscale(phone: phone)
+        for _ in 0..<50 where hub.tailscaleChecks()[phone]?.result == .checking {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(hub.tailscaleChecks()[phone]?.result == .failed(.couldNotOpen))
+        hub.flushWrites()
+    }
+
+    @Test func aCheckUnderWayIsLeftToFinish() throws {
+        let hub = try hub()
+        hub.phoneDidChange(
+            Devicectl.Phone(udid: phone, name: "Test iPhone", model: "iPhone 17 Pro"),
+            state: .ready(apps: [app])
+        )
+        // devicectl is /usr/bin/true: the app opens, and its answer is awaited.
+        hub.checkTailscale(phone: phone)
+        let first = try #require(hub.tailscaleChecks()[phone])
+        #expect(first.result == .checking)
+        #expect(first.bundleID == app)
+        hub.checkTailscale(phone: phone)
+        #expect(hub.tailscaleChecks()[phone]?.id == first.id)
+        // The app's answer ends it.
+        let token = hub.issueToken(device: phone, bundleID: app)
+        _ = hub.checkArrived(check(token: token, id: first.id, reached: true), nonces: nonces, overTailscale: true)
+        #expect(hub.tailscaleChecks()[phone]?.result == .reached)
+        hub.flushWrites()
+    }
+
     @Test func reportsReceivedInTheSameSecondShowNewestFirst() throws {
         let hub = try hub()
         let second = Date(timeIntervalSince1970: 1_791_000_000)

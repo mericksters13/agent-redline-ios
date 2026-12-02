@@ -58,6 +58,8 @@ final class Hub: @unchecked Sendable {
     private let directory = DispatchQueue(label: "Redline.hub.directory", qos: .userInitiated)
     /// Takes offers and files uploads for connections, which write up to `largestReport` bytes.
     private let inbox = DispatchQueue(label: "Redline.hub.inbox", qos: .userInitiated)
+    /// Opens apps on phones for Tailscale checks, which waits on devicectl for seconds.
+    private let checks = DispatchQueue(label: "Redline.hub.checks", qos: .userInitiated)
     private let network = NWPathMonitor()
     /// Held while the hub starts and while it stops.
     ///
@@ -78,6 +80,10 @@ final class Hub: @unchecked Sendable {
         var hosts: [String] = []
         /// The Mac's Tailscale address, while Tailscale is connected.
         var remoteHost: String?
+        /// The latest Tailscale check of each paired phone, by UDID.
+        ///
+        /// Memory only.
+        var tailscaleChecks: [String: TailscaleCheck] = [:]
         /// Files with a write already queued on `writer`, which takes the newest state when it runs.
         var queuedWrites: Set<SavedFile> = []
         /// Reports being moved into the inbox, by source key and report ID, so a second copy of one
@@ -635,6 +641,92 @@ final class Hub: @unchecked Sendable {
 
     private func phoneName(_ udid: String) -> String {
         state.withLock { $0.links[udid]?.phone.name } ?? "A phone"
+    }
+
+    // MARK: - Tailscale check
+
+    /// The latest Tailscale check of each paired phone, by UDID.
+    func tailscaleChecks() -> [String: TailscaleCheck] {
+        state.withLock { $0.tailscaleChecks }
+    }
+
+    /// Opens a watched app on the phone over Xcode's device link and asks it to check that it
+    /// reaches the Mac over Tailscale.
+    ///
+    /// The app answers through the listener, in `checkArrived`. An app that hasn't answered after
+    /// `TailscaleCheck.timeout` fails the check. A check under way is left to finish.
+    func checkTailscale(phone udid: String) {
+        let id = String(HubMessage.nonce().prefix(16))
+        // Nil when a check is under way, or when no app can be opened, which ends this one at once.
+        let bundleID: String? = state.withLock { state in
+            if state.tailscaleChecks[udid]?.result == .checking { return nil }
+            guard case .ready(let apps) = state.phoneStates[udid]?.phoneState, let app = apps.sorted().first else {
+                state.tailscaleChecks[udid] = TailscaleCheck(id: id, result: .failed(.noApp), at: .now)
+                return nil
+            }
+            state.tailscaleChecks[udid] = TailscaleCheck(id: id, bundleID: app, result: .checking, at: .now)
+            return app
+        }
+        guard let bundleID else { return }
+        let name = phoneName(udid)
+        log("Opening \(bundleID) on \(name) to check Tailscale")
+        checks.async { [self] in
+            if let error = devicectl.launch(bundleID, on: udid, environment: [TailscaleCheck.variable: id]) {
+                log("Couldn't open \(bundleID) on \(name) to check Tailscale: \(error)")
+                finishCheck(udid, id: id, with: .failed(.couldNotOpen))
+                return
+            }
+            checks.asyncAfter(deadline: .now() + TailscaleCheck.timeout) { [self] in
+                if finishCheck(udid, id: id, with: .failed(.noAnswer)) {
+                    log("\(bundleID) on \(name) didn't answer the Tailscale check")
+                }
+            }
+        }
+    }
+
+    /// Ends the check `id` of the phone with `result`, unless it already ended or another started.
+    ///
+    /// Returns whether it ended it.
+    @discardableResult
+    private func finishCheck(_ udid: String, id: String, with result: TailscaleCheck.Result) -> Bool {
+        state.withLock { state in
+            guard let check = state.tailscaleChecks[udid], check.id == id, check.result == .checking else {
+                return false
+            }
+            state.tailscaleChecks[udid] = TailscaleCheck(id: id, bundleID: check.bundleID, result: result, at: .now)
+            return true
+        }
+    }
+
+    /// An app the hub opened to check Tailscale says how it went.
+    ///
+    /// The check passes only when the app's connection came over Tailscale. An app that answers
+    /// over a local address couldn't reach the Mac's Tailscale address.
+    func checkArrived(
+        _ request: HubMessage.CheckRequest,
+        nonces: HubMessage.Nonces,
+        overTailscale: Bool
+    ) -> HubMessage.CheckReply {
+        let name = phoneName(request.device)
+        guard isProven(device: request.device, bundleID: request.bundleID, proof: request.proof, nonces: nonces) else {
+            log("Turned down \(request.bundleID)'s Tailscale check from \(name): it didn't prove it holds its token")
+            return HubMessage.CheckReply(refused: "The app needs this Mac's address again.")
+        }
+        let result: TailscaleCheck.Result = overTailscale ? .reached : .failed(.unreachable)
+        state.withLock { state in
+            state.tailscaleChecks[request.device] = TailscaleCheck(
+                id: request.id,
+                bundleID: request.bundleID,
+                result: result,
+                at: .now
+            )
+        }
+        log(
+            overTailscale
+                ? "\(request.bundleID) on \(name) reached this Mac over Tailscale"
+                : "\(request.bundleID) on \(name) couldn't reach this Mac over Tailscale"
+        )
+        return HubMessage.CheckReply()
     }
 
     /// File and report names: letters, digits, dots, dashes and underscores, not starting with a dot.
