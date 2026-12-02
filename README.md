@@ -106,7 +106,7 @@ Install the Mac side in one of three ways. Each runs the same installer, [`insta
    Install Redline from https://github.com/mericksters13/agent-redline-ios and add it to this app.
    ```
 
-   Your agent follows [INSTALL.md](INSTALL.md): it adds the package to your app target and `.redline()` to your root view, builds the project, and lists what's left. It hands you one command for the Mac side, `npx agent-redline-ios`, since agent safety checks don't let an agent run an installer that changes your Mac.
+   Your agent follows [INSTALL.md](INSTALL.md). Your request is the approval: it runs the Mac installer in the background, adds the package to your app target and `.redline()` to your root view, builds the project, and lists what only you can do. It hands you the installer command only when its own safety check, such as Claude Code's auto mode, refuses to run it.
 
 2. **npx** installs the latest release. It needs Node.js 18 or later.
 
@@ -130,21 +130,27 @@ The installer is safe to rerun and never runs `sudo`. When a step needs you firs
 
 - Installs the `redline` command in `~/.local/bin`. If that folder isn't on your `PATH`, it adds a line to `~/.zprofile` for zsh. For other shells, the checklist gives the line to add.
 - Installs `Redline.app` in `~/Applications`, with a login item that launches it from there (`~/Library/LaunchAgents/com.agentredline.hub.plist`). Don't move `Redline.app`.
-- For Claude Code, checks that the `claude` command is signed in and recent enough, and adds Redline's MCP server for all your projects (`claude mcp add --scope user`). In a terminal, it runs `claude update` and `claude auth login` for you when needed.
+- For Claude Code, checks that the `claude` command is recent enough, and adds Redline's MCP server for all your projects (`claude mcp add --scope user`). In a terminal, it runs `claude update` for you when needed. It doesn't ask you to sign the command in: see [After installing](#after-installing).
+- For Claude Code, in a terminal, asks once whether Claude Code may run `redline update` without asking you. On yes, it adds one permission rule, `Bash(redline update)`, to `permissions.allow` in `~/.claude/settings.json`, and nothing else. `redline remove` and the uninstaller take it out.
 - For Codex, adds one hook, "Report delivery", to `~/.codex/hooks.json`, after backing the file up as `hooks.json.before-redline`. Your other hooks stay.
 - Keeps its source and build cache in `~/Library/Caches/Redline`, and its log, reports and settings in `~/Library/Application Support/Redline`.
 
 The MCP server and hook are no-ops in projects that build no iOS app.
 
-The installer ends with a checklist, each item marked Done, Needs you or Skipped, and saves it to `~/Library/Application Support/Redline/install-report.txt`.
+The installer ends with a checklist, each item marked Done, Needs you, Optional, Later or Skipped, and saves it to `~/Library/Application Support/Redline/install-report.txt`.
 
 ### After installing
 
 The checklist names the steps only you can take, each with its command. The usual ones:
 
-- **Authenticate the `claude` command** with `claude auth login`, or run `claude update` if it's too old for the Claude app. Redline uses it to start new Claude Code sessions and resume closed ones. Its sign-in is separate from the Claude app's.
+- **Update the `claude` command** with `claude update` if it's too old for the Claude app.
 - **Trust the Codex hook.** In Codex, open `/hooks` and trust "Report delivery". Codex runs a new hook only after you trust it, and Codex sessions register through this hook.
 - **Open a new terminal** if the installer added `~/.local/bin` to your `PATH`.
+
+Two items can wait:
+
+- **Optional: let Claude Code update Redline without asking.** Run `~/.local/bin/redline setup` in your terminal and answer yes. An agent never adds this rule for you.
+- **Later: sign in the `claude` command.** Open Claude Code sessions take reports without it. Redline uses it only to start a new session or resume a closed one. When a report needs that, a notification asks you to sign in, and the Claude Code row in Redline's menu has a **Sign in** button that runs `claude auth login` in Terminal. The report waits in the inbox until then. Its sign-in is separate from the Claude app's.
 
 On first launch, macOS asks whether Redline may show notifications. If your projects live in `~/Documents`, macOS also asks for access to that folder. Allow it: Redline reads each session's project folder to learn which bundle IDs it builds. If macOS reports a new background item, that is Redline's login item.
 
@@ -213,7 +219,7 @@ The first report sent from an iPhone triggers the one-time iOS local network pro
 
 1. Check that Redline is running: its icon is in the menu bar.
 2. Open a Claude Code or Codex session in your project. Redline detects open Claude Code sessions. A Codex session registers through the hook on your next message to it, once you have trusted the hook.
-3. Run a Debug build from Xcode on a device or simulator. The menu bar panel shows the device as Ready (iPhone) or Running (simulator). Redline picks up simulator installs as they happen and scans iPhones for new installs every 30 minutes. After the first install on an iPhone, click Quit in the panel and reopen `Redline.app` to scan now.
+3. Run a Debug build from Xcode on a device or simulator. The menu bar panel shows the device as Ready (iPhone) or Running (simulator). Redline picks up simulator installs as they happen. For an iPhone, it notices when Xcode builds the app and looks for the install on your iPhone 20 seconds and 90 seconds later.
 4. In the build, tap the floating Redline button, tap an element, write a note and tap Add note.
 5. Tap Send. The first time, pick your session in Send to and confirm.
 6. The report arrives in your session, and the menu bar panel lists it with the session it went to.
@@ -340,7 +346,7 @@ A report goes to the session you picked in Send to. With no pick, Redline uses t
 
 - **Local network, or your own Tailscale.** Redline has no cloud service and no account. An iPhone sends reports to your Mac over your local network, on TCP port 47361, or over [Tailscale](#send-from-another-network-with-tailscale) when both have it. On a simulator, Redline copies them out of the data container on the same Mac. To fill Send to, Redline sends the build the sessions that work on its bundle ID (titles, folder names and last activity) and the branch of its worktree.
 - **Plain TCP, with a token per iPhone and bundle ID.** The connection isn't encrypted, so others on your local network could read a report in transit; over Tailscale, its tunnel encrypts it. Redline generates a random token for each bundle ID on each iPhone and writes it to the data container over Xcode's device link, which only a Mac paired with that iPhone can use. Both sides prove they hold the token with an HMAC-SHA256 challenge-response, so the token itself never crosses the network. The build sends reports only to the Mac that set it up, and Redline rejects anything else. Tokens live in `~/Library/Application Support/Redline/hub/tokens.json`, with mode 0600.
-- **Internet use.** Redline itself goes online only to create a worktree for a new session: it asks your repository's origin for its main branch and fetches it. Agents it starts use the network as they normally do.
+- **Internet use.** Redline itself goes online for two things. To create a worktree for a new session, it asks your repository's origin for its main branch and fetches it. To update itself, the menu bar app asks GitHub's API for this repository's latest release when it starts and once a day, sending nothing but its version in the user agent, and `redline update` downloads that release's installer and source from GitHub. Agents it starts use the network as they normally do.
 - **Where reports are kept.** On the device, in the data container under `Library/Application Support/Redline`. The build keeps every report the Mac hasn't confirmed, plus the 20 newest confirmed ones. On the Mac, in `~/Library/Application Support/Redline/inbox`, never deleted automatically. A new Claude Code session also gets a copy of its report in its worktree's `.redline` folder, which git ignores.
 - **What your agent sees.** A delivered report enters the session's context like any other message. Snapshots show whatever was on screen, so don't annotate screens with personal data you don't want in a session.
 
@@ -350,7 +356,9 @@ A report goes to the session you picked in Send to. With no pick, Redline uses t
 
 Update the Mac first, then your projects. An older Redline on the Mac still delivers reports from a newer kit, but may not read them fully.
 
-- **Mac.** Rerun your install command. It rebuilds and restarts Redline. The curl command builds the latest `main`. With npx, request `@latest`, or npx may reuse its cached copy:
+- **Mac.** Redline updates itself. The menu bar app looks for a newer release when it starts and once a day, and also when a build sends a newer kit than the Mac has. It then runs `redline update` in the background, which rebuilds and restarts Redline. The output is in `~/Library/Application Support/Redline/hub/update.log`.
+
+  To update now, run `redline update`, or ask your agent to "update Redline". It installs the latest release the same way the installer does, asks nothing, and changes no settings that aren't Redline's. Rerunning your install command also works; with npx, request `@latest`, or npx may reuse its cached copy:
 
   ```sh
   npx agent-redline-ios@latest
@@ -389,7 +397,7 @@ The build couldn't connect to Redline: Redline isn't running, the Mac is asleep 
 Redline couldn't reach the iPhone over Xcode's device link: it is asleep, out of range or on a different network. Wake it. Redline keeps retrying, and retries immediately when the iPhone wakes.
 
 **The build shows "Not on the Mac yet: no Mac has set up this app", or the panel shows No watched app installed.**
-Redline hasn't found the build on that device yet. It picks up simulator installs as they happen. For an iPhone, it scans for new installs when it starts, when a session for a new bundle ID opens, and every 30 minutes. To scan now, click Quit in the panel and reopen `Redline.app` from `~/Applications`. If it still doesn't find the build, check that a session for the project is open (for Codex, trust "Report delivery" in `/hooks`, then send the session a message) and that Xcode can reach the iPhone.
+Redline hasn't found the build on that device yet. It picks up simulator installs as they happen. For an iPhone, it looks for new installs when it starts, when a session for a new bundle ID opens, 20 and 90 seconds after Xcode builds the app into its DerivedData folder, and every 30 minutes. A build made into another folder, such as with `-derivedDataPath`, is found at the 30-minute scan; to scan now, click Quit in the panel and reopen `Redline.app` from `~/Applications`. If it still doesn't find the build, check that a session for the project is open (for Codex, trust "Report delivery" in `/hooks`, then send the session a message) and that Xcode can reach the iPhone.
 
 **Annotate mode says "SwiftUI elements may not be pickable".**
 The kit couldn't enable the automation mode SwiftUI needs (see [What compiles into your build](#what-compiles-into-your-build)), most likely because this iOS version removed the private function it uses. You can still select UIKit views, and the capture button still attaches a snapshot of the whole screen.
@@ -401,7 +409,7 @@ The installer signs Redline with your Apple Development certificate when it can 
 The Codex app isn't installed, isn't running or doesn't respond. The Agents row in the panel says which. Open the Codex app. If it still doesn't respond after you reopen it, a Codex update may have changed how Redline reaches it: [update Redline](#update). If reports never arrive at all, open `/hooks` in Codex and trust "Report delivery". If you installed Codex after Redline, run `~/.local/bin/redline setup`.
 
 **A notification says to run `claude auth login`.**
-The `claude` command, which starts new Claude Code sessions and resumes closed ones, isn't signed in or is too old for the Claude app. The report waits in the inbox, and Redline delivers it once the command is ready. Click **Sign in** or **Update** in the Agents row of Redline's menu: it opens Terminal running `claude auth login` or `claude update`, and you finish signing in in your browser. Redline never sees your sign-in. You can also run the command yourself, or `~/.local/bin/redline setup`, which checks both.
+The report needs a new Claude Code session, or a closed one resumed, and the `claude` command, which does that, isn't signed in or is too old for the Claude app. Open sessions don't need it. The report waits in the inbox, and Redline delivers it once the command is ready. Click **Sign in** or **Update** in the Agents row of Redline's menu: it opens Terminal running `claude auth login` or `claude update`, and you finish signing in in your browser. Redline never sees your sign-in. You can also run the command yourself.
 
 **A report waits in the inbox.**
 The panel says why, for example when several sessions work in the same worktree and none was picked. Pick a session in Send to for the next report. To deliver the waiting ones, ask a session to call `check_messages` (Claude Code sessions started after the install) or to run `redline check` in the project folder.
@@ -417,8 +425,9 @@ Install Xcode and select it: `sudo xcode-select -s /Applications/Xcode.app`.
 | `redline status` | Shows whether Redline is running, the bundle IDs it accepts, the addresses and port builds connect to, each iPhone's state and the inbox. |
 | `redline check` | Prints the reports waiting for this project's bundle IDs. Printing claims them, so no other session receives them. |
 | `redline wait` | Waits for the next report for this project's bundle IDs, then prints it. |
-| `redline setup` | Checks the `claude` command and adds the Codex hook. With `--no-input`, or without a terminal, it lists the commands for you to run instead of running them. |
-| `redline remove` | Removes Redline's hooks. Other hooks stay. |
+| `redline setup` | Checks the `claude` command, adds the Codex hook, and asks once whether Claude Code may run `redline update` without asking. With `--no-input`, or without a terminal, it lists the commands for you to run instead of running them. |
+| `redline update` | Installs the latest release when it is newer than the installed one, the same way the installer does. Asks nothing and changes no settings that aren't Redline's. |
+| `redline remove` | Removes Redline's hooks and its Claude Code permission rule. Other hooks and rules stay. |
 | `redline mcp` | Runs the MCP server for Claude Code sessions, with the `check_messages` and `wait_for_message` tools. |
 | `redline hub` | Runs Redline without the menu bar app. |
 | `redline app` | Runs the menu bar app, as opening `Redline.app` does. |

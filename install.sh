@@ -24,6 +24,8 @@ DEFAULT_REPO="https://github.com/mericksters13/agent-redline-ios"
 LABEL="com.agentredline.hub"
 # The bundle identifier of the earlier version's app, Agentic Debugging.app.
 OLD_LABEL="com.iosagenticdebuggingkit.hub"
+# Where redline setup keeps the person's answer about Claude Code's permission rule for redline update.
+SETUP_DOMAIN="com.agentredline.setup"
 # Added to ~/.zprofile when ~/.local/bin isn't on PATH. Removed on uninstall by this exact text.
 # shellcheck disable=SC2016 # $HOME and $PATH are for the login shell to expand.
 PATH_LINE='export PATH="$HOME/.local/bin:$PATH" # Added by the Redline installer'
@@ -69,13 +71,14 @@ set_paths() {
 usage() {
     cat <<'USAGE'
 Installs Redline on this Mac: the redline command, the Redline menu bar app, the Codex hook and
-Claude Code's MCP server. Running it again updates Redline.
+Claude Code's MCP server. Running it again updates Redline, as redline update does with the latest
+release. The menu bar app also updates itself once a day.
 
 Usage:
   install.sh                install or update
   install.sh uninstall      remove Redline; saved reports stay
-  install.sh --no-input     never wait for input: don't run claude update or claude auth login,
-                            list them instead. On by default when a coding agent or CI runs it,
+  install.sh --no-input     never wait for input: don't run claude update or ask about
+                            Claude Code's permission rule for redline update; list them instead. On by default when a coding agent or CI runs it,
                             and with REDLINE_NO_INPUT=1.
   install.sh --no-start     install, but don't start Redline or add the login item
                             (for tests and CI); with uninstall, leave launchd alone
@@ -95,8 +98,9 @@ step() {
     printf '\n==> %s\n' "$1"
 }
 
-# Adds a line to the checklist: a status (Done, Needs you, Skipped, Stopped) and one or more lines
-# of text, the later ones indented under the first. Paths in the home folder are shown with ~.
+# Adds a line to the checklist: a status (Done, Needs you, Optional, Later, Skipped, Stopped) and
+# one or more lines of text, the later ones indented under the first. Paths in the home folder are
+# shown with ~.
 item() {
     local status="$1" first=true line tilde="~"
     shift
@@ -304,8 +308,9 @@ mcp_entry_is_ours() {
 # Removes Redline's hooks from the agent settings file $1 without the redline command, for
 # uninstall, as redline remove would: hooks that run the command at $2 (empty when another command
 # holds Redline's path), or the earlier version's agentic-debugging with a hook's arguments, go;
-# groups left empty go; everything else stays, even another tool's command named redline. Prints
-# removed, unchanged, unreadable or unwritable.
+# groups left empty go; so does the Bash(redline update) permission rule that setup may add;
+# everything else stays, even another tool's command named redline. Prints removed, unchanged,
+# unreadable or unwritable.
 remove_hooks_from() {
     /usr/bin/osascript -l JavaScript - "$1" "$2" 2>/dev/null <<'JS'
 function run(argv) {
@@ -328,7 +333,16 @@ function run(argv) {
             agents.indexOf(args[0]) >= 0 && events.indexOf(args[1]) >= 0;
     }
     var hooks = settings && settings.hooks, changed = false;
-    if (!hooks || typeof hooks !== "object") return "unchanged";
+    // The rule setup adds to Claude Code's settings when the person says yes, as in
+    // Sources/RedlineTool/UpdatePermission.swift; other rules stay.
+    var permissions = settings && settings.permissions;
+    if (permissions && Array.isArray(permissions.allow) && permissions.allow.indexOf("Bash(redline update)") >= 0) {
+        permissions.allow = permissions.allow.filter(function (rule) { return rule !== "Bash(redline update)"; });
+        if (permissions.allow.length === 0) delete permissions.allow;
+        if (Object.keys(permissions).length === 0) delete settings.permissions;
+        changed = true;
+    }
+    if (!hooks || typeof hooks !== "object") hooks = {};
     Object.keys(hooks).forEach(function (event) {
         if (!Array.isArray(hooks[event])) return;
         var kept = [];
@@ -345,7 +359,7 @@ function run(argv) {
         if (kept.length) hooks[event] = kept; else delete hooks[event];
     });
     if (!changed) return "unchanged";
-    if (Object.keys(hooks).length === 0) delete settings.hooks;
+    if (settings.hooks && Object.keys(hooks).length === 0) delete settings.hooks;
     var out = $.NSString.alloc.initWithUTF8String(JSON.stringify(settings, null, 2) + "\n");
     return out.writeToFileAtomicallyEncodingError(argv[0], true, $.NSUTF8StringEncoding, null) ? "removed" : "unwritable";
 }
@@ -683,7 +697,9 @@ remove_old_file() {
     fi
 }
 
-# What the claude command still needs, from the user, to start new chats.
+# What the claude command still needs, from the user, to start new chats. Its sign-in isn't asked
+# for here: open chats take reports without it, and Redline asks for claude auth login when a
+# report needs a new or closed chat.
 check_claude() {
     local version
     find_claude
@@ -703,8 +719,24 @@ check_claude() {
     if "$CLAUDE" auth status >/dev/null 2>&1; then
         item "Done" "Claude Code: the claude command is signed in"
     else
-        item "Needs you" "Claude Code: the claude command isn't signed in. It starts new chats for reports, with its own sign-in, separate from the Claude app's." \
-            "Run: claude auth login"
+        item "Later" "Claude Code: the claude command isn't signed in. Open chats take reports without it." \
+            "When a report needs a new or closed chat, Redline asks you to run: claude auth login"
+    fi
+}
+
+# Whether Claude Code may run redline update without asking: the one permission rule redline setup
+# offers, and adds only when the person answers yes in a terminal. Never added here, since an
+# agent may be running the installer.
+check_update_rule() {
+    local settings="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
+    [ -n "$CLAUDE" ] || [ -d "$HOME/.claude" ] || return 0
+    if grep -qF '"Bash(redline update)"' "$settings" 2>/dev/null; then
+        item "Done" "Updates: Claude Code can run redline update without asking"
+    elif [ "$(defaults read "$SETUP_DOMAIN" askedToAllowUpdates 2>/dev/null)" = "1" ]; then
+        item "Skipped" "Updates: Claude Code asks you before it runs redline update, as you chose"
+    else
+        item "Optional" "Updates: to let Claude Code run redline update without asking, run this in your terminal and answer yes:" \
+            "$COMMAND setup"
     fi
 }
 
@@ -861,6 +893,7 @@ install() {
     run_setup
     remove_old_install
     check_claude
+    check_update_rule
     register_mcp
     start_redline
     check_codex
@@ -907,7 +940,7 @@ remove_hooks() {
     fi
     for file in "$HOME/.codex/hooks.json" "$HOME/.claude/settings.json" "$HOME/.cursor/hooks.json"; do
         [ "$file" != "$failed" ] && [ -e "$file" ] || continue
-        grep -qE "/(redline|agentic-debugging)' hook " "$file" 2>/dev/null
+        grep -qE "/(redline|agentic-debugging)' hook |\"Bash\\(redline update\\)\"" "$file" 2>/dev/null
         rc=$?
         [ "$rc" -ne 1 ] || continue
         if [ "$rc" -ne 0 ]; then
@@ -922,7 +955,7 @@ remove_hooks() {
         [ "$result" != "unchanged" ] || continue
         found=true
         if [ "$result" = "removed" ]; then
-            item "Done" "Hooks: removed Redline's hooks from $file; other hooks stay"
+            item "Done" "Hooks: removed Redline's hooks and its permission rule from $file; the rest stays"
         else
             kept=true
             item "Needs you" "Hooks: couldn't remove Redline's hooks from $file (${result:-failed})." \
@@ -1076,6 +1109,7 @@ uninstall() {
     fi
 
     rm -rf "$CACHE"
+    defaults delete "$SETUP_DOMAIN" >/dev/null 2>&1 || true
     item "Done" "Kept your reports in $DATA. Delete that folder to remove them."
     if [ -d "$OLD_DATA" ] && [ ! -L "$OLD_DATA" ]; then item "Done" "Kept the earlier version's reports in $OLD_DATA"; fi
     if [ -e "$HOME/.codex/hooks.json.before-redline" ] || [ -e "$HOME/.claude/settings.json.before-redline" ]; then

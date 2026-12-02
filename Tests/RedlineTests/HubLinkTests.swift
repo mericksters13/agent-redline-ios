@@ -13,7 +13,11 @@ struct HubLinkTests {
     @Test func helloEncodesAndChallengeDecodes() throws {
         let hello = HubLink.Hello(device: "D", bundleID: "com.example.app", nonce: "a")
         let line = String(decoding: try HubLink.encode(hello), as: UTF8.self)
-        #expect(line == #"{"bundleID":"com.example.app","device":"D","kind":"hello","nonce":"a"}"# + "\n")
+        #expect(
+            line
+                == #"{"bundleID":"com.example.app","device":"D","kind":"hello","nonce":"a","version":"\#(HubLink.kitVersion)"}"#
+                + "\n"
+        )
         #expect(
             try HubLink.decode(HubLink.Challenge.self, from: Data(#"{"nonce":"h","proof":"p"}"#.utf8))
                 == HubLink.Challenge(nonce: "h", proof: "p")

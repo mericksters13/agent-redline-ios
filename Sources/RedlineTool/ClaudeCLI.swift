@@ -83,9 +83,10 @@ enum ClaudeCLI {
 
     /// For setup: the claude command installed, new enough for the desktop app, and signed in.
     ///
-    /// When `isAsking`, runs `claude update` and `claude auth login` in this terminal as needed.
-    /// Prints what the user must still do, and never stops setup. False when something is still
-    /// missing.
+    /// When `isAsking`, runs `claude update` in this terminal as needed. It never asks for
+    /// `claude auth login`: open chats take reports without it, and delivery asks for it when a
+    /// report needs a new or closed chat. Prints what is still missing, and never stops setup.
+    /// False when something is still missing.
     static func prepare(isAsking: Bool) -> Bool {
         let claude = AgentCommand.locate(.claude)
         let isClaudeAppInstalled = AgentCommand.isClaudeAppInstalled()
@@ -106,22 +107,20 @@ enum ClaudeCLI {
             )
         }
         var left = missing()
-        if isAsking, let claude, !left.isEmpty {
-            if left.contains(.update) {
-                print(
-                    "Updating the claude command: opening new chats in the Claude app needs \(desktopVersionText) or later."
-                )
-                _ = runInteractively(claude, ["update"])
-            }
-            if left.contains(.signIn) {
-                print(
-                    "Sign in the claude command: it starts new Claude Code chats for reports, and keeps its own sign-in, separate from the Claude app's."
-                )
-                _ = runInteractively(claude, ["auth", "login"])
-            }
+        if isAsking, let claude, left.contains(.update) {
+            print(
+                "Updating the claude command: opening new chats in the Claude app needs \(desktopVersionText) or later."
+            )
+            _ = runInteractively(claude, ["update"])
             left = missing()
         }
-        for need in left { print(instruction(for: need)) }
+        for need in left {
+            print(
+                need == .signIn
+                    ? "Claude Code: the claude command isn't signed in. Open chats take reports without it. When a report needs a new or closed chat, Redline asks you to run claude auth login."
+                    : instruction(for: need)
+            )
+        }
         lastCheck.withLock { $0 = nil }
         return left.isEmpty
     }

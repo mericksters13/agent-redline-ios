@@ -62,6 +62,17 @@ final class PhoneLink: @unchecked Sendable {
         }
     }
 
+    /// Looks again for `bundleID`, or every watched app when nil, if it wasn't on the phone at the
+    /// last look, such as after Xcode built it to install.
+    func lookAgain(for bundleID: String?) {
+        queue.async {
+            let before = self.missing.count
+            if let bundleID { self.missing.remove(bundleID) } else { self.missing = [] }
+            guard self.missing.count < before else { return }
+            self.giveAddress()
+        }
+    }
+
     /// A phone woke up somewhere on the network.
     ///
     /// If this one is still waiting to try again, try now instead of waiting out the delay, which

@@ -20,7 +20,7 @@ Redline reads bundle IDs from the app targets of the Xcode projects in a chat's 
 - the phone's ID, which an app can't find out on its own
 - a token for that phone and app
 
-Redline looks for paired phones and the apps installed on them when it starts, when the set of apps it takes reports for changes, and every 30 minutes. At each look it writes the file again, in case an app was reinstalled. It also writes it again when the Mac's address changes. An app installed on a phone after the last look waits for the next one.
+Redline looks for paired phones and the apps installed on them when it starts, when the set of apps it takes reports for changes, and every 30 minutes. At each look it writes the file again, in case an app was reinstalled. It also writes it again when the Mac's address changes. An app installed on a phone after the last look waits for the next one, except when Xcode built it: Redline watches Xcode's DerivedData folder, and when an app it takes reports for is built for iPhones, it looks for that app on the paired phones that didn't have it 20 and 90 seconds later.
 
 Redline finds the Tailscale address among the Mac's own network interfaces: the tunnel that holds an address in Tailscale's IPv6 range (`fd7a:115c:a1e0::/48`), and that tunnel's address in `100.64.0.0/10`. Nothing is entered, and without Tailscale the file has no such address. The app uses it only when it is in one of those two ranges. Redline must reach the phone once through Xcode's device link after Tailscale connects, to leave the address; the device link itself doesn't work over Tailscale. The Mac must be awake and running Redline, and Tailscale must be connected on both devices.
 

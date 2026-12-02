@@ -36,6 +36,10 @@ enum HubMessage {
         var device: String
         var bundleID: String
         var nonce: String
+        /// The kit's version, such as "0.1.10".
+        ///
+        /// Absent from builds with an older kit. A newer one than the hub's starts the hub's update.
+        var version: String? = nil
     }
 
     /// The hub's reply to `Hello`: proof that it holds the app's token, and a fresh random value

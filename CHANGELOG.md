@@ -9,7 +9,16 @@ Notable changes to Redline. The format follows [Keep a Changelog](https://keepac
 ### Added
 
 - The menu bar panel has a Tailscale row, and "Set up Tailscale" opens a window with three steps that each check themselves: Tailscale on this Mac, with a direct download of Tailscale's standalone app; Tailscale on the iPhone, with a QR code for its App Store page; and a check from your app. "Check" opens the app on the iPhone over Xcode's device link, and the app connects to the Mac's Tailscale address and proves it reached Redline. The app, the window and the panel show the result. A failed check shows the most likely fix, such as turning Tailscale on, signing in to the same account or unlocking the iPhone. A build or a Mac without the check keeps working with the other as before.
+- `redline update` installs the latest release when it is newer than the installed one, the same way the installer does. It asks nothing and changes no settings that aren't Redline's.
+- Redline updates itself. The menu bar app looks for a newer release when it starts and once a day, and runs `redline update` in the background when there is one. A build now sends its kit version to the Mac, and a kit newer than the Mac's also starts that look. Older builds and older Macs still work with each other.
+- In a terminal, the installer and `redline setup` ask once whether Claude Code may run `redline update` without asking. On yes they add one permission rule, `Bash(redline update)`, to Claude Code's user settings. `redline remove` and the uninstaller take it out. Without a terminal, as when an agent installs Redline, the checklist lists it as Optional for you to do.
+- Redline notices when Xcode builds a watched app for iPhones and looks for the install on the paired iPhones 20 and 90 seconds later. Until now a first install on an iPhone waited for the next 30-minute scan, or for Redline to be quit and opened again.
 - The Claude Code row in Redline's menu has a **Sign in** button when the `claude` command isn't signed in, and an **Update** button when it is too old. The button opens Terminal running `claude auth login` or `claude update`, with the same `claude` command and `CLAUDE_CONFIG_DIR` that delivery uses. You finish signing in in your browser; Redline never sees it. The command to copy stays.
+
+### Changed
+
+- Coding agents now run the Mac installer themselves when you ask them to install or update Redline. INSTALL.md treats your request as the approval, and the agent hands you the command only when its own safety check refuses to run it. Until now the agent always handed you the command.
+- The installer and `redline setup` no longer ask you to sign in the `claude` command. Open Claude Code chats take reports without it. When a report needs a new or closed chat, Redline asks you to run `claude auth login`, as before, and the report waits until then. The checklist marks the sign-in as Later.
 
 ## [0.1.10] - 2026-12-01
 

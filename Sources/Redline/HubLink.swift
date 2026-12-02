@@ -20,6 +20,13 @@ import Network
 /// 4. The app sends each wanted report's files (`Upload`).
 /// 5. The hub confirms what it now has (`Reply`).
 enum HubLink {
+    /// The kit's version, sent in `Hello`.
+    ///
+    /// A hub older than this updates itself.
+    ///
+    /// The same as `version` in Sources/RedlineTool/main.swift and in package.json.
+    static let kitVersion = "0.1.11"
+
     /// What the hub leaves in the app's folder.
     struct Address: Codable, Equatable, Sendable {
         /// This phone's UDID, which an app can't find out on its own.
@@ -81,6 +88,10 @@ enum HubLink {
         var device: String
         var bundleID: String
         var nonce: String
+        /// The kit's version.
+        ///
+        /// A hub that reads it and is older updates itself; older hubs ignore it.
+        var version: String? = HubLink.kitVersion
     }
 
     /// Step 1: the hub's reply to `Hello`: proof that it holds the app's token, and a fresh random
