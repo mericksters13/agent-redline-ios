@@ -27,6 +27,43 @@ struct PairedRunTests {
         )
     }
 
+    @Test func retryAnIncompleteXcodeListOnceBeforeBuilding() throws {
+        let device = owned(phone)
+        let placeholder = "{ platform:iOS Simulator, id:placeholder, name:Any iOS Simulator Device }"
+        let exact = "{ platform:iOS Simulator, arch:arm64, id:\(device.id), name:Redline }"
+        var logs: [String] = []
+        try RunXcode.checkDestinations([device], platform: "iOS Simulator") { log in
+            logs.append(log)
+            return logs.count == 1 ? placeholder : exact
+        }
+        #expect(logs == ["destinations.log", "destinations-retry.log"])
+        logs.removeAll()
+        try RunXcode.checkDestinations([device], platform: "iOS Simulator") { log in
+            logs.append(log)
+            return exact
+        }
+        #expect(logs == ["destinations.log"])
+    }
+
+    @Test func requireAllDestinationsTogetherAndRejectIncompatibleDevices() {
+        let devices = [owned(phone), owned(pad)]
+        let first = "{ platform:iOS Simulator, id:\(devices[0].id), name:Redline }"
+        let second = "{ platform:iOS Simulator, id:\(devices[1].id), name:Redline }"
+        for invalid in [
+            second, "\(first)\nDestinations incompatible with the scheme:\n\(second)",
+            "\(first)\nIneligible destinations for the scheme:\n\(second)", "\(first)\n\(second) error:Unsupported",
+        ] {
+            var attempts = 0
+            #expect(throws: RunProblem.self) {
+                try RunXcode.checkDestinations(devices, platform: "iOS Simulator") { _ in
+                    attempts += 1
+                    return attempts == 1 ? first : invalid
+                }
+            }
+            #expect(attempts == 2)
+        }
+    }
+
     @Test func missingMemberNeverReservesEitherHalf() throws {
         for available in [phone, watch] {
             var ledger = RunLedger(devices: [owned(available)])

@@ -64,7 +64,9 @@ The Mac window also offers cancellation, finish and reset retry.
 The selected Xcode supplies installed iPhone, iPad and Apple Watch models and runtimes, including iPhone Duo
 where available. Duo is one simulator. The project or workspace must offer the exact simulator as
 a destination and build one compatible Debug app in the standard products folder.
-The app must declare the requested device family. There is no fallback to a different OS or model.
+The app must declare the requested device family. If Xcode omits a requested destination,
+Redline asks once more before building. Both logs stay in the run folder when it retries.
+There is no fallback to a different OS or model.
 Physical devices and custom product locations are outside this workflow.
 Existing report delivery from physical devices continues separately.
 

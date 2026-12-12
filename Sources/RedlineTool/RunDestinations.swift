@@ -39,19 +39,42 @@ extension RunXcode {
         }
     }
 
+    /// Require every exact destination in a single response before starting a build.
+    ///
+    /// Under load, Xcode can return just the generic simulator placeholder on the first query.
+    static func checkDestinations(
+        _ required: [ManagedSimulator],
+        platform: String,
+        list: (String) throws -> String
+    ) throws {
+        for log in ["destinations.log", "destinations-retry.log"] {
+            let lines = try list(log).split(separator: "\n").prefix {
+                !$0.contains("Ineligible destinations") && !$0.contains("Destinations incompatible with")
+            }
+            let missing = required.first { device in
+                !lines.contains { line in
+                    line.contains("platform:\(platform),") && !line.contains("error:")
+                        && line.split(separator: ",").contains {
+                            $0.trimmingCharacters(in: .whitespaces) == "id:\(device.id.uuidString)"
+                        }
+                }
+            }
+            guard let missing else { return }
+            if log == "destinations-retry.log" {
+                throw RunProblem(
+                    "Xcode did not list \(missing.profile.label) for this scheme after two checks. See \(log)."
+                )
+            }
+        }
+    }
+
     private func products(_ run: SimulatorRun, devices: [ManagedSimulator]) throws -> [Product] {
         let primary = run.request.profile
         let platform = primary.isWatch ? "watchOS Simulator" : "iOS Simulator"
-        let list = try xcodebuild(run, ["-showdestinations"], log: "destinations.log")
-        let destinations =
-            try String(contentsOf: list, encoding: .utf8)
-            .components(separatedBy: "Ineligible destinations").first ?? ""
-        for device in devices where device.profile.isWatch == primary.isWatch {
-            guard
-                destinations.split(separator: "\n").contains(where: {
-                    $0.contains(platform) && $0.contains("id:\(device.id.uuidString)") && !$0.contains("error:")
-                })
-            else { throw RunProblem("The scheme does not offer \(device.profile.label) as a destination.") }
+        let required = devices.filter { $0.profile.isWatch == primary.isWatch }
+        try Self.checkDestinations(required, platform: platform) { log in
+            let file = try xcodebuild(run, ["-showdestinations"], log: log)
+            return try String(contentsOf: file, encoding: .utf8)
         }
         guard let first = devices.first else { throw RunProblem("Missing simulator.") }
         _ = try xcodebuild(
