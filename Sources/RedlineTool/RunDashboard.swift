@@ -42,7 +42,7 @@ struct RunDashboard: View {
             if model.page == .runs, let run = model.selected {
                 RunInspector(model: model, run: run)
                     .id(run.id)
-                    .frame(width: 340)
+                    .frame(width: run.request.companion == nil ? 340 : 438)
                     .disabled(model.busy)
             }
         }
@@ -136,15 +136,17 @@ struct RunDashboard: View {
     private var workflow: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 17) {
-                Text("1. Create a dedicated simulator").font(.title2.bold())
-                Text("Choose an installed iPhone or iPad under Simulators. Use a Debug scheme that builds one app.")
+                Text("1. Create the simulators").font(.title2.bold())
+                Text(
+                    "Create each device under Simulators. For an iPhone and Watch, use a phone scheme that embeds the Watch app."
+                )
                 Text("2. Run the command from your agent").font(.title2.bold())
                 Text("Use a new request ID for each job. Repeat the same request to check it or retry a queued job.")
                 Text(SimulatorCommand.help).font(.body.monospaced()).textSelection(.enabled)
                     .padding(16).background(.quaternary, in: .rect(cornerRadius: 12))
                 Text("3. Finish and reset").font(.title2.bold())
                 Text(
-                    "Finish the run here or with its run ID. Redline saves reports before it resets the simulator. End the session separately to clean registered temporary files."
+                    "Finish the run here or with its run ID. Redline saves reports before it resets all reserved devices. End the session separately to clean registered temporary files."
                 )
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -153,6 +155,7 @@ struct RunDashboard: View {
 
 extension SimulatorProfile {
     var icon: String {
+        if isWatch { return "applewatch" }
         if type.hasPrefix("iPad") { return "ipad" }
         return type == "iPhone-Duo" ? "rectangle.split.2x1" : "iphone"
     }

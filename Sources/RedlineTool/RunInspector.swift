@@ -6,16 +6,18 @@ struct RunInspector: View {
     let model: RunModel
     let run: SimulatorRun
     @State private var confirm = false
-    @State private var preview: NSImage?
-    @State private var loading = false
-    @State private var previewError: String?
+
+    private var title: String {
+        if run.request.pairsWatch { return "iPhone + Apple Watch" }
+        return run.request.companion == nil ? run.request.profile.label : "Two simulators"
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 5) {
-                        Text(run.request.profile.label).font(.headline)
+                        Text(title).font(.title3.bold())
                         Text(run.request.scheme).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -24,29 +26,45 @@ struct RunInspector: View {
                     } else if run.phase == .running || run.phase == .isolated {
                         Button(run.phase == .running ? "Finish run" : "Retry reset") { confirm = true }
                             .buttonStyle(.bordered)
-                            .alert("Erase this simulator?", isPresented: $confirm) {
+                            .alert(
+                                run.deviceIDs.count == 2 ? "Erase both simulators?" : "Erase this simulator?",
+                                isPresented: $confirm
+                            ) {
                                 Button("Erase and reset", role: .destructive) {
                                     model.perform { _ = try $0.finish(run.id, retry: run.phase == .isolated) }
                                 }
                                 Button("Cancel", role: .cancel) {}
                             } message: {
                                 Text(
-                                    "Redline saves reports first. All apps and data on this dedicated simulator will be erased."
+                                    "Redline saves reports first, then erases all apps and data on every simulator in this reservation."
                                 )
                             }
                     }
                 }
                 Divider()
                 if run.phase == .running {
-                    if let preview {
-                        Image(nsImage: preview).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: 290)
-                            .clipShape(.rect(cornerRadius: 18))
-                            .accessibilityLabel("Simulator snapshot")
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(run.deviceIDs, id: \.self) { member in
+                            RunSnapshot(store: model.store, run: run, member: member)
+                        }
                     }
-                    if let previewError { Text(previewError).foregroundStyle(.secondary) }
-                    if loading { ProgressView().controlSize(.small) }
-                    Button("Refresh snapshot", systemImage: "arrow.clockwise") { Task { await snapshot() } }
-                        .disabled(loading)
+                    if run.pairID != nil {
+                        Label("Paired at launch", systemImage: "link").foregroundStyle(.secondary)
+                    }
+                    Divider()
+                } else if run.released != nil, let reports = run.archivedReports {
+                    Label("Reset complete", systemImage: "checkmark.circle.fill").font(.headline)
+                    ForEach(run.deviceIDs, id: \.self) { member in
+                        if let device = model.ledger.devices.first(where: { $0.id == member }) {
+                            HStack {
+                                Label(device.profile.label, systemImage: device.profile.icon)
+                                Spacer()
+                                Text("Erased").foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    LabeledContent("Reports and drafts saved", value: String(reports))
+                    if run.pairID != nil { LabeledContent("Watch pair", value: "Unpaired") }
                     Divider()
                 }
                 if let issue = run.buildError { Text(issue).foregroundStyle(.red) }
@@ -60,8 +78,17 @@ struct RunInspector: View {
                     .foregroundStyle(.secondary)
                 }
                 if run.phase == .isolated {
+                    ForEach(run.deviceIDs, id: \.self) { member in
+                        if let device = model.ledger.devices.first(where: { $0.id == member }) {
+                            HStack {
+                                Label(device.profile.label, systemImage: device.profile.icon)
+                                Spacer()
+                                Text("Held").foregroundStyle(.orange)
+                            }
+                        }
+                    }
                     Text(
-                        "Redline kept this simulator out of the queue for safety. Check Xcode before retrying."
+                        "Resolve the issue and check that Xcode has stopped using these devices before retrying the reset."
                     )
                 }
                 LabeledContent("Agent", value: run.request.agent)
@@ -97,24 +124,6 @@ struct RunInspector: View {
             .padding(20).frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(Color(white: 0.115)).environment(\.colorScheme, .dark)
-        .task(id: run.phase) { if run.phase == .running { await snapshot() } }
-    }
-
-    private func snapshot() async {
-        loading = true
-        defer { loading = false }
-        do {
-            let data = try await Self.capture(model.store, run)
-            preview = NSImage(data: data)
-            previewError = nil
-        } catch {
-            preview = nil
-            previewError = error.localizedDescription
-        }
-    }
-
-    @concurrent private static func capture(_ store: RunStore, _ run: SimulatorRun) async throws -> Data {
-        try RunXcode(store: store).snapshot(run)
     }
 }
 #endif

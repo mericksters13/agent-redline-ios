@@ -10,12 +10,12 @@ struct RunSettings: View {
         Form {
             if model.page == .limits {
                 Section("Start new runs") {
-                    Stepper("Parallel runs: \(limits.parallel)", value: $limits.parallel, in: 1...2)
+                    Stepper("Simulator limit: \(limits.parallel)", value: $limits.parallel, in: 1...4)
                     Stepper("Minimum free space: \(limits.minimumGB) GB", value: $limits.minimumGB, in: 1...1000)
                     Stepper("Pause at \(limits.cpuPercent)% CPU use", value: $limits.cpuPercent, in: 10...100, step: 5)
                 }
                 Text(
-                    "Redline samples CPU use for one second before starting. The Mac app also listens for memory warnings. Active runs continue."
+                    "An iPhone and Watch use two slots. Redline samples CPU use for one second before starting. The Mac app also listens for memory warnings. Active runs continue."
                 ).foregroundStyle(.secondary)
             } else {
                 Section("Automatic cleanup") {

@@ -10,12 +10,12 @@ struct RunList: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 ForEach(0..<ledger.limits.parallel, id: \.self) { slot in
-                    RoundedRectangle(cornerRadius: 2).fill(.primary.opacity(slot < ledger.activeCount ? 1 : 0.16))
-                        .frame(width: 20, height: 6)
+                    RoundedRectangle(cornerRadius: 2).fill(.primary.opacity(slot < ledger.simulatorCount ? 1 : 0.16))
+                        .frame(width: 15, height: 6)
                 }
-                Text("\(ledger.activeCount) of \(ledger.limits.parallel) slots in use")
+                Text("\(ledger.simulatorCount) of \(ledger.limits.parallel) simulators in use")
                 Spacer()
-                Text("One build at a time")
+                Text("One build at a time").lineLimit(2)
             }.foregroundStyle(.secondary)
             Divider()
             if ledger.runs.isEmpty {
@@ -70,8 +70,12 @@ struct RunList: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(run.request.task).font(.title3.bold()).lineLimit(2)
                             Text(run.request.profile.label)
+                            if let other = run.request.companion { Text(other.label) }
                             Text("\(run.request.agent)  ·  \(run.request.scheme)").foregroundStyle(.secondary)
-                            if let reason = run.reason { Text(reason).font(.callout).foregroundStyle(.secondary) }
+                            if let reason = run.reason {
+                                Text(run.phase == .queued ? "Last check: \(reason)" : reason)
+                                    .font(.callout).foregroundStyle(.secondary)
+                            }
                         }
                         Spacer()
                         Text(run.phase.rawValue.capitalized)

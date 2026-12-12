@@ -12,7 +12,7 @@ The agent still runs its own tools. A project can still download its package dep
    Run the command in the checkout that contains the project.
 3. Read the JSON response. Work on the returned device only when the phase is `running`.
    Keep the run UUID for finishing. A request ID identifies the job across retries.
-   A run UUID identifies its reservation.
+   A run UUID identifies its entire reservation, including a second device when requested.
 4. Finish the run when the agent stops using the simulator. End the session when all its jobs have finished.
 
 For example, from this repository with the matching runtime installed, use the following commands.
@@ -61,17 +61,75 @@ The Mac window also offers cancellation, finish and reset retry.
 
 ## Supported builds
 
-The selected Xcode supplies installed iPhone and iPad models and runtimes, including iPhone Duo
+The selected Xcode supplies installed iPhone, iPad and Apple Watch models and runtimes, including iPhone Duo
 where available. Duo is one simulator. The project or workspace must offer the exact simulator as
 a destination and build one compatible Debug app in the standard products folder.
 The app must declare the requested device family. There is no fallback to a different OS or model.
-Paired Apple Watch runs, physical devices and custom product locations are outside this workflow.
+Physical devices and custom product locations are outside this workflow.
 Existing report delivery from physical devices continues separately.
+
+## Two devices in one run
+
+Add `--companion-type` and `--companion-runtime` to the run command.
+Create both simulators first. If the agent cannot reserve both, neither becomes busy.
+A pair uses two simulator slots and one build. A second run can use two other slots if the
+limit allows it. A single iPhone Duo uses one slot.
+
+| Requested devices | Scheme and behavior |
+|---|---|
+| iPhone and Apple Watch | Use the phone scheme. Redline checks the embedded Watch app, pairs these two devices through Xcode, boots them, then installs and launches both apps. |
+| Two iPhones, or an iPhone and iPad | Use one scheme that supports both devices. Each receives the same app in a separate simulator. Redline does not link their data. |
+| One Apple Watch | Use a Watch-only scheme with a standalone simulator app and no companion identifier. |
+
+The catalog lists installed models and runtimes individually. Only Xcode can confirm that a particular
+iPhone and Watch can pair. Redline checks the embedded app's companion identifier, platform and minimum
+OS version. If pairing fails twice, it holds both devices for review. An unexpected existing pair
+blocks the operation. Redline never unpairs a device from an unrelated partner.
+
+The JSON response keeps `run.device` and `run.bundle` for the primary simulator. It adds
+`run.companionDevice`, `run.companionBundle` and, for a Watch pair, `run.pairID`.
+A running reservation means the apps launched. It does not establish successful data delivery.
+The inspector shows separate snapshots. Refresh each independently, or capture a PNG in the
+reservation folder with either command.
+
+```sh
+redline sim snapshot "$RUN_ID" primary
+redline sim snapshot "$RUN_ID" companion
+```
+
+Finish the whole run with its single run UUID. Redline shuts both simulators down and copies
+their report folders before unpairing or erasing either one. If backup or reset fails twice,
+both stay isolated, even if one erase succeeded. Inspect the error, resolve it and retry the
+reset. A retry can leave another copy of a previously saved report. The shared build becomes
+eligible for removal only after both resets succeed.
+
+### Verify a real Watch action
+
+The [paired example](../Examples/PairedDemo/project.yml) builds a small test app separate from
+the annotation kit. Generate its project in a temporary directory with XcodeGen. Use installed
+models from the catalog if the examples below are unavailable.
+
+```sh
+demo="$(mktemp -d)"
+cp -R Examples/PairedDemo "$demo/"
+xcodegen generate --spec "$demo/PairedDemo/project.yml"
+redline sim create --type iPhone-17-Pro --runtime iOS-27-0
+redline sim create --type Apple-Watch-Series-11-46mm --runtime watchOS-27-0
+redline sim run --id lap-1 --session laps --agent "Local test" --task "Record a lap from the Watch"   --project "$demo/PairedDemo/PairDemo.xcodeproj" --scheme PairDemo   --type iPhone-17-Pro --runtime iOS-27-0   --companion-type Apple-Watch-Series-11-46mm --companion-runtime watchOS-27-0 --wait 120
+```
+
+The Watch tries to send a lap to the iPhone in the foreground. Check the count and receipt on both
+screens. The Watch only shows a receipt after the phone replies. A retry uses the same event ID.
+Use **Add lap** to send another event. Finish the run to erase both devices.
+
+A successful foreground exchange does not test offline delivery. Apple documents that
+[queued user information transfers](https://developer.apple.com/documentation/watchconnectivity/wcsession/transferuserinfo(_:))
+require physical devices for testing. Redline never resets a physical device.
 
 ## What the Mac controls
 
-- **Limits** allows one or two reservations at a time and one build at a time. The defaults are
-  two runs, 20 GB of free disk space and an 85% CPU threshold. Redline samples CPU use for one
+- **Limits** allows one to four active simulators and one build at a time. The defaults are
+  two simulators, 20 GB of free disk space and an 85% CPU threshold. Redline samples CPU use for one
   second before a new start. The running hub listens for macOS memory warnings. Active runs continue.
   These checks cannot enforce a system-wide quota or stop other tools from using the same Mac.
 - **Runs** shows a snapshot from the selected simulator. Refresh it on demand.

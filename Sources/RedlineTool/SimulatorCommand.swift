@@ -7,7 +7,8 @@ enum SimulatorCommand {
         redline sim create --type <model> --runtime <runtime>
         redline sim run --id <request> --session <session> --agent <name> --task <title>
             --project <.xcodeproj or .xcworkspace> --scheme <scheme> --type <model> --runtime <runtime> [--wait <seconds>]
-        redline sim cancel | finish | retry <run UUID>
+            [--companion-type <model> --companion-runtime <runtime>]\n        redline sim cancel | finish | retry <run UUID>
+        redline sim snapshot <run UUID> primary | companion
         redline sim track <run UUID> <filename in Scratch>
         redline sim end <session>
         """
@@ -43,7 +44,7 @@ enum SimulatorCommand {
                     ? ["--type", "--runtime"]
                     : [
                         "--type", "--runtime", "--project", "--scheme", "--agent", "--session", "--id", "--task",
-                        "--wait",
+                        "--wait", "--companion-type", "--companion-runtime",
                     ]
             )
             guard let type = flags["--type"], let runtime = flags["--runtime"] else { throw RunProblem(help) }
@@ -57,6 +58,12 @@ enum SimulatorCommand {
             guard ["xcodeproj", "xcworkspace"].contains(url.pathExtension),
                 (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
             else { throw RunProblem("Specify an existing Xcode project or workspace.") }
+            let companion: SimulatorProfile?
+            switch (flags["--companion-type"], flags["--companion-runtime"]) {
+            case (let type?, let runtime?): companion = SimulatorProfile(type: type, runtime: runtime)
+            case (nil, nil): companion = nil
+            default: throw RunProblem("Specify both the companion type and its runtime.")
+            }
             let job = RunRequest(
                 key: key,
                 session: session,
@@ -64,9 +71,23 @@ enum SimulatorCommand {
                 task: task,
                 project: url.path(percentEncoded: false),
                 scheme: scheme,
-                profile: profile
+                profile: profile,
+                companion: companion
             )
             return try reply(store.request(job, wait: TimeInterval(wait)))
+        case "snapshot" where args.count == 3:
+            guard let id = UUID(uuidString: args[1]), ["primary", "companion"].contains(args[2])
+            else { throw RunProblem(help) }
+            let ledger = try store.read()
+            let run = ledger.runs[try ledger.index(id)]
+            guard let member = args[2] == "primary" ? run.device : run.companionDevice else {
+                throw RunProblem("The run does not have this simulator.")
+            }
+            let image = try xcode.snapshot(run, member: member)
+            try store.checkFolder(id)
+            let file = store.folder(id).appending(component: "\(args[2])-\(UUID().uuidString).png")
+            try image.write(to: file, options: .withoutOverwriting)
+            return try HubPaths.encoder.encode(["snapshot": file.path(percentEncoded: false)])
         case "cancel", "finish", "retry", "track":
             guard args.count == (args.first == "track" ? 3 : 2), let id = UUID(uuidString: args[1])
             else { throw RunProblem(help) }

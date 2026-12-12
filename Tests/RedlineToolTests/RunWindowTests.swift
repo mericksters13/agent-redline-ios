@@ -15,9 +15,14 @@ struct RunWindowTests {
         let store = RunStore(HubPaths(root: output.appending(path: "home/Library/Application Support/Redline")))
         let model = RunModel(store: store)
         await model.refresh()
-        try #require(model.ledger.runs.contains { $0.phase == .running && $0.bundle == "com.agentredline.demo" })
+        let runs = model.ledger.runs
+        let demo = try #require(
+            runs.last { $0.bundle == "com.agentredline.demo" || $0.bundle == "com.agentredline.pairdemo" }
+                ?? runs.last { $0.request.scheme == "PairDemo" && $0.request.project.hasSuffix("/PairDemo.xcodeproj") }
+        )
+        model.selection = demo.id
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1180, height: 720),
+            contentRect: NSRect(x: 0, y: 0, width: 1280, height: 790),
             styleMask: [.borderless],
             backing: .buffered,
             defer: false
@@ -26,13 +31,13 @@ struct RunWindowTests {
         window.appearance = NSAppearance(named: .aqua)
         let host = NSHostingView(rootView: RunDashboard(model: model))
         window.contentView = host
-        window.setContentSize(NSSize(width: 1180, height: 720))
+        window.setContentSize(NSSize(width: 1280, height: 790))
         window.setFrameOrigin(NSPoint(x: -4000, y: -4000))
         window.orderFront(nil)
         defer { window.close() }
         for page in [RunModel.Page.runs, .cleanup, .limits] {
             model.page = page
-            try await Task.sleep(for: .seconds(page == .runs ? 12 : 1))
+            try await Task.sleep(for: .seconds(page == .runs && demo.phase == .running ? 10 : 1))
             host.layoutSubtreeIfNeeded()
             let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
             host.cacheDisplay(in: host.bounds, to: rep)

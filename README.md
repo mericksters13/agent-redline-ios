@@ -177,7 +177,8 @@ Doctor exits with `1` when a Mac requirement is incomplete and `0` when its Mac 
 ## Manage local simulator runs
 
 Choose **Manage runs** in the menu bar app to create dedicated simulators, inspect agent runs and set disk and CPU limits.
-The [local simulator guide](docs/SIMULATOR-RUNS.md) covers agent commands, mandatory resets and optional cleanup.
+Reserve an iPhone and Apple Watch together to run a companion app and inspect both screens.
+The [local simulator guide](docs/SIMULATOR-RUNS.md) covers agent commands, a paired demo, mandatory resets and optional cleanup.
 
 ## Try the demo
 

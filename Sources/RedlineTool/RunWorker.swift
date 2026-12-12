@@ -20,14 +20,18 @@ extension RunStore {
             guard old.request == job else { throw RunProblem("That request ID already has a different job.") }
             if old.phase != .queued { return old }
         }
-        try xcode.validate(job.profile)
+        try job.validateCombination()
+        let installed = try xcode.inventory().profiles
+        guard job.profiles.allSatisfy(installed.contains) else {
+            throw RunProblem("Choose installed model and runtime combinations from redline sim catalog.")
+        }
         let deadline = ContinuousClock.now + .seconds(wait)
         while true {
             try relieveDisk()
             let cpu = Self.cpuLoad()
             let disk = freeGB()
             let memory = memoryWarning
-            let (run, device) = try change { ledger -> (SimulatorRun, ManagedSimulator?) in
+            let (run, devices) = try change { ledger -> (SimulatorRun, [ManagedSimulator]?) in
                 let held = ledger.runs.contains { $0.request.key == job.key && $0.phase != .queued }
                 let pressure = ledger.limits.pauseReason(free: disk, cpu: cpu, memory: memory)
                 let next = try ledger.claim(job, pressure: pressure)
@@ -37,21 +41,34 @@ extension RunStore {
                     return (ledger.runs[i], nil)
                 }
                 let acquired = !held && next.phase == .building
-                return (next, acquired ? ledger.devices.first(where: { $0.id == next.device }) : nil)
+                return (next, acquired ? try ledger.reservation(next.id, phase: .building) : nil)
             }
-            if let device {
-                var booted = false
-                let bundle: String
+            if let devices {
+                var booted = Set<UUID>()
+                let bundles: [String]
                 do {
                     try prepare(run.id)
-                    bundle = try xcode.buildAndLaunch(run, on: device, booted: &booted)
+                    bundles = try xcode.buildAndLaunch(run, on: devices, booted: &booted)
+                } catch let failure as RunXcode.PairingFailure {
+                    return try change { ledger in
+                        let i = try ledger.index(run.id)
+                        guard try ledger.reservation(run.id, phase: .building) == devices else {
+                            throw RunProblem("The reservation changed.")
+                        }
+                        ledger.runs[i].worker = nil
+                        ledger.runs[i].phase = .isolated
+                        ledger.runs[i].buildError = "Xcode could not pair the requested models and runtimes."
+                        ledger.runs[i].reason = failure.localizedDescription
+                        return ledger.runs[i]
+                    }
                 } catch {
                     // Never shut down a device started outside the reservation. A build may
                     // fail before Redline boots it, or another tool may have taken it.
                     let failure = error.localizedDescription
                     return try release(run.id, phase: .building, failed: failure) { owned, id in
-                        if !booted {
-                            guard try xcode.inventory().ready(owned) else {
+                        let state = try xcode.inventory()
+                        for member in owned where !booted.contains(member.id) {
+                            guard try state.ready(member) else {
                                 throw RunProblem("This simulator may be in use outside Redline.")
                             }
                         }
@@ -60,9 +77,10 @@ extension RunStore {
                 }
                 return try change { ledger in
                     let i = try ledger.index(run.id)
-                    guard ledger.runs[i].phase == .building, ledger.runs[i].device == device.id
+                    guard try ledger.reservation(run.id, phase: .building) == devices, bundles.count == devices.count
                     else { throw RunProblem("The reservation changed.") }
-                    ledger.runs[i].bundle = bundle
+                    ledger.runs[i].bundle = bundles.first
+                    ledger.runs[i].companionBundle = bundles.dropFirst().first
                     ledger.runs[i].phase = .running
                     ledger.runs[i].worker = nil
                     return ledger.runs[i]
@@ -79,30 +97,26 @@ extension RunStore {
 
     /// Reserve the reset before leaving the lock.
     ///
-    /// A second finish, including one from an older
-    /// run on this device, cannot reset an agent's current reservation.
+    /// A stale finish cannot reset a device in a newer reservation.
     func release(
         _ id: UUID,
         phase: SimulatorRun.Phase,
         failed: String? = nil,
-        reset: (ManagedSimulator, UUID) throws -> Void
+        reset: ([ManagedSimulator], UUID) throws -> Void
     ) throws -> SimulatorRun {
-        let device = try change { ledger in
+        let devices = try change { ledger in
             let i = try ledger.index(id)
-            guard ledger.runs[i].phase == phase,
-                let device = ledger.devices.first(where: { $0.id == ledger.runs[i].device }),
-                ledger.occupant(device.id)?.id == id
-            else { throw RunProblem("This run no longer owns that reservation.") }
+            let owned = try ledger.reservation(id, phase: phase)
             ledger.runs[i].phase = .resetting
             ledger.runs[i].worker = getpid()
             ledger.runs[i].reason = nil
             if let failed { ledger.runs[i].buildError = failed }
-            return device
+            return owned
         }
         var problem: String?
         for _ in 0..<2 {
             do {
-                try reset(device, id)
+                try reset(devices, id)
                 problem = nil
                 break
             } catch {
@@ -112,7 +126,7 @@ extension RunStore {
         let stamp = problem == nil ? try? FileStamp.output(build(id)) : nil
         let shouldRemove = try change { ledger in
             let i = try ledger.index(id)
-            guard ledger.runs[i].phase == .resetting, ledger.runs[i].device == device.id
+            guard try ledger.reservation(id, phase: .resetting).map(\.id) == devices.map(\.id)
             else { throw RunProblem("The reset no longer owns the reservation.") }
             ledger.runs[i].worker = nil
             if let problem {

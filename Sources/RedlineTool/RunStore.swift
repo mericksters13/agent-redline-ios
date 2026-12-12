@@ -12,10 +12,13 @@ struct SimulatorProfile: Codable, Equatable, Hashable {
     var type: String
     var runtime: String
 
+    var isWatch: Bool { runtime.hasPrefix("watchOS-") }
+
     var label: String {
         let model = type.replacingOccurrences(of: "-", with: " ")
-        let version = runtime.dropFirst(4).replacingOccurrences(of: "-", with: ".")
-        return "\(model) · iOS \(version)"
+        let os = isWatch ? "watchOS" : "iOS"
+        let version = runtime.dropFirst(os.count + 1).replacingOccurrences(of: "-", with: ".")
+        return "\(model) · \(os) \(version)"
     }
 }
 
@@ -34,6 +37,16 @@ struct RunRequest: Codable, Equatable {
     var project: String
     var scheme: String
     var profile: SimulatorProfile
+    var companion: SimulatorProfile?
+
+    var profiles: [SimulatorProfile] { [profile] + [companion].compactMap { $0 } }
+    var pairsWatch: Bool { companion?.isWatch == true }
+
+    func validateCombination() throws {
+        if companion != nil && (profile.isWatch || (pairsWatch && !profile.type.hasPrefix("iPhone-"))) {
+            throw RunProblem("Use an iPhone as the primary device for a Watch pair.")
+        }
+    }
 }
 
 struct SimulatorRun: Codable, Equatable, Identifiable {
@@ -51,7 +64,13 @@ struct SimulatorRun: Codable, Equatable, Identifiable {
     var id = UUID()
     var request: RunRequest
     var phase = Phase.queued
+    // Keep the original primary fields so single-device ledgers remain readable.
     var device: UUID?
+    var companionDevice: UUID?
+    var companionBundle: String?
+    var pairID: UUID?
+    var archivedReports: Int?
+    var deviceIDs: [UUID] { [device, companionDevice].compactMap { $0 } }
     var reason: String?
     var buildError: String?
     var bundle: String?
@@ -66,6 +85,7 @@ struct SimulatorRun: Codable, Equatable, Identifiable {
 }
 
 struct RunLimits: Codable, Equatable {
+    /// Maximum simultaneous simulators, counting both members of a pair.
     var parallel = 2
     var minimumGB = 20
     var cpuPercent = 85
@@ -81,8 +101,41 @@ struct RunLedger: Codable, Equatable {
 
     var activeCount: Int { runs.filter { $0.phase.holdsDevice && $0.phase != .isolated }.count }
 
+    var simulatorCount: Int {
+        runs.filter { $0.phase.holdsDevice && $0.phase != .isolated }.reduce(0) { $0 + $1.deviceIDs.count }
+    }
+
     func occupant(_ id: UUID) -> SimulatorRun? {
-        runs.first { $0.device == id && $0.phase.holdsDevice }
+        runs.first { $0.deviceIDs.contains(id) && $0.phase.holdsDevice }
+    }
+
+    /// Revalidate every member, in request order, before operating on either device.
+    func reservation(_ id: UUID, phase: SimulatorRun.Phase) throws -> [ManagedSimulator] {
+        let run = runs[try index(id)]
+        guard run.phase == phase, phase.holdsDevice, run.device != nil,
+            run.deviceIDs.count == run.request.profiles.count,
+            Set(run.deviceIDs).count == run.deviceIDs.count
+        else { throw RunProblem("Incomplete reservation.") }
+        return try zip(run.deviceIDs, run.request.profiles).map { key, profile in
+            guard let owned = devices.first(where: { $0.id == key && $0.profile == profile }),
+                runs.filter({ $0.phase.holdsDevice && $0.deviceIDs.contains(key) }).map(\.id) == [id]
+            else { throw RunProblem("The reservation changed.") }
+            return owned
+        }
+    }
+
+    /// Either return the complete set or hold nothing, even if both profiles are identical.
+    private func available(_ profiles: [SimulatorProfile]) -> [ManagedSimulator]? {
+        var selected: [ManagedSimulator] = []
+        for profile in profiles {
+            guard
+                let free = devices.first(where: { device in
+                    device.profile == profile && occupant(device.id) == nil && !selected.contains { $0.id == device.id }
+                })
+            else { return nil }
+            selected.append(free)
+        }
+        return selected
     }
 
     func index(_ id: UUID) throws -> Int {
@@ -94,6 +147,7 @@ struct RunLedger: Codable, Equatable {
     ///
     /// A departed agent cannot block later requests.
     mutating func claim(_ request: RunRequest, pressure: String?, now: Date = .now) throws -> SimulatorRun {
+        try request.validateCombination()
         if let existing = runs.first(where: { $0.request.key == request.key }) {
             guard existing.request == request else { throw RunProblem("That request ID already has a different job.") }
             guard existing.phase == .queued else { return existing }
@@ -105,26 +159,34 @@ struct RunLedger: Codable, Equatable {
         guard let i = runs.firstIndex(where: { $0.request.key == request.key }) else {
             throw RunProblem("Missing run.")
         }
-        let matching = devices.filter { $0.profile == request.profile }
+        let needed = request.profiles
         if let pressure {
             runs[i].reason = pressure
-        } else if activeCount >= limits.parallel {
-            runs[i].reason = "All run slots are in use."
+        } else if simulatorCount + needed.count > limits.parallel {
+            runs[i].reason =
+                needed.count > limits.parallel
+                ? "Raise the simulator limit to two for this run." : "Waiting for simulator capacity."
         } else if runs.contains(where: { $0.phase == .building }) {
             runs[i].reason = "Another build is in progress."
         } else if runs[..<i].contains(where: {
-            $0.phase == .queued && ($0.waitingUntil ?? .distantPast) > now && $0.request.profile == request.profile
+            $0.phase == .queued && ($0.waitingUntil ?? .distantPast) > now
+                && !Set($0.request.profiles).isDisjoint(with: needed)
+                && $0.request.profiles.count + simulatorCount <= limits.parallel
+                && available($0.request.profiles) != nil
         }) {
             runs[i].reason = "An earlier request is waiting for this model."
-        } else if let free = matching.first(where: { occupant($0.id) == nil }) {
+        } else if let free = available(needed) {
             runs[i].phase = .building
             runs[i].worker = getpid()
-            runs[i].device = free.id
+            runs[i].device = free.first?.id
+            runs[i].companionDevice = free.dropFirst().first?.id
             runs[i].reason = nil
             runs[i].waitingUntil = nil
         } else {
             runs[i].reason =
-                matching.isEmpty ? "Create this model in Simulators." : "No clean matching simulator is free."
+                needed.count == 2
+                ? "Waiting for both matching simulators. Neither is reserved."
+                : "No matching simulator is free. Check Simulators."
         }
         return runs[i]
     }

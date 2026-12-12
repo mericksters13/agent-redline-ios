@@ -3,8 +3,7 @@ import Foundation
 
 /// Uses the selected Xcode and installed iOS runtimes only.
 ///
-/// Never infers ownership from a
-/// display name or accepts a user-supplied device identifier for a destructive operation.
+/// Never accepts a user-supplied device identifier for a destructive operation.
 struct RunXcode {
     struct Inventory: Decodable {
         struct Runtime: Decodable {
@@ -25,21 +24,44 @@ struct RunXcode {
             let state: String
             let isAvailable: Bool
         }
+        struct Pair: Decodable, Equatable {
+            struct Member: Decodable, Equatable { let udid: UUID }
+            let phone: Member
+            let watch: Member
+            let state: String
+        }
         let runtimes: [Runtime]
         let devices: [String: [Device]]
+        var pairs: [String: Pair]?
+
+        /// Refuse an unrelated pairing even if both managed names and UDIDs are correct.
+        func checkPairs(_ members: [ManagedSimulator], expected: UUID?, allowUnpaired: Bool = false) throws {
+            guard let pairs else { throw RunProblem("Cannot check simulator pairs.") }
+            let ids = members.map(\.id)
+            let links = pairs.filter { ids.contains($0.value.phone.udid) || ids.contains($0.value.watch.udid) }
+            if links.isEmpty && (expected == nil || allowUnpaired) { return }
+            guard let expected, members.count == 2, members[1].profile.isWatch, links.count == 1,
+                let pair = links[expected.uuidString], pair.phone.udid == ids[0], pair.watch.udid == ids[1]
+            else { throw RunProblem("The simulator pairing changed. Check Xcode before continuing.") }
+        }
 
         var profiles: [SimulatorProfile] {
-            runtimes.filter { $0.isAvailable && $0.identifier.hasPrefix(runtimePrefix + "iOS-") }
-                .flatMap { runtime in
-                    (runtime.supportedDeviceTypes ?? []).compactMap { model -> SimulatorProfile? in
-                        guard ["iPhone", "iPad"].contains(model.productFamily), model.identifier.hasPrefix(typePrefix)
-                        else { return nil }
-                        return SimulatorProfile(
-                            type: String(model.identifier.dropFirst(typePrefix.count)),
-                            runtime: String(runtime.identifier.dropFirst(runtimePrefix.count))
-                        )
-                    }
+            runtimes.filter {
+                $0.isAvailable
+                    && ($0.identifier.hasPrefix(runtimePrefix + "iOS-")
+                        || $0.identifier.hasPrefix(runtimePrefix + "watchOS-"))
+            }
+            .flatMap { runtime in
+                (runtime.supportedDeviceTypes ?? []).compactMap { model -> SimulatorProfile? in
+                    guard ["iPhone", "iPad", "Apple Watch"].contains(model.productFamily),
+                        model.identifier.hasPrefix(typePrefix)
+                    else { return nil }
+                    return SimulatorProfile(
+                        type: String(model.identifier.dropFirst(typePrefix.count)),
+                        runtime: String(runtime.identifier.dropFirst(runtimePrefix.count))
+                    )
                 }
+            }
         }
 
         func ready(_ device: ManagedSimulator) throws -> Bool {
@@ -64,7 +86,7 @@ struct RunXcode {
     let store: RunStore
 
     @discardableResult
-    private func simctl(_ args: [String]) throws -> String {
+    func simctl(_ args: [String]) throws -> String {
         guard
             let output = CommandOutput.run(
                 URL(filePath: "/usr/bin/xcrun"),
@@ -82,7 +104,7 @@ struct RunXcode {
 
     func validate(_ profile: SimulatorProfile) throws {
         guard try inventory().profiles.contains(profile)
-        else { throw RunProblem("Choose an installed iPhone or iPad combination from redline sim catalog.") }
+        else { throw RunProblem("Choose an installed model and runtime from redline sim catalog.") }
     }
 
     func create(_ profile: SimulatorProfile) throws -> ManagedSimulator {
@@ -101,7 +123,7 @@ struct RunXcode {
     /// Direct process arguments only.
     ///
     /// Keep build logs outside the output directory that cleanup can remove.
-    private func xcodebuild(_ run: SimulatorRun, _ args: [String], log: String) throws -> URL {
+    func xcodebuild(_ run: SimulatorRun, _ args: [String], log: String) throws -> URL {
         let output = store.folder(run.id).appending(component: log)
         let process = Process()
         process.executableURL = URL(filePath: "/usr/bin/xcodebuild")
@@ -127,75 +149,21 @@ struct RunXcode {
         return output
     }
 
-    func buildAndLaunch(_ run: SimulatorRun, on device: ManagedSimulator, booted: inout Bool) throws -> String {
-        let id = device.id.uuidString
-        let list = try xcodebuild(run, ["-showdestinations"], log: "destinations.log")
-        let destinations =
-            try String(contentsOf: list, encoding: .utf8).components(separatedBy: "Ineligible destinations").first ?? ""
-        guard
-            destinations.split(separator: "\n").contains(where: {
-                $0.contains("iOS Simulator") && $0.contains("id:\(id)") && !$0.contains("error:")
-            })
-        else { throw RunProblem("The scheme does not offer this simulator as a destination.") }
-        _ = try xcodebuild(
-            run,
-            ["-destination", "platform=iOS Simulator,id=\(id)", "build", "CODE_SIGNING_ALLOWED=NO"],
-            log: "build.log"
-        )
-        let products = store.build(run.id).appending(path: "Build/Products/Debug-iphonesimulator")
-        let apps = try FileManager.default.contentsOfDirectory(at: products, includingPropertiesForKeys: nil)
-            .filter { $0.pathExtension == "app" }
-        guard apps.count == 1, let app = apps.first, try FileStamp(app).isDirectory,
-            let info = try PropertyListSerialization.propertyList(
-                from: Data(contentsOf: app.appending(path: "Info.plist")),
-                format: nil
-            ) as? [String: Any],
-            let bundle = info["CFBundleIdentifier"] as? String, !bundle.isEmpty,
-            let families = info["UIDeviceFamily"] as? [Int],
-            families.contains(device.profile.type.hasPrefix("iPad") ? 2 : 1)
-        else { throw RunProblem("The scheme must build one Debug app for this device family.") }
-        guard try inventory().ready(device) else { throw RunProblem("The device changed outside Redline.") }
-        try simctl(["boot", id])
-        booted = true
-        try simctl(["bootstatus", id])
-        try simctl(["install", id, app.path(percentEncoded: false)])
-        try simctl(["launch", id, bundle])
-        return bundle
-    }
-
-    func snapshot(_ run: SimulatorRun) throws -> Data {
+    func snapshot(_ run: SimulatorRun, member: UUID) throws -> Data {
         let ledger = try store.read()
-        guard let device = ledger.devices.first(where: { $0.id == run.device }),
-            let owner = ledger.occupant(device.id), owner.id == run.id, owner.phase == .running,
-            try inventory().verified(device).state == "Booted"
+        let devices = try ledger.reservation(run.id, phase: .running)
+        let state = try inventory()
+        try state.checkPairs(devices, expected: run.pairID)
+        guard let device = devices.first(where: { $0.id == member }),
+            try state.verified(device).state == "Booted"
         else { throw RunProblem("This simulator is no longer running.") }
         let image = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString + ".png")
         defer { try? FileManager.default.removeItem(at: image) }
         try simctl(["io", device.id.uuidString, "screenshot", image.path(percentEncoded: false)])
-        guard try store.read().occupant(device.id)?.id == run.id else { throw RunProblem("The reservation changed.") }
-        return try Data(contentsOf: image)
-    }
-
-    /// Stop writers, preserve all kit reports (including drafts) and then erase only that UDID.
-    ///
-    /// A failure to inspect or copy evidence must prevent the erase.
-    func reset(_ device: ManagedSimulator, run: UUID) throws {
-        let id = device.id.uuidString
-        let current = try inventory().verified(device)
-        if current.state == "Booted" { try simctl(["shutdown", id]) }
-        let stopped = try inventory().verified(device)
-        guard stopped.state == "Shutdown" else { throw RunProblem("The device is still busy.") }
-        try store.saveReports(from: URL(filePath: stopped.dataPath), run: run)
-        guard try inventory().verified(device).state == "Shutdown" else { throw RunProblem("The device restarted.") }
-        try simctl(["erase", id])
-        let erased = try inventory().verified(device)
-        guard erased.state == "Shutdown" else { throw RunProblem("Cannot confirm reset.") }
-        try store.change { ledger in
-            guard let i = ledger.devices.firstIndex(where: { $0.id == device.id }),
-                let owner = ledger.occupant(device.id), owner.id == run, owner.phase == .resetting
-            else { throw RunProblem("The device reservation changed.") }
-            ledger.devices[i].lastUsedAt = erased.lastUsedAt
+        guard try store.read().reservation(run.id, phase: .running) == devices else {
+            throw RunProblem("The reservation changed.")
         }
+        return try Data(contentsOf: image)
     }
 }
 
@@ -205,7 +173,9 @@ extension RunStore {
     /// Never follow a link supplied by the app.
     ///
     /// A retry writes a new archive and never overwrites the first.
-    func saveReports(from data: URL, run: UUID) throws {
+    @discardableResult
+    func saveReports(from data: URL, run: UUID, device: UUID? = nil) throws -> Int {
+        var saved = 0
         try checkFolder(run)
         let manager = FileManager.default
         let applications = data.appending(path: "Containers/Data/Application")
@@ -223,7 +193,7 @@ extension RunStore {
         let containers = data.appending(path: "Containers")
         guard try directory(containers), try directory(containers.appending(path: "Data")),
             try directory(applications)
-        else { return }
+        else { return 0 }
         for app in try manager.contentsOfDirectory(at: applications, includingPropertiesForKeys: nil) {
             guard try directory(app) else { continue }
             paths: for (index, folder) in ReportFolder.paths.enumerated() {
@@ -233,7 +203,7 @@ extension RunStore {
                     if try !directory(source) { continue paths }
                 }
                 guard SimulatorWatcher.holdsOnlyFilesAndFolders(source) else {
-                    throw RunProblem("Cannot safely copy a report.")
+                    throw RunProblem("Check the report folder for links, special files or unreadable content.")
                 }
                 if try !directory(reports(run)) {
                     try manager.createDirectory(at: reports(run), withIntermediateDirectories: false)
@@ -241,9 +211,13 @@ extension RunStore {
                 if try !directory(archive) {
                     try manager.createDirectory(at: archive, withIntermediateDirectories: false)
                 }
-                try manager.copyItem(at: source, to: archive.appending(component: "\(app.lastPathComponent)-\(index)"))
+                let prefix = device?.uuidString ?? "device"
+                let target = archive.appending(component: "\(prefix)-\(app.lastPathComponent)-\(index)")
+                try manager.copyItem(at: source, to: target)
+                saved += try manager.contentsOfDirectory(atPath: target.path(percentEncoded: false)).count
             }
         }
+        return saved
     }
 }
 #endif

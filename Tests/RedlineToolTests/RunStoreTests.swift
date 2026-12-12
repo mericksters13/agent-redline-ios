@@ -89,7 +89,7 @@ struct RunStoreTests {
         #expect(started.id == waiting.id)
         #expect(started.device == spare.id)
         let repaired = try store.release(first.id, phase: .isolated) { device, _ in
-            #expect(device.id == first.device)
+            #expect(device.first?.id == first.device)
         }
         #expect(repaired.phase == .finished)
     }
