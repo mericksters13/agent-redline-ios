@@ -1,0 +1,170 @@
+#if os(macOS)
+import CryptoKit
+import Darwin
+import Foundation
+
+/// lstat never follows the final link.
+///
+/// A tracked temporary file must still be the same regular
+/// file, with one link and unchanged contents and metadata, when the agent ends its session.
+struct FileStamp: Codable, Equatable {
+    let device: Int32
+    let inode: UInt64
+    let changed: Int
+    let fraction: Int
+    let isDirectory: Bool
+    var tree: String?
+
+    init(_ url: URL) throws {
+        var info = stat()
+        guard lstat(url.path(percentEncoded: false), &info) == 0 else {
+            throw RunProblem("Cannot verify \(url.lastPathComponent).")
+        }
+        isDirectory = info.st_mode & S_IFMT == S_IFDIR
+        guard isDirectory || (info.st_mode & S_IFMT == S_IFREG && info.st_nlink == 1)
+        else { throw RunProblem("Links and special files cannot be tracked.") }
+        device = info.st_dev
+        inode = info.st_ino
+        changed = info.st_ctimespec.tv_sec
+        fraction = info.st_ctimespec.tv_nsec
+    }
+
+    /// Xcode creates links within its products.
+    ///
+    /// Record their metadata without following them.
+    /// A later edit anywhere in the tree makes a retained build ineligible for deletion.
+    static func output(_ url: URL) throws -> Self {
+        var stamp = try Self(url)
+        guard stamp.isDirectory else { throw RunProblem("Missing build folder.") }
+        var hash = SHA256()
+        func visit(_ directory: URL) throws {
+            let names = try FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))
+                .sorted()
+            for name in names {
+                let entry = directory.appending(component: name)
+                var info = stat()
+                guard name != ".git", name != "report.json", lstat(entry.path(percentEncoded: false), &info) == 0,
+                    info.st_dev == stamp.device
+                else { throw RunProblem("Unrecognized build contents.") }
+                let time = info.st_ctimespec
+                hash.update(
+                    data: Data("\(name.utf8.count):\(name):\(info.st_ino):\(time.tv_sec):\(time.tv_nsec)\n".utf8)
+                )
+                if info.st_mode & S_IFMT == S_IFDIR { try visit(entry) }
+            }
+        }
+        try visit(url)
+        stamp.tree = Data(hash.finalize()).base64EncodedString()
+        return stamp
+    }
+}
+
+extension RunStore {
+    func prepare(_ id: UUID) throws {
+        let manager = FileManager.default
+        try manager.createDirectory(at: folder(id), withIntermediateDirectories: false)
+        for url in [build(id), scratch(id)] {
+            try manager.createDirectory(at: url, withIntermediateDirectories: false)
+        }
+    }
+
+    func checkFolder(_ id: UUID) throws {
+        guard try FileStamp(root).isDirectory, try FileStamp(folder(id)).isDirectory
+        else { throw RunProblem("The run folder has changed.") }
+    }
+
+    private func temporary(_ id: UUID, _ name: String) throws -> URL {
+        try checkFolder(id)
+        guard !name.isEmpty, ![".", "..", ".git", "report.json"].contains(name),
+            !name.contains("/"), !name.contains("\0"), try FileStamp(scratch(id)).isDirectory
+        else { throw RunProblem("Give a single temporary filename in this run's Scratch folder.") }
+        return scratch(id).appending(component: name)
+    }
+
+    func track(_ id: UUID, name: String) throws {
+        try change { ledger in
+            let i = try ledger.index(id)
+            guard ledger.runs[i].phase == .running else { throw RunProblem("Track files only while running.") }
+            let stamp = try FileStamp(temporary(id, name))
+            guard !stamp.isDirectory else { throw RunProblem("Track one file at a time.") }
+            ledger.runs[i].scratch[name] = stamp
+        }
+    }
+
+    func end(_ session: String) throws {
+        try change { ledger in
+            let indices = ledger.runs.indices.filter { ledger.runs[$0].request.session == session }
+            guard !indices.isEmpty,
+                indices.allSatisfy({ ledger.runs[$0].released != nil || ledger.runs[$0].phase == .cancelled })
+            else { throw RunProblem("Finish or cancel all requests for this session first.") }
+            for i in indices {
+                ledger.runs[i].sessionEnded = true
+                guard ledger.limits.cleanScratch else { continue }
+                let run = ledger.runs[i]
+                for (name, stamp) in run.scratch {
+                    guard let url = try? temporary(run.id, name), (try? FileStamp(url)) == stamp else { continue }
+                    try FileManager.default.removeItem(at: url)
+                    ledger.runs[i].scratch[name] = nil
+                }
+            }
+        }
+    }
+
+    enum Cleanup {
+        case release, lowDisk, manual
+    }
+
+    /// No path comes from a caller or a project.
+    ///
+    /// Only a successfully reset reservation can
+    /// supply a fingerprint.
+    ///
+    /// Recheck ownership, settings and the pin under the queue lock.
+    func removeBuild(_ id: UUID, trigger: Cleanup) throws {
+        let snapshot = try read()
+        let run = snapshot.runs[try snapshot.index(id)]
+        guard let stamp = run.build, !run.removedBuild, !run.keepBuild, run.released != nil
+        else { throw RunProblem("This build is protected.") }
+        try checkFolder(id)
+        guard try FileStamp.output(build(id)) == stamp else {
+            throw RunProblem("The build changed. Review it in Finder.")
+        }
+        try change { ledger in
+            let i = try ledger.index(id)
+            guard ledger.runs[i] == run else { throw RunProblem("The run changed.") }
+            switch trigger {
+            case .release: guard ledger.limits.cleanReleased else { return }
+            case .lowDisk:
+                guard ledger.limits.cleanLowDisk, let free = freeGB(), free < ledger.limits.minimumGB else { return }
+            case .manual: break
+            }
+            try checkFolder(id)
+            var identity = stamp
+            identity.tree = nil
+            guard try FileStamp(build(id)) == identity else { throw RunProblem("The build moved.") }
+            try FileManager.default.removeItem(at: build(id))
+            ledger.runs[i].removedBuild = true
+        }
+    }
+
+    func freeGB() -> Int? {
+        guard let bytes = try? root.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity
+        else { return nil }
+        return bytes / 1_000_000_000
+    }
+
+    func relieveDisk() throws {
+        let ledger = try read()
+        guard ledger.limits.cleanLowDisk else { return }
+        let candidates = ledger.runs.filter {
+            $0.released != nil && !$0.removedBuild && !$0.keepBuild && $0.build != nil
+        }
+        .sorted { ($0.released ?? .distantFuture) < ($1.released ?? .distantFuture) }
+        for run in candidates {
+            guard let free = freeGB(), free < ledger.limits.minimumGB else { return }
+            // A changed or missing build stays protected. Continue with the next eligible one.
+            try? removeBuild(run.id, trigger: .lowDisk)
+        }
+    }
+}
+#endif

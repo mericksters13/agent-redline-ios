@@ -48,6 +48,8 @@ let usage = """
       redline app [--app <bundle ID> ...]
           The hub as a menu bar app, showing the active devices and the reports sent. Opening the
           app bundle does the same.
+      redline sim help
+          Manage local simulators and agent runs.
       redline status
           Shows what the hub is doing and what's in the inbox.
 
@@ -92,6 +94,21 @@ var arguments = Array(CommandLine.arguments.dropFirst())
 let paths = HubPaths.standard
 // Opened as an app bundle, it's the menu bar app.
 if arguments.isEmpty, Bundle.main.bundleURL.pathExtension == "app" { arguments = ["app"] }
+
+if arguments.first == "sim" {
+    if arguments.count == 1 || arguments.dropFirst().first == "help" {
+        print(SimulatorCommand.help)
+        exit(0)
+    }
+    do {
+        let data = try SimulatorCommand.execute(Array(arguments.dropFirst()), store: RunStore(paths))
+        print(String(decoding: data, as: UTF8.self))
+        exit(0)
+    } catch {
+        printError(error.localizedDescription)
+        exit(1)
+    }
+}
 
 // Doctor runs before migration or startup and never changes agent settings.
 if arguments.first == "doctor" {

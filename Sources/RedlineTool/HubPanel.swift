@@ -130,6 +130,12 @@ struct HubPanel: View {
     private var footer: some View {
         HStack {
             Button {
+                RunWindow.show()
+            } label: {
+                footerLabel("Manage runs")
+            }
+            Spacer()
+            Button {
                 // Before the first report arrives the inbox doesn't exist yet.
                 do {
                     try FileManager.default.createDirectory(at: model.inbox, withIntermediateDirectories: true)

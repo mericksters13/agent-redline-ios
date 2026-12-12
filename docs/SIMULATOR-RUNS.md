@@ -1,0 +1,115 @@
+# Local simulator runs
+
+Choose **Manage runs** in the Redline menu bar app. The window and the `redline sim`
+command share one queue for the current Mac user. No cloud runner or account is required.
+The agent still runs its own tools. A project can still download its package dependencies.
+
+## Connect an agent
+
+1. Open **Simulators**. Create a dedicated simulator for each slot you need.
+   Redline never adopts an existing simulator. Use these devices only through Redline.
+2. Give each agent a session name and each job a unique request ID.
+   Run the command in the checkout that contains the project.
+3. Read the JSON response. Work on the returned device only when the phase is `running`.
+   Keep the run UUID for finishing. A request ID identifies the job across retries.
+   A run UUID identifies its reservation.
+4. Finish the run when the agent stops using the simulator. End the session when all its jobs have finished.
+
+For example, from this repository with the matching runtime installed, use the following commands.
+Skip creation if a matching device already exists in the pool.
+
+```sh
+redline sim catalog
+redline sim create --type iPhone-17-Pro --runtime iOS-26-4
+redline sim run --id review-1 --session review --agent Codex --task "Check recipes" \
+  --project Examples/RedlineDemo/RedlineDemo.xcodeproj --scheme RedlineDemo \
+  --type iPhone-17-Pro --runtime iOS-26-4 --wait 120
+redline sim status
+```
+
+The command returns `run` and `folder`. The run includes its phase, request, UUID,
+assigned device UUID and any reason for waiting or failing. The run folder holds the build logs,
+private DerivedData, Scratch and any archived reports. The folder exists only after assignment.
+
+| Phase | Agent action |
+|---|---|
+| `queued` | Repeat the same command to try again, or cancel the request. |
+| `building` | A worker already owns this request. Read status. |
+| `running` | The app launched. Use only the returned device. |
+| `resetting` | Wait for report backup and reset. |
+| `isolated` | Inspect the reason and check Xcode before retrying the reset. |
+| `finished`, `failed`, `cancelled` | Read the result and logs. Use a new request ID for another job. |
+
+`--wait` sets how long the calling command retries a queued job in seconds. It defaults to zero.
+It does not time out a build. A waiting command has priority over later requests for the same model.
+When it stops waiting, the request stays visible until retried or cancelled. The hub never runs project
+code in the background. Changing a request while reusing its ID fails. A successful command returns a
+status record. Check the phase and any `buildError` even if the command exited successfully.
+
+Use the returned `run.id` as `RUN_ID` below. A job may optionally write a temporary file
+directly inside its Scratch folder and register its name after its last edit.
+
+```sh
+redline sim track "$RUN_ID" check-layout.sh
+redline sim finish "$RUN_ID"
+redline sim end review
+```
+
+Use `redline sim cancel "$RUN_ID"` for a queued job. Use `redline sim retry "$RUN_ID"` only
+after inspecting an isolated run and confirming that nothing else uses the device.
+The Mac window also offers cancellation, finish and reset retry.
+
+## Supported builds
+
+The selected Xcode supplies installed iPhone and iPad models and runtimes, including iPhone Duo
+where available. Duo is one simulator. The project or workspace must offer the exact simulator as
+a destination and build one compatible Debug app in the standard products folder.
+The app must declare the requested device family. There is no fallback to a different OS or model.
+Paired Apple Watch runs, physical devices and custom product locations are outside this workflow.
+Existing report delivery from physical devices continues separately.
+
+## What the Mac controls
+
+- **Limits** allows one or two reservations at a time and one build at a time. The defaults are
+  two runs, 20 GB of free disk space and an 85% CPU threshold. Redline samples CPU use for one
+  second before a new start. The running hub listens for macOS memory warnings. Active runs continue.
+  These checks cannot enforce a system-wide quota or stop other tools from using the same Mac.
+- **Runs** shows a snapshot from the selected simulator. Refresh it on demand.
+  **Reports** opens the usual inbox. **Show run folder** opens the separate backup of the run's
+  files, including any pending reports. Backup does not deliver drafts to an agent.
+- **Finish run** always shuts down the dedicated simulator, copies report folders and drafts,
+  then asks Xcode to erase all apps and data on that simulator. A copy or reset failure gets one
+  retry. A persistent failure isolates the device. The next request can use a clean matching spare.
+  Otherwise it waits. Redline never creates extra devices automatically.
+- Redline records the simulator identifier, generated name, model, runtime and last use reported by Xcode.
+  A missing or changed device cannot start a run. A worker that disappears during build or reset
+  leaves the device isolated and its build pinned. A disappeared agent with a running app still
+  holds its reservation. Check it before you finish it. No inactivity timer erases a device.
+
+## Optional cleanup
+
+All three switches start off. Choose **Save settings** to apply changes. The disk check also runs
+when you save. A reset always clears the simulator regardless of those settings.
+
+| Switch | What Redline can remove |
+|---|---|
+| Released builds | Only the private DerivedData for a run after a successful reset. |
+| Low disk space | Oldest eligible released builds, one at a time. Redline checks free space again before each removal, before admission and once a minute while the hub runs. |
+| Temporary files | Only unchanged regular files explicitly registered in Scratch, when the agent ends the session after all its runs have stopped. |
+
+Pin a build with **Keep build** before finishing. Use **Cleanup** to review retained builds and confirm
+an individual removal. A changed build, a replaced directory, a Git checkout inside the build, or
+an unreadable folder can prevent removal. Redline never sweeps worktrees, shared caches or system
+temporary folders. It cannot discover arbitrary files an agent writes elsewhere. Logs, reports and
+unregistered files stay available. If safe cleanup cannot meet the minimum, new runs wait.
+
+## Verification
+
+Run `swift test --filter RunStoreTests` for concurrency, ownership, failure, report and cleanup cases.
+For a live check, create disposable devices, start two requests and queue a third. Record both run
+folders. Finish one, check that the app data container disappeared, then verify the other run still
+owns its simulator. Check the copied report before removing your test fixtures.
+To render the window locally, use only a disposable demo account folder as `HOME` and name it
+`home` inside a private evidence directory. Set `REDLINE_DEMO_PROOF` to that parent directory
+and run `swift test --filter RunWindowTests` while the demo runs. The images include the job
+names, session and simulator screen. Review them before sharing.

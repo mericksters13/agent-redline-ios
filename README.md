@@ -174,6 +174,11 @@ Piped output keeps the marks and labels without color codes. Set `NO_COLOR=1` to
 
 Doctor exits with `1` when a Mac requirement is incomplete and `0` when its Mac checks pass. It checks Mac setup; it does not verify iOS app integration, iOS permissions or report delivery. Once the Mac checks pass, send a note from your Debug app.
 
+## Manage local simulator runs
+
+Choose **Manage runs** in the menu bar app to create dedicated simulators, inspect agent runs and set disk and CPU limits.
+The [local simulator guide](docs/SIMULATOR-RUNS.md) covers agent commands, mandatory resets and optional cleanup.
+
 ## Try the demo
 
 [`Examples/RedlineDemo`](Examples/RedlineDemo) is an Xcode project with `.redline()` on its root view, a UIKit screen and three planted UI bugs to find. Clone this repository, open a Claude Code or Codex session in it, and run `Examples/RedlineDemo/RedlineDemo.xcodeproj` on a device or simulator. [Its README](Examples/RedlineDemo/README.md) covers device signing and what to try.
@@ -422,6 +427,7 @@ Install Xcode and select it: `sudo xcode-select -s /Applications/Xcode.app`.
 | Command | What it does |
 |---|---|
 | `redline doctor [--project <folder>] [--agent claude \| codex]` | Checks the Mac requirements for a first report and lists missing steps with actions. |
+| `redline sim help` | Lists the commands for [local simulator runs](docs/SIMULATOR-RUNS.md). |
 | `redline status` | Shows whether Redline is running, the bundle IDs it accepts, the addresses and port builds connect to, each iPhone's state and the inbox. |
 | `redline check` | Prints the reports waiting for this project's bundle IDs. Printing claims them, so no other session receives them. |
 | `redline wait` | Waits for the next report for this project's bundle IDs, then prints it. |

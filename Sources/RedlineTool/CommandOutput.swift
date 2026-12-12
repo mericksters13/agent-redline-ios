@@ -6,7 +6,7 @@ import Foundation
 ///
 /// Does not use shell interpolation or print command output.
 enum CommandOutput {
-    /// Captures at most 64 KiB while the child runs.
+    /// Captures at most 64 KiB by default while the child runs.
     ///
     /// A failed or timed-out probe returns nil.
     /// The child gets this process's environment unless `environment` replaces it.
@@ -15,7 +15,8 @@ enum CommandOutput {
         _ executable: URL,
         _ arguments: [String],
         timeout: TimeInterval = 10,
-        environment: [String: String]? = nil
+        environment: [String: String]? = nil,
+        maximumBytes: Int = 65_536
     ) -> String? {
         let process = Process()
         process.executableURL = executable
@@ -45,7 +46,7 @@ enum CommandOutput {
             for _ in 0..<16 {
                 let count = read(descriptor, &bytes, bytes.count)
                 guard count > 0 else { return }
-                let kept = min(count, max(65_536 - output.count, 0))
+                let kept = min(count, max(maximumBytes - output.count, 0))
                 output.append(contentsOf: bytes.prefix(kept))
             }
         }
