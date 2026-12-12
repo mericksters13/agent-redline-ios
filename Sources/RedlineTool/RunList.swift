@@ -28,14 +28,17 @@ struct RunList: View {
                 }
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 8) {
                         section("Active", runs: ledger.runs.filter { $0.phase.holdsDevice && $0.phase != .isolated })
                         section("Waiting", runs: ledger.runs.filter { $0.phase == .queued })
                         section("Needs attention", runs: ledger.runs.filter { $0.phase == .isolated })
-                        section(
-                            "History",
-                            runs: ledger.runs.reversed().filter { !$0.phase.holdsDevice && $0.phase != .queued }
-                        )
+                        // Refresh live rows when a request changes sections. Load older runs as they scroll into view.
+                        LazyVStack(alignment: .leading, spacing: 8) {
+                            section(
+                                "History",
+                                runs: ledger.runs.reversed().filter { !$0.phase.holdsDevice && $0.phase != .queued }
+                            )
+                        }
                     }
                 }
             }

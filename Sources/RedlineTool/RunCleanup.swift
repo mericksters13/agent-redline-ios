@@ -147,10 +147,14 @@ extension RunStore {
         }
     }
 
+    /// A long-lived store must sample the volume again after each deletion.
+    ///
+    /// URL resource values can retain the first capacity reading for the life of the queue.
     func freeGB() -> Int? {
-        guard let bytes = try? root.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity
-        else { return nil }
-        return bytes / 1_000_000_000
+        var volume = statfs()
+        guard statfs(root.path(percentEncoded: false), &volume) == 0 else { return nil }
+        let bytes = volume.f_bavail * UInt64(volume.f_bsize)
+        return Int(bytes / 1_000_000_000)
     }
 
     func relieveDisk() throws {

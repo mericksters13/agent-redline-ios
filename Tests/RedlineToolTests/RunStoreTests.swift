@@ -151,6 +151,17 @@ struct RunStoreTests {
         #expect(throws: RunProblem.self) { try store.removeBuild(second.id, trigger: .manual) }
     }
 
+    @Test func diskChecksDoNotReuseAReadingAfterTheFolderDisappears() throws {
+        let store = self.store
+        _ = try store.read()
+        #expect(store.freeGB() != nil)
+        let other = temporary.url.appending(path: "moved")
+        try FileManager.default.moveItem(at: store.root, to: other)
+        #expect(store.freeGB() == nil)
+        try FileManager.default.moveItem(at: other, to: store.root)
+        #expect(store.freeGB() != nil)
+    }
+
     @Test func lowDiskProtectsPinsEditsAndReplacements() throws {
         let first = try running()
         let second = try running("two")
