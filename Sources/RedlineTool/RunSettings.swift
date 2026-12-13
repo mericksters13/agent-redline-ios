@@ -4,7 +4,12 @@ import SwiftUI
 struct RunSettings: View {
     let model: RunModel
     @State private var limits = RunLimits()
+    @State private var draft = RunLimitDraft(RunLimits())
     @State private var remove: SimulatorRun?
+
+    private var proposed: RunLimits? {
+        model.page == .limits ? draft.applying(to: limits) : limits
+    }
 
     var body: some View {
         ScrollView {
@@ -13,8 +18,10 @@ struct RunSettings: View {
                     Text(model.page == .limits ? "Limits for new runs" : "Automatic cleanup")
                         .font(.title.weight(.semibold))
                     Spacer()
-                    Button("Save settings") { model.update(limits) }
-                        .runButton(primary: true).disabled(limits == model.ledger.limits)
+                    Button("Save settings") {
+                        if let proposed { model.update(proposed) }
+                    }
+                    .runButton(primary: true).disabled(proposed == nil || proposed == model.ledger.limits)
                 }
                 Text(
                     model.page == .limits
@@ -37,7 +44,10 @@ struct RunSettings: View {
                 if model.page == .limits { thresholds } else { cleanup }
             }.runColumn()
         }
-        .onChange(of: model.ledger.limits, initial: true) { _, new in limits = new }
+        .onChange(of: model.ledger.limits, initial: true) { _, new in
+            limits = new
+            draft = RunLimitDraft(new)
+        }
         .alert(
             "Remove this build?",
             isPresented: Binding(get: { remove != nil }, set: { if !$0 { remove = nil } }),
@@ -55,7 +65,7 @@ struct RunSettings: View {
     private var thresholds: some View {
         Group {
             Text("Before a run starts").font(.headline).padding(.bottom, 10)
-            RunLimitFields(limits: $limits)
+            RunLimitFields(draft: $draft)
             Text("Redline starts one build at a time. It also waits when macOS reports memory pressure.")
                 .foregroundStyle(.secondary).padding(.top, 16)
             Text("Disk space").font(.headline).padding(.top, 28).padding(.bottom, 10)
@@ -137,34 +147,27 @@ struct RunSettings: View {
 }
 
 struct RunLimitFields: View {
-    @Binding var limits: RunLimits
+    @Binding var draft: RunLimitDraft
+    @FocusState private var focused: String?
 
     var body: some View {
         VStack(spacing: 0) {
-            limit(
-                "Simulator limit",
-                "An iPhone and a Watch use two slots.",
-                RunIcon.phoneDetail,
-                $limits.parallel,
-                1...4
-            )
+            limit("Simulator limit", "An iPhone and a Watch use two slots.", RunIcon.phoneDetail, $draft.parallel)
             Divider()
             limit(
                 "Minimum free space",
                 "Wait when free space falls below this amount.",
                 RunIcon.diskDetail,
-                $limits.minimumGB,
-                1...1000,
-                suffix: " GB"
+                $draft.minimumGB,
+                unit: "GB"
             )
             Divider()
             limit(
                 "CPU limit",
                 "Check CPU use for one second before starting.",
                 RunIcon.cpu,
-                $limits.cpuPercent,
-                10...100,
-                suffix: "%",
+                $draft.cpuPercent,
+                unit: "%",
                 step: 5
             )
         }.runGroup()
@@ -174,18 +177,49 @@ struct RunLimitFields: View {
         _ title: String,
         _ description: String,
         _ icon: Image,
-        _ value: Binding<Int>,
-        _ range: ClosedRange<Int>,
-        suffix: String = "",
+        _ entry: Binding<RunLimitDraft.Entry>,
+        unit: String = "",
         step: Int = 1
     ) -> some View {
-        HStack(spacing: 12) {
+        let range = entry.wrappedValue.range
+        let value = entry.wrappedValue.value
+        let hint = "Enter a whole number from \(range.lowerBound) to \(range.upperBound)."
+        return HStack(spacing: 12) {
             icon.foregroundStyle(.secondary)
-            RunDetail(title, description)
-            Text("\(value.wrappedValue)\(suffix)").monospacedDigit()
-                .frame(width: 89, height: 30).runSurface(radius: 6)
-            Stepper(title, value: value, in: range, step: step).labelsHidden()
-                .accessibilityValue("\(value.wrappedValue)\(suffix)")
+            RunDetail(title, value == nil ? hint : description)
+            HStack(spacing: 4) {
+                TextField(title, text: entry.text, prompt: Text(""))
+                    .textFieldStyle(.plain)
+                    .monospacedDigit()
+                    .multilineTextAlignment(.center)
+                    .focused($focused, equals: title)
+                    .onSubmit { focused = nil }
+                    .accessibilityLabel(unit.isEmpty ? title : "\(title) (\(unit))")
+                    .accessibilityHint(hint)
+                if !unit.isEmpty {
+                    Text(unit).foregroundStyle(.secondary).accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, 9)
+            .frame(width: 89, height: 30)
+            .runSurface(radius: 6)
+            .overlay {
+                if value == nil || focused == title {
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(value == nil ? Color.red : Color.primary, lineWidth: 1.5)
+                        .allowsHitTesting(false)
+                }
+            }
+            .contentShape(.rect)
+            .onTapGesture { focused = title }
+            Stepper(
+                title,
+                onIncrement: value == range.upperBound ? nil : { entry.wrappedValue.adjust(by: step) },
+                onDecrement: value == range.lowerBound ? nil : { entry.wrappedValue.adjust(by: -step) }
+            )
+            .labelsHidden()
+            .disabled(value == nil)
+            .accessibilityValue("\(entry.wrappedValue.text) \(unit)")
         }
     }
 }
