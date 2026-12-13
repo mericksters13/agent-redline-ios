@@ -1,201 +1,116 @@
 <p align="center">
-  <img src="docs/images/redline-icon.png" width="128" height="128" alt="Redline icon: a phone with one element outlined in red and numbered">
+  <img src="https://raw.githubusercontent.com/mericksters13/agent-redline-ios/main/docs/images/redline-icon.png" width="80" height="80" alt="Redline icon: a phone with one element outlined in red and numbered">
 </p>
 
 # Redline
 
-Redline is a SwiftUI annotation tool for agentic iOS development. Add `.redline()` to your root view, run a Debug build on a device or simulator, and tap elements to annotate them. Reports route to your Claude Code or Codex session, optionally matched by worktree. Each snapshot carries the annotation plus every annotated element's accessibility label, role, and identifier. Your agent resolves views in source instead of inferring them from contextless pixels.
+Run coding agents side by side on local Apple simulators. Redline gives each job its own devices and build folder. Open the Mac app to see what’s running, why a job is waiting and which builds you can remove.
+
+You can also [send annotated screenshots](#add-redline-to-your-project) from a Debug build to Codex or Claude Code. The Swift package is optional for simulator runs.
+
+[Install on your Mac](#install-on-the-mac) · [Upgrade to 0.2.0](#update) · [Run two devices together](https://github.com/mericksters13/agent-redline-ios/blob/main/docs/SIMULATOR-RUNS.md#two-devices-in-one-run) · [Control cleanup](https://github.com/mericksters13/agent-redline-ios/blob/main/docs/SIMULATOR-RUNS.md#optional-cleanup)
 
 <p align="center">
-  <img src="docs/images/redline-demo.gif" width="880" alt="Screen recording at 2.5x speed. On the left, a Claude Code session in a terminal; on the right, the demo build on an iPhone 16 Pro simulator. In Redline's annotate mode, a recipe row whose summary cuts off is outlined and given the note: Summary cuts off mid-word. Let it wrap to two lines. On the Tonight tab, the Start cooking button is outlined and given the note: Start cooking is shifted to the right. Send to picks the Claude Code session, and the report arrives in the terminal with both notes. The session edits RecipeList.swift and RecipeDetail.swift, rebuilds, and the simulator shows the summaries wrapping to two lines.">
+  <a href="https://github.com/mericksters13/agent-redline-ios/raw/refs/heads/main/docs/images/redline-demo.mp4">
+    <img src="https://raw.githubusercontent.com/mericksters13/agent-redline-ios/main/docs/images/redline-desktop.gif" width="960" alt="Redline setup, a matching lap on an iPhone and Apple Watch, a second job waiting for CPU, both devices erased and the finished build removed.">
+  </a>
 </p>
 
-<p align="center"><sub>The <a href="#try-the-demo">demo build</a> on a simulator: two notes, sent to a Claude Code session that picks up the report and fixes both bugs. 2.5x speed.</sub></p>
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/redline-hero-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="docs/images/redline-hero-light.svg">
-    <img src="docs/images/redline-hero-light.svg" width="880" alt="An iPhone in Redline's annotate mode, with the Save button outlined in red and numbered 1 and the Title field numbered 2. An arrow runs through the Redline desktop app to a Claude Code or Codex chat, which shows the report: the snapshot with the same two outlines, then note 1, Save (Button, editor.save): The button sits under the keyboard on small phones, and note 2, Title (Text field, editor.title): Placeholder is hard to read in dark mode.">
-  </picture>
-</p>
-
-Version 0.1.11, early development. Works with Claude Code and Codex only.
-
-## How it works
-
-Redline has two parts:
-
-- **The kit**: the `Redline` Swift package, which provides the `.redline()` modifier for your root view. It compiles into Debug builds only.
-- **The Mac side**: `Redline.app`, a desktop app (the hub in the figures), and the `redline` command. Your sessions run it as an MCP server or hook, and you run it in Terminal.
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/redline-how-it-works-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="docs/images/redline-how-it-works-light.svg">
-    <img src="docs/images/redline-how-it-works-light.svg" width="880" alt="Two dashed zones, iPhone or simulator on the left and Mac on the right. On the left, your app's Debug build with the Redline kit inside. On the Mac, the Redline hub, a desktop app with an inbox folder, and a Claude Code or Codex chat in your project. Four numbered arrows: 1, the chat registers its app with the hub; 2, the hub gives the app the Mac's address and a token; 3, the app sends a report to the hub; 4, the hub hands the report and its snapshots to the chat.">
-  </picture>
-</p>
-
-1. **Your session registers its bundle IDs.** Redline reads them from the app targets of the Xcode project, or XcodeGen `project.yml`, in the session's working directory. It accepts reports only for registered bundle IDs, and keeps them registered after the session closes.
-2. **Redline sets up the build.** It writes the Mac's address and a token to `hub.json` in the data container for the build's bundle ID. On an iPhone, it uses Xcode's device link, because a build can't find the Mac on its own.
-3. **You send a report.** Tap the floating button to enter annotate mode, then tap elements or draw around them, add notes and tap Send. On an iPhone, the build saves the report and sends it to the Mac over the local network, or over Tailscale when the Mac and the iPhone both have it. On a simulator, Redline copies it out of the data container.
-4. **Redline delivers it to your session.** It files the report in its inbox, then sends it with each snapshot's path.
-
-Steps 2 and 3 on a device and on a simulator:
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/redline-phone-and-simulator-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="docs/images/redline-phone-and-simulator-light.svg">
-    <img src="docs/images/redline-phone-and-simulator-light.svg" width="880" alt="Steps 2 and 3, drawn twice. Physical iPhone: the hub, on the Mac, puts hub.json in the app over Xcode's device link, and the app sends the report to the hub over the local network. Simulator: the app and the hub are both on the Mac; the hub writes hub.json with 127.0.0.1, used only to list chats, and copies the finished report from the app's folder itself.">
-  </picture>
-</p>
-
-[How Redline works](docs/HOW-IT-WORKS.md) covers when Redline scans for devices and new installs, how it chooses and reaches a session, and what each report file holds.
-
-## What your agent receives
-
-A report arrives in your session as a message like this one. Notes 1 and 2 match the figure at the top. Note 3 is on an attached photo.
-
-```text
-UI report from Alex's iPhone · Sample Notes
-
-/Users/alex/Library/Application Support/Redline/inbox/com.example.notes/20261004-142233-0E12001C/5E0C2A4B-7F1D-4C39-9A0E-2B6D8F41C3A7.jpg
-1. Save (Button, editor.save): The button sits under the keyboard on small phones
-2. Title (Text field, editor.title): Placeholder is hard to read in dark mode
-
-/Users/alex/Library/Application Support/Redline/inbox/com.example.notes/20261004-142233-0E12001C/C81D3F07-52B6-4E8A-B19C-6A04D7E2F915.jpg
-3. Photo: This is how it looked in the last build
-```
-
-Each snapshot's path comes first, then its notes, numbered like its outlines. A note reads `Label (Role, identifier): note`. An element without a label is named by its identifier. Any named ancestors follow, such as `in Cell "Milestones" (today.list)`, so your agent can tell apart elements that share a label. A drawing's snapshot shows its strokes instead of an outline, and its note lists up to 12 named elements inside it, such as `Drawing around Growth and 2 more, enclosing Text "Growth", Button "Weight" (growth.weight), Button "Length": Too cramped`.
-
-When a report goes through the Codex app, its snapshots arrive as attachments. Claude Code reads them from their paths. Each report folder also holds `report.md` with a summary and `report.json` with everything the kit read about each element, such as its frame, value and class.
+[Watch the 41-second demo in HD](https://github.com/mericksters13/agent-redline-ios/raw/refs/heads/main/docs/images/redline-demo.mp4). The demo shows a local run with two simulators. After both resets, we manually removed 218 MiB of build files.
 
 ## Requirements
 
-- A Mac with macOS 15 or later.
-- Xcode 26 or later.
-- A SwiftUI app target with a deployment target of iOS 18 or later.
-- An Xcode project or XcodeGen `project.yml` in your session's working directory. Redline reads the bundle IDs from it.
-- Claude Code, Codex, or both. Claude Code also needs the `claude` command installed and signed in (see [After installing](#after-installing)).
-- For an iPhone: paired with the Mac in Xcode, and on the Mac's local network. With [Tailscale](#send-from-another-network-with-tailscale) on both, the iPhone can also send from another network.
-
-## Send from another network with Tailscale
-
-Install Tailscale on the Mac and on the iPhone, and sign in to the same account on both. There is nothing to set in Redline: it finds the Mac's Tailscale address by itself and gives it to the build with the Mac's other addresses. Connections then says "Apps reach it at 192.168.1.24 and over Tailscale". Redline does not install or configure Tailscale.
-
-Open **Connections** and look under **Tailscale**. "Set up Tailscale" opens a window with three steps, each marked done by what Redline sees:
-
-1. **Tailscale on this Mac.** "Download for Mac" downloads Tailscale's standalone app, which Tailscale recommends; the Mac App Store has the other version. The step is done once the Mac has a Tailscale address.
-2. **Tailscale on your iPhone.** Scan the QR code with the iPhone's camera to open Tailscale in the App Store, then sign in with the same account. Redline makes the code on the Mac from Tailscale's App Store link. A hint says whether Tailscale on the Mac lists an iPhone on your account and whether it is online. The hint comes from `tailscale status --json`, whose format Tailscale says can change, so it only picks the fix to suggest.
-3. **Check from your app.** "Check" opens your app on the iPhone over Xcode's device link, so the iPhone must be on the cable or the Mac's Wi-Fi, and unlocked. The app connects to the Mac's Tailscale address, which only Tailscale carries, and proves it reached Redline. The app shows the result, and the setup window and **Connections** show the result for each iPhone. When the check fails, the window shows the most likely fix: turn Tailscale on, sign in to the same account, unlock the iPhone, or update the Redline package in an app too old to check. A report that came over Tailscale also counts as a pass.
-
-Redline gives the build the address over Xcode's device link, so the iPhone must be near the Mac once after Tailscale connects: on the cable or on the same Wi-Fi. A build installed later also needs that once. Keep the Mac awake with Redline running. The build tries the Mac's local addresses and its Tailscale address at the same time and uses the first that answers, so a send takes no longer at home or away. If none answers, the report stays on the iPhone, and the build retries it on launch, on return to the foreground and with the next Send. A report that came over Tailscale says "over Tailscale" in **Reports**. Xcode's device link doesn't work over Tailscale, so **Connections** shows an iPhone that is away as "Away, sends over Tailscale" once a report has come that way, and a new build can't be installed on it until it is back.
-
-Redline's own connection isn't encrypted. Over Tailscale, Tailscale's tunnel encrypts it; don't open Redline's port with Tailscale Funnel or any other public address. The build and Redline still prove to each other that they hold the build's token before a report is sent.
+- **Mac app**. Use macOS 15 or later with Xcode 26 or later. The installer checks for at least 3 GB free. Simulator runtimes and builds need additional space. Install the runtimes you want in Xcode.
+- **In-app reports**. Use a SwiftUI app targeting iOS 18 or later. Open Codex or Claude Code in the folder with your Xcode project or XcodeGen `project.yml`. Redline reads the app identifiers there.
+- **Reports from a physical iPhone**. Pair it with Xcode on this Mac. Connect both to the same local network or use [Tailscale](#send-from-another-network-with-tailscale).
 
 ## Install on the Mac
 
-Install the Mac side in one of three ways. Each runs the same installer, [`install.sh`](install.sh), which builds Redline from source with your Xcode, so the first run takes a few minutes.
+With Node.js 18 or later, run this in Terminal. The installer builds the Mac app from source with Xcode. The first build can take a few minutes.
 
-1. **Ask your agent.** Open your Claude Code or Codex session in your project and paste:
+```sh
+npx agent-redline-ios@latest
+```
 
-   ```text
-   Install Redline from https://github.com/mericksters13/agent-redline-ios and add it to this app.
-   ```
+Open **Redline** from Applications. The installer starts it in the background. [See what the installer changes](#what-the-installer-changes). The Dock and menu bar icons both open the full window.
 
-   Your agent follows [INSTALL.md](INSTALL.md). Your request is the approval: it runs the Mac installer in the background, adds the package to your app target and `.redline()` to your root view, builds the project, and lists what only you can do. It hands you the installer command only when its own safety check, such as Claude Code's auto mode, refuses to run it.
+### Ask your agent to install Redline
 
-2. **npx** installs the latest release. It needs Node.js 18 or later.
+Paste this into Codex or Claude Code to set up simulators without changing your project.
 
-   ```sh
-   npx agent-redline-ios
-   ```
+```text
+Follow INSTALL.md at https://github.com/mericksters13/agent-redline-ios to install Redline for local simulator runs only. Leave my project unchanged.
+```
 
-3. **curl** builds the latest `main`.
+For in-app reports, use this prompt instead.
 
-   ```sh
-   (f="$(mktemp)" && trap 'rm -f "$f"' EXIT && curl -fsSL https://raw.githubusercontent.com/mericksters13/agent-redline-ios/main/install.sh -o "$f" && bash "$f")
-   ```
+```text
+Install Redline from https://github.com/mericksters13/agent-redline-ios and add it to this app.
+```
 
-   To build another branch, tag or commit, put `REDLINE_REF=<ref>` before `bash`.
+The [agent instructions](INSTALL.md) cover the Mac installer, the Swift package and the Debug build. The installer leaves a checklist for steps that need you.
+
+### Install without Node.js
+
+This command builds the latest source from `main`.
+
+```sh
+(f="$(mktemp)" && trap 'rm -f "$f"' EXIT && curl -fsSL https://raw.githubusercontent.com/mericksters13/agent-redline-ios/main/install.sh -o "$f" && bash "$f")
+```
+
+To build another branch, tag or commit, put `REDLINE_REF=<ref>` before `bash`.
 
 With `--no-input`, or when a coding agent or CI runs it, the installer never prompts and lists the remaining steps instead.
 
-### What the installer changes
-
-The installer is safe to rerun and never runs `sudo`. When a step needs you first, such as accepting the Xcode license, it stops and prints the command. Run it, then rerun the installer.
-
-- Installs the `redline` command in `~/.local/bin`. If that folder isn't on your `PATH`, it adds a line to `~/.zprofile` for zsh. For other shells, the checklist gives the line to add.
-- Installs `Redline.app` in `~/Applications`, with a login item that launches it from there (`~/Library/LaunchAgents/com.agentredline.hub.plist`). Don't move `Redline.app`.
-- For Claude Code, checks that the `claude` command is recent enough, and adds Redline's MCP server for all your projects (`claude mcp add --scope user`). In a terminal, it runs `claude update` for you when needed. It doesn't ask you to sign the command in: see [After installing](#after-installing).
-- For Claude Code, in a terminal, asks once whether Claude Code may run `redline update` without asking you. On yes, it adds one permission rule, `Bash(redline update)`, to `permissions.allow` in `~/.claude/settings.json`, and nothing else. `redline remove` and the uninstaller take it out.
-- For Codex, adds one hook, "Report delivery", to `~/.codex/hooks.json`, after backing the file up as `hooks.json.before-redline`. Your other hooks stay.
-- Keeps its source and build cache in `~/Library/Caches/Redline`, and its log, reports and settings in `~/Library/Application Support/Redline`.
-
-The MCP server and hook are no-ops in projects that build no iOS app.
-
-The installer ends with a checklist, each item marked Done, Needs you, Optional, Later or Skipped, and saves it to `~/Library/Application Support/Redline/install-report.txt`.
-
 ### After installing
 
-Open Redline from Applications to set up local simulators. The [setup guide](docs/SIMULATOR-RUNS.md#guided-setup) covers both agent and manual setup. You only need the iOS package to send reports from your app.
-
-The checklist names the steps only you can take, each with its command. The usual ones:
-
-- **Update the `claude` command** with `claude update` if it's too old for the Claude app.
-- **Trust the Codex hook.** In Codex, open `/hooks` and trust "Report delivery". Codex runs a new hook only after you trust it, and Codex sessions register through this hook.
-- **Open a new terminal** if the installer added `~/.local/bin` to your `PATH`.
-
-Two items can wait:
-
-- **Optional: let Claude Code update Redline without asking.** Run `~/.local/bin/redline setup` in your terminal and answer yes. An agent never adds this rule for you.
-- **Later: sign in the `claude` command.** Open Claude Code sessions take reports without it. Redline uses it only to start a new session or resume a closed one. When a report needs that, a notification asks you to sign in, and the Claude Code row in Redline's menu has a **Sign in** button that runs `claude auth login` in Terminal. The report waits in the inbox until then. Its sign-in is separate from the Claude app's.
-
-On first launch, macOS asks whether Redline may show notifications. If your projects live in `~/Documents`, macOS also asks for access to that folder. Allow it: Redline reads each session's project folder to learn which bundle IDs it builds. If macOS reports a new background item, that is Redline's login item.
-
-### Check what is still missing
-
-Run `redline doctor` from your app's project folder after installing, after an update, or when reports do not arrive. Use `--project <folder>` to select another project, and `--agent claude` or `--agent codex` to check a specific destination. By default, one working agent is enough. If this terminal cannot find `redline`, use `~/.local/bin/redline doctor` first.
-
-Doctor checks the Mac requirements for your first report:
-
-- The Redline Mac app is installed and running.
-- Redline can read the project's app targets, including their build-settings files.
-- Redline can write, read and remove a temporary file in its report inbox.
-- Redline can start its Bonjour discovery operation, which requires Local Network access.
-- A chat whose project builds the app is available through Codex's delivery handshake or a running Claude Code session's socket. A chat in another checkout of the same app counts too, just as it does in the report's chat picker. Connection failures are reported separately from a missing project chat.
-
-File and network checks run inside the Redline Mac app, using that app's access. They do not borrow Terminal's permissions. Doctor creates and removes a temporary storage probe; it does not contact an iOS app, submit a report, send a chat message, change agent settings, or install anything. macOS may show an access prompt during a check. Allow it and rerun doctor. If access is blocked, doctor gives the relevant setting or file-access fix. An unavailable check stays incomplete.
-
-Completed checks show a green check mark and **Done**; missing or incomplete steps show a red x and **Incomplete**, with an action. Notifications, login at startup and device connection are excluded.
-
-Piped output keeps the marks and labels without color codes. Set `NO_COLOR=1` to disable color in a terminal.
-
-Doctor exits with `1` when a Mac requirement is incomplete and `0` when its Mac checks pass. It checks Mac setup; it does not verify iOS app integration, iOS permissions or report delivery. Once the Mac checks pass, send a note from your Debug app.
+For simulator runs, follow the [setup guide](https://github.com/mericksters13/agent-redline-ios/blob/main/docs/SIMULATOR-RUNS.md#guided-setup). For in-app reports, [add the Swift package](#add-redline-to-your-project) and [check your agent connection](#report-setup-and-checks).
 
 ## Manage local simulator runs
 
-Open Redline and choose **Simulators** to create dedicated devices. **Runs** shows agent activity. **Limits** controls disk space and CPU thresholds.
-Reserve an iPhone and Apple Watch together to run a companion app and inspect both screens.
-The [local simulator guide](docs/SIMULATOR-RUNS.md) covers agent commands, a paired demo, mandatory resets and optional cleanup.
+On a new Mac, choose **Use an agent** or **Set up manually**. If Redline already has managed devices, run history, custom limits or reports, it opens the dashboard. You can return to **Agent workflow > Guided setup** at any time.
+
+1. **Choose limits.** Set the minimum free space and the CPU level at which new work should wait. Allow at least two simulators for a pair. Redline starts one build at a time. Active jobs continue.
+2. **Choose a device.** Reuse a matching Redline simulator or create a dedicated one. Personal Xcode simulators stay separate. Add a second device under **Simulators** for a pair.
+3. **Run checks.** Check that an agent responds and that Redline can reserve one device. Then use the copied prompt in your project chat or follow the [command guide](https://github.com/mericksters13/agent-redline-ios/blob/main/docs/SIMULATOR-RUNS.md#connect-an-agent). Other tools can still bypass the queue.
+4. **Inspect the run.** Open **Runs** to see each screen or find out why a job has to wait. A queued request needs a waiting command or a retry from the agent.
+5. **Finish the run.** Redline saves reports and drafts, then erases all apps and data on the reserved simulators. A device that fails twice stays out of the queue. A clean matching spare can take the next job. Otherwise the job waits.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mericksters13/agent-redline-ios/main/docs/images/redline-paired-dark.png">
+    <img src="https://raw.githubusercontent.com/mericksters13/agent-redline-ios/main/docs/images/redline-paired-light.png" width="960" alt="Runs shows the lap counter on both devices in one reservation. A second request waits.">
+  </picture>
+</p>
+
+**Build cleanup is optional.** All three automatic cleanup switches start off. Use **Cleanup** to remove a finished run’s private build, clean when free space runs low, or remove unchanged files the agent registered in its Scratch folder. Redline leaves worktrees and shared build caches alone. [See what qualifies for cleanup](https://github.com/mericksters13/agent-redline-ios/blob/main/docs/SIMULATOR-RUNS.md#optional-cleanup).
 
 ## Try the demo
 
-[`Examples/RedlineDemo`](Examples/RedlineDemo) is an Xcode project with `.redline()` on its root view, a UIKit screen and three planted UI bugs to find. Clone this repository, open a Claude Code or Codex session in it, and run `Examples/RedlineDemo/RedlineDemo.xcodeproj` on a device or simulator. [Its README](Examples/RedlineDemo/README.md) covers device signing and what to try.
+- **Pair an iPhone and Apple Watch.** [Run the lap counter](https://github.com/mericksters13/agent-redline-ios/blob/main/docs/SIMULATOR-RUNS.md#verify-a-real-watch-action) with XcodeGen. Check that the two devices show the same receipt after a lap. This example works without the annotation kit.
+- **Send a UI report.** Clone this repository and open a project chat in Codex or Claude Code. Run [RedlineDemo](Examples/RedlineDemo/README.md) on a device or simulator. The example has three UI bugs to find.
+
+<details>
+<summary>Watch the annotation example with Claude Code</summary>
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/mericksters13/agent-redline-ios/main/docs/images/redline-demo.gif" width="880" alt="Two notes from the recipe app reach Claude Code. The session edits the views, rebuilds and shows the corrected layouts.">
+</p>
+
+This earlier recording shows the in-app reporting workflow at 2.5× speed.
+
+</details>
 
 ## Add Redline to your project
 
-Add the package to your app target, then `.redline()` to your root view. If your agent installed Redline from the prompt above, it has done both.
+Add the package to your app target, then `.redline()` to your root view. Skip these steps if your agent already added the kit. Simulator management works without it.
 
-1. **Add the package.** In Xcode, choose File > Add Package Dependencies and enter `https://github.com/mericksters13/agent-redline-ios.git`. Choose Up to Next Minor Version from `0.1.1`, and add the `Redline` library to your app target.
+1. **Add the package.** In Xcode, choose File > Add Package Dependencies and enter `https://github.com/mericksters13/agent-redline-ios.git`. Choose Up to Next Minor Version from `0.2.0`, and add the `Redline` library to your app target.
 
    In a `Package.swift`, the dependency is:
 
    ```swift
-   .package(url: "https://github.com/mericksters13/agent-redline-ios.git", .upToNextMinor(from: "0.1.1"))
+   .package(url: "https://github.com/mericksters13/agent-redline-ios.git", .upToNextMinor(from: "0.2.0"))
    // in the app target's dependencies:
    .product(name: "Redline", package: "agent-redline-ios")
    ```
@@ -225,12 +140,71 @@ The first report sent from an iPhone triggers the one-time iOS local network pro
 
 ## Send your first report
 
-1. Check that Redline is running: its icon is in the menu bar.
+1. Open Redline and check **Connections** for your agent. Follow the [report setup checklist](#report-setup-and-checks) if a step is missing.
 2. Open a Claude Code or Codex session in your project. Redline detects open Claude Code sessions. A Codex session registers through the hook on your next message to it, once you have trusted the hook.
 3. Run a Debug build from Xcode on a device or simulator. **Connections** shows the device as Ready (iPhone) or Running (simulator). Redline picks up simulator installs as they happen. For an iPhone, it notices when Xcode builds the app and looks for the install on your iPhone 20 seconds and 90 seconds later.
 4. In the build, tap the floating Redline button, tap an element, write a note and tap Add note.
 5. Tap Send. The first time, pick your session in Send to and confirm.
 6. The report arrives in your session, and **Reports** lists it with the session it went to.
+
+## How it works
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mericksters13/agent-redline-ios/main/docs/images/redline-hero-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/mericksters13/agent-redline-ios/main/docs/images/redline-hero-light.svg">
+    <img src="https://raw.githubusercontent.com/mericksters13/agent-redline-ios/main/docs/images/redline-hero-light.svg" width="880" alt="An iPhone in Redline's annotate mode, with the Save button outlined in red and numbered 1 and the Title field numbered 2. An arrow runs through the Redline desktop app to a Claude Code or Codex chat, which shows the report: the snapshot with the same two outlines, then note 1, Save (Button, editor.save): The button sits under the keyboard on small phones, and note 2, Title (Text field, editor.title): Placeholder is hard to read in dark mode.">
+  </picture>
+</p>
+
+For in-app reports, two parts work together.
+
+- **The kit**: the `Redline` Swift package, which provides the `.redline()` modifier for your root view. It compiles into Debug builds only.
+- **The Mac side**: `Redline.app`, a desktop app (the hub in the figures), and the `redline` command. Your sessions run it as an MCP server or hook, and you run it in Terminal.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mericksters13/agent-redline-ios/main/docs/images/redline-how-it-works-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/mericksters13/agent-redline-ios/main/docs/images/redline-how-it-works-light.svg">
+    <img src="https://raw.githubusercontent.com/mericksters13/agent-redline-ios/main/docs/images/redline-how-it-works-light.svg" width="880" alt="Two dashed zones, iPhone or simulator on the left and Mac on the right. On the left, your app's Debug build with the Redline kit inside. On the Mac, the Redline hub, a desktop app with an inbox folder, and a Claude Code or Codex chat in your project. Four numbered arrows: 1, the chat registers its app with the hub; 2, the hub gives the app the Mac's address and a token; 3, the app sends a report to the hub; 4, the hub hands the report and its snapshots to the chat.">
+  </picture>
+</p>
+
+1. **Your session registers its bundle IDs.** Redline reads them from the app targets of the Xcode project, or XcodeGen `project.yml`, in the session's working directory. It accepts reports only for registered bundle IDs, and keeps them registered after the session closes.
+2. **Redline sets up the build.** It writes the Mac's address and a token to `hub.json` in the data container for the build's bundle ID. On an iPhone, it uses Xcode's device link, because a build can't find the Mac on its own.
+3. **You send a report.** Tap the floating button to enter annotate mode, then tap elements or draw around them, add notes and tap Send. On an iPhone, the build saves the report and sends it to the Mac over the local network, or over Tailscale when the Mac and the iPhone both have it. On a simulator, Redline copies it out of the data container.
+4. **Redline delivers it to your session.** It files the report in its inbox, then sends it with each snapshot's path.
+
+Steps 2 and 3 on a device and on a simulator:
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mericksters13/agent-redline-ios/main/docs/images/redline-phone-and-simulator-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/mericksters13/agent-redline-ios/main/docs/images/redline-phone-and-simulator-light.svg">
+    <img src="https://raw.githubusercontent.com/mericksters13/agent-redline-ios/main/docs/images/redline-phone-and-simulator-light.svg" width="880" alt="Steps 2 and 3, drawn twice. Physical iPhone: the hub, on the Mac, puts hub.json in the app over Xcode's device link, and the app sends the report to the hub over the local network. Simulator: the app and the hub are both on the Mac; the hub writes hub.json with 127.0.0.1, used only to list chats, and copies the finished report from the app's folder itself.">
+  </picture>
+</p>
+
+[How Redline works](docs/HOW-IT-WORKS.md) covers when Redline scans for devices and new installs, how it chooses and reaches a session, and what each report file holds.
+
+## What your agent receives
+
+A report arrives in your session as a message like this one. Notes 1 and 2 match the Save and Title example above. Note 3 is on an attached photo.
+
+```text
+UI report from Alex's iPhone · Sample Notes
+
+/Users/alex/Library/Application Support/Redline/inbox/com.example.notes/20261004-142233-0E12001C/5E0C2A4B-7F1D-4C39-9A0E-2B6D8F41C3A7.jpg
+1. Save (Button, editor.save): The button sits under the keyboard on small phones
+2. Title (Text field, editor.title): Placeholder is hard to read in dark mode
+
+/Users/alex/Library/Application Support/Redline/inbox/com.example.notes/20261004-142233-0E12001C/C81D3F07-52B6-4E8A-B19C-6A04D7E2F915.jpg
+3. Photo: This is how it looked in the last build
+```
+
+Each snapshot's path comes first, then its notes, numbered like its outlines. A note reads `Label (Role, identifier): note`. An element without a label is named by its identifier. Any named ancestors follow, such as `in Cell "Milestones" (today.list)`, so your agent can tell apart elements that share a label. A drawing's snapshot shows its strokes instead of an outline, and its note lists up to 12 named elements inside it, such as `Drawing around Growth and 2 more, enclosing Text "Growth", Button "Weight" (growth.weight), Button "Length": Too cramped`.
+
+When a report goes through the Codex app, its snapshots arrive as attachments. Claude Code reads them from their paths. Each report folder also holds `report.md` with a summary and `report.json` with everything the kit read about each element, such as its frame, value and class.
 
 ## Using Redline
 
@@ -269,9 +243,9 @@ Redline picks from your build's accessibility tree. Buttons, text and controls a
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/redline-accessibility-tree-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="docs/images/redline-accessibility-tree-light.svg">
-    <img src="docs/images/redline-accessibility-tree-light.svg" width="880" alt="Earlier compact-path UI illustrating container ownership. Without .contain, the two texts have no captured group. With .contain and identifier detail.titles, the group owns both texts.">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mericksters13/agent-redline-ios/main/docs/images/redline-accessibility-tree-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/mericksters13/agent-redline-ios/main/docs/images/redline-accessibility-tree-light.svg">
+    <img src="https://raw.githubusercontent.com/mericksters13/agent-redline-ios/main/docs/images/redline-accessibility-tree-light.svg" width="880" alt="Earlier compact-path UI illustrating container ownership. Without .contain, the two texts have no captured group. With .contain and identifier detail.titles, the group owns both texts.">
   </picture>
 </p>
 
@@ -291,7 +265,7 @@ VStack(alignment: .leading) {
 With `.contain` alone, the stack is pickable but has no name of its own, so Redline names it after what it holds, such as `"Lemon Herb Chicken" and "Weeknight dinner…"`, and the report lists those names for your agent to search for. The identifier gives your agent something exact. The earlier compact-path UI in the [demo](Examples/RedlineDemo), with and without the two modifiers:
 
 <p align="center">
-  <img src="docs/images/redline-container-before-after.jpg" width="880" alt="Earlier compact-path UI. Without the modifiers, only the summary is selected. With the named group selected, the outline covers the title and summary.">
+  <img src="https://raw.githubusercontent.com/mericksters13/agent-redline-ios/main/docs/images/redline-container-before-after.jpg" width="880" alt="Earlier compact-path UI. Without the modifiers, only the summary is selected. With the named group selected, the outline covers the title and summary.">
 </p>
 
 **When `.contain` adds no element.** SwiftUI creates a new element when the container holds several elements, none, or one element with no children. When it wraps exactly one element that already has children, such as a single card that is already a container, SwiftUI changes that element instead, so the hierarchy gains no new level. Put the modifiers on that inner element.
@@ -316,7 +290,7 @@ With `.contain` alone, the stack is pickable but has no name of its own, so Redl
 
 ### On the Mac
 
-Open Redline from Applications, the Dock or its menu bar icon. New users see [guided setup](docs/SIMULATOR-RUNS.md#guided-setup). Choose **Skip setup** to open the dashboard immediately. To return, select **Agent workflow > Guided setup**.
+Open Redline from Applications, the Dock or its menu bar icon. New users see [guided setup](https://github.com/mericksters13/agent-redline-ios/blob/main/docs/SIMULATOR-RUNS.md#guided-setup). Choose **Skip setup** to open the dashboard immediately. To return, select **Agent workflow > Guided setup**.
 Redline starts in the background at login or when an agent needs it.
 
 - **Runs** shows active and waiting jobs. **Simulators** lists the simulators Redline manages.
@@ -329,6 +303,55 @@ Use the **View** menu or Command-1 through Command-7 to switch pages. Command-0 
 Closing the window keeps report delivery and simulator monitoring running. Choose **Redline > Quit Redline** or press Command-Q to stop the app.
 
 Each report also posts a macOS notification that says where it went.
+
+## Report setup and checks
+
+Use the installer checklist to finish report setup.
+
+- **Update the `claude` command** with `claude update` if it's too old for the Claude app.
+- **Trust the Codex hook.** In Codex, open `/hooks` and trust "Report delivery". Codex runs a new hook only after you trust it, and Codex sessions register through this hook.
+- **Open a new terminal** if the installer added `~/.local/bin` to your `PATH`.
+
+Two items can wait:
+
+- **Optional: let Claude Code update Redline without asking.** Run `~/.local/bin/redline setup` in your terminal and answer yes. An agent never adds this rule for you.
+- **Later: sign in the `claude` command.** Open Claude Code sessions take reports without it. Redline uses it only to start a new session or resume a closed one. When a report needs that, a notification asks you to sign in, and the Claude Code row under **Connections** has a **Sign in** button that runs `claude auth login` in Terminal. The report waits in the inbox until then. Its sign-in is separate from the Claude app's.
+
+On first launch, macOS asks whether Redline may show notifications. If your projects live in `~/Documents`, macOS also asks for access to that folder. Allow it: Redline reads each session's project folder to learn which bundle IDs it builds. If macOS reports a new background item, that is Redline's login item.
+
+### Check what is still missing
+
+Run `redline doctor` from your app's project folder after installing, after an update, or when reports do not arrive. Use `--project <folder>` to select another project, and `--agent claude` or `--agent codex` to check a specific destination. By default, one working agent is enough. If this terminal cannot find `redline`, use `~/.local/bin/redline doctor` first.
+
+Doctor checks the Mac requirements for your first report:
+
+- The Redline Mac app is installed and running.
+- Redline can read the project's app targets, including their build-settings files.
+- Redline can write, read and remove a temporary file in its report inbox.
+- Redline can start its Bonjour discovery operation, which requires Local Network access.
+- A chat whose project builds the app is available through Codex's delivery handshake or a running Claude Code session's socket. A chat in another checkout of the same app counts too, just as it does in the report's chat picker. Connection failures are reported separately from a missing project chat.
+
+File and network checks run inside the Redline Mac app, using that app's access. They do not borrow Terminal's permissions. Doctor creates and removes a temporary storage probe; it does not contact an iOS app, submit a report, send a chat message, change agent settings, or install anything. macOS may show an access prompt during a check. Allow it and rerun doctor. If access is blocked, doctor gives the relevant setting or file-access fix. An unavailable check stays incomplete.
+
+Completed checks show a green check mark and **Done**; missing or incomplete steps show a red x and **Incomplete**, with an action. Notifications, login at startup and device connection are excluded.
+
+Piped output keeps the marks and labels without color codes. Set `NO_COLOR=1` to disable color in a terminal.
+
+Doctor exits with `1` when a Mac requirement is incomplete and `0` when its Mac checks pass. It checks Mac setup; it does not verify iOS app integration, iOS permissions or report delivery. Once the Mac checks pass, send a note from your Debug app.
+
+## Send from another network with Tailscale
+
+Install Tailscale on the Mac and on the iPhone, and sign in to the same account on both. There is nothing to set in Redline: it finds the Mac's Tailscale address by itself and gives it to the build with the Mac's other addresses. Connections then says "Apps reach it at 192.168.1.24 and over Tailscale". Redline does not install or configure Tailscale.
+
+Open **Connections** and look under **Tailscale**. "Set up Tailscale" opens a window with three steps, each marked done by what Redline sees:
+
+1. **Tailscale on this Mac.** "Download for Mac" downloads Tailscale's standalone app, which Tailscale recommends; the Mac App Store has the other version. The step is done once the Mac has a Tailscale address.
+2. **Tailscale on your iPhone.** Scan the QR code with the iPhone's camera to open Tailscale in the App Store, then sign in with the same account. Redline makes the code on the Mac from Tailscale's App Store link. A hint says whether Tailscale on the Mac lists an iPhone on your account and whether it is online. The hint comes from `tailscale status --json`, whose format Tailscale says can change, so it only picks the fix to suggest.
+3. **Check from your app.** "Check" opens your app on the iPhone over Xcode's device link, so the iPhone must be on the cable or the Mac's Wi-Fi, and unlocked. The app connects to the Mac's Tailscale address, which only Tailscale carries, and proves it reached Redline. The app shows the result, and the setup window and **Connections** show the result for each iPhone. When the check fails, the window shows the most likely fix: turn Tailscale on, sign in to the same account, unlock the iPhone, or update the Redline package in an app too old to check. A report that came over Tailscale also counts as a pass.
+
+Redline gives the build the address over Xcode's device link, so the iPhone must be near the Mac once after Tailscale connects: on the cable or on the same Wi-Fi. A build installed later also needs that once. Keep the Mac awake with Redline running. The build tries the Mac's local addresses and its Tailscale address at the same time and uses the first that answers, so a send takes no longer at home or away. If none answers, the report stays on the iPhone, and the build retries it on launch, on return to the foreground and with the next Send. A report that came over Tailscale says "over Tailscale" in **Reports**. Xcode's device link doesn't work over Tailscale, so **Connections** shows an iPhone that is away as "Away, sends over Tailscale" once a report has come that way, and a new build can't be installed on it until it is back.
+
+Redline's own connection isn't encrypted. Over Tailscale, Tailscale's tunnel encrypts it; don't open Redline's port with Tailscale Funnel or any other public address. The build and Redline still prove to each other that they hold the build's token before a report is sent.
 
 ## Where reports go
 
@@ -363,6 +386,23 @@ A report goes to the session you picked in Send to. With no pick, Redline uses t
 - **Where reports are kept.** On the device, in the data container under `Library/Application Support/Redline`. The build keeps every report the Mac hasn't confirmed, plus the 20 newest confirmed ones. On the Mac, in `~/Library/Application Support/Redline/inbox`, never deleted automatically. A new Claude Code session also gets a copy of its report in its worktree's `.redline` folder, which git ignores.
 - **What your agent sees.** A delivered report enters the session's context like any other message. Snapshots show whatever was on screen, so don't annotate screens with personal data you don't want in a session.
 
+## Installation details
+
+### What the installer changes
+
+The installer is safe to rerun and never runs `sudo`. When a step needs you first, such as accepting the Xcode license, it stops and prints the command. Run it, then rerun the installer.
+
+- Installs the `redline` command in `~/.local/bin`. If that folder isn't on your `PATH`, it adds a line to `~/.zprofile` for zsh. For other shells, the checklist gives the line to add.
+- Installs `Redline.app` in `~/Applications`, with a login item that launches it from there (`~/Library/LaunchAgents/com.agentredline.hub.plist`). Don't move `Redline.app`.
+- For Claude Code, checks that the `claude` command is recent enough, and adds Redline's MCP server for all your projects (`claude mcp add --scope user`). In a terminal, it runs `claude update` for you when needed. It doesn't ask you to sign the command in: see [After installing](#after-installing).
+- For Claude Code, in a terminal, asks once whether Claude Code may run `redline update` without asking you. On yes, it adds one permission rule, `Bash(redline update)`, to `permissions.allow` in `~/.claude/settings.json`, and nothing else. `redline remove` and the uninstaller take it out.
+- For Codex, adds one hook, "Report delivery", to `~/.codex/hooks.json`, after backing the file up as `hooks.json.before-redline`. Your other hooks stay.
+- Keeps its source and build cache in `~/Library/Caches/Redline`, and its log, reports and settings in `~/Library/Application Support/Redline`.
+
+The MCP server and hook are no-ops in projects that build no iOS app.
+
+The installer ends with a checklist, each item marked Done, Needs you, Optional, Later or Skipped, and saves it to `~/Library/Application Support/Redline/install-report.txt`.
+
 ## Update and uninstall
 
 ### Update
@@ -377,7 +417,7 @@ Update the Mac first, then your projects. An older Redline on the Mac still deli
   npx agent-redline-ios@latest
   ```
 
-- **Project.** In Xcode, choose File > Packages > Update to Latest Package Versions, then rebuild.
+- **Project with in-app reports.** If the package rule limits Redline to 0.1.x, change it to **Up to Next Minor Version** from **0.2.0**. In Xcode, choose File > Packages > Update to Latest Package Versions, then rebuild. Simulator-only projects need no change.
 
 ### Uninstall
 
@@ -393,11 +433,11 @@ npx agent-redline-ios uninstall
 
 Uninstalling removes the `redline` command, `Redline.app`, the login item, Redline's hooks and MCP entry, the line it added to `~/.zprofile`, and its cache in `~/Library/Caches/Redline`. The checklist lists anything it couldn't remove. Other tools' hooks and MCP servers stay, as do:
 
-- your reports, in `~/Library/Application Support/Redline`
+- your reports and retained run files in `~/Library/Application Support/Redline` and the dedicated simulators in Xcode
 - the `.before-redline` backups, next to the files they copied
 - the worktrees and `report/` branches made for new sessions, and the line Redline added to each repository's `.git/info/exclude`
 
-In your project, remove the `.redline()` call and the package.
+If you added the kit, remove the `.redline()` call and the package.
 
 ## Troubleshooting
 
@@ -422,7 +462,7 @@ The installer signs Redline with your Apple Development certificate when it can 
 The Codex app isn't installed, isn't running or doesn't respond. The Agents section in Connections says which. Open the Codex app. If it still doesn't respond after you reopen it, a Codex update may have changed how Redline reaches it: [update Redline](#update). If reports never arrive at all, open `/hooks` in Codex and trust "Report delivery". If you installed Codex after Redline, run `~/.local/bin/redline setup`.
 
 **A notification says to run `claude auth login`.**
-The report needs a new Claude Code session, or a closed one resumed, and the `claude` command, which does that, isn't signed in or is too old for the Claude app. Open sessions don't need it. The report waits in the inbox, and Redline delivers it once the command is ready. Click **Sign in** or **Update** in the Agents row of Redline's menu: it opens Terminal running `claude auth login` or `claude update`, and you finish signing in in your browser. Redline never sees your sign-in. You can also run the command yourself.
+The report needs a new Claude Code session, or a closed one resumed, and the `claude` command, which does that, isn't signed in or is too old for the Claude app. Open sessions don't need it. The report waits in the inbox, and Redline delivers it once the command is ready. Click **Sign in** or **Update** under **Connections**. Redline opens Terminal running `claude auth login` or `claude update`, and you finish signing in in your browser. Redline never sees your sign-in. You can also run the command yourself.
 
 **A report waits in the inbox.**
 Reports shows why, for example when several sessions work in the same worktree and none was picked. Pick a session in Send to for the next report. To deliver the waiting ones, ask a session to call `check_messages` (Claude Code sessions started after the install) or to run `redline check` in the project folder.
