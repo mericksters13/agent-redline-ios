@@ -273,7 +273,8 @@ case "app":
     // dashboard is open too.
     UNUserNotificationCenter.current().delegate = ForegroundNotifications.shared
     UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
-    DesktopApp(hub: hub, background: given.first == "--background").run()
+    let desktop = DesktopApp(hub: hub, background: given.first == "--background")
+    desktop.run()
 
 case "hub":
     let options = ChatOptions.parseOrExit(arguments.dropFirst())

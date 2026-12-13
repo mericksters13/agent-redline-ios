@@ -1139,7 +1139,7 @@ Text("\(chat.folder) · \(ago)")
 .onAppear { Task { reports = await load() } }
 ```
 
-**Check:** `grep -rn -A2 'onAppear' Sources` finds no `Task` or `Timer` created there. For the menu bar panel, confirm with a log line on macOS 15 that the loop stops when the panel closes. P1 asks whether the loop should exist at all.
+**Check:** `grep -rn -A2 'onAppear' Sources` finds no `Task` or `Timer` created there. For dashboard views, check that view-specific loops stop when the view disappears. P1 asks whether the loop should exist at all.
 
 **Source:** <https://developer.apple.com/documentation/swiftui/view/task(id:name:priority:file:line:_:)>; <https://developer.apple.com/documentation/swiftui/view/task(name:priority:file:line:_:)>
 
@@ -1456,32 +1456,17 @@ window.makeKeyAndVisible()  // Takes key status and keyboard focus from the host
 
 **Source:** <https://developer.apple.com/documentation/uikit/uiwindow/makekeyandvisible()>; <https://developer.apple.com/documentation/uikit/uiview/hittest(_:with:)>; <https://developer.apple.com/documentation/swiftui/uihostingcontroller/safearearegions>
 
-### U20. The menu bar panel behaves like a menu bar extra
+### U20. Reuse the desktop window
 
 **Level:** should
 
-**Rule:** Use the window style only for rich content, set the panel's color scheme with `preferredColorScheme` instead of the `colorScheme` environment value, keep the accessory activation policy, and do no work while the panel is closed.
+**Rule:** A normal launch, the Dock, the menu bar shortcut and Show Dashboard open the same window. Keep background launches quiet. Closing the window leaves the service running. Quit stops it.
 
-**Why:** `preferredColorScheme` reaches the presenting window, while setting `\.colorScheme` changes only the SwiftUI content, so the panel's window keeps the system appearance. An SwiftPM executable has no Info.plist, so `setActivationPolicy(.accessory)` stands in for `LSUIElement`; keep it.
+**Why:** A second window can show a different selection or interrupt guided setup. An agent can start Redline while the user is working in another app.
 
-```swift
-// Do
-MenuBarExtra {
-    HubPanel(model: model)
-} label: {
-    Image(nsImage: MenuBarIcon.image)
-}
-.menuBarExtraStyle(.window)
-// In HubPanel:
-.preferredColorScheme(.dark)
+**Check:** Run `swift test --filter RunWindowTests`. On the Mac, minimize the dashboard, open it from the Dock, then click the menu bar icon. Check that one dashboard appears. Close it and confirm that report delivery stays available.
 
-// Don't
-.environment(\.colorScheme, .dark)  // The panel window keeps the system appearance.
-```
-
-**Check:** With macOS in light mode, the panel's background and controls are dark. With the panel closed, Activity Monitor shows no CPU use and no `simctl` processes. No Dock icon appears.
-
-**Source:** <https://developer.apple.com/documentation/swiftui/menubarextra>; <https://developer.apple.com/documentation/swiftui/view/preferredcolorscheme(_:)>; <https://developer.apple.com/design/human-interface-guidelines/the-menu-bar>
+**Source:** [DesktopApp.swift](../Sources/RedlineTool/DesktopApp.swift)
 
 ### U21. Use current API spellings
 
@@ -1830,7 +1815,7 @@ center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: n
 
 **Rule:** Leave App Nap on, and mark only the short user-visible stretch of filing an incoming report and handing it to a chat as a `ProcessInfo` activity, ended in a `defer` or completion.
 
-**Why:** A menu bar app with no visible window naps, which lowers its priority and throttles timers and I/O. That is right while idle. While a report is on its way to a chat, the user is waiting, so that stretch should run as user-initiated work. Turning App Nap off in Info.plist would also add the configuration that the one-line setup avoids.
+**Why:** An app with no visible window can nap, which lowers its priority and throttles timers and I/O. That is right while idle. While a report is on its way to a chat, the user is waiting, so that stretch should run as user-initiated work. Turning App Nap off in Info.plist would also add the configuration that the one-line setup avoids.
 
 ```swift
 // Do

@@ -10,7 +10,7 @@ Thanks for helping. This page covers what you need to build, test and send a cha
 The package has three parts:
 
 - `Sources/Redline`: the iOS kit that apps add. Everything in it ships in Debug builds only.
-- `Sources/RedlineTool`: the `redline` command and the Redline menu bar app. It runs on the Mac and never ships in an app.
+- `Sources/RedlineTool`: the `redline` command and the Redline desktop app. It runs on the Mac and never ships in an app.
 - `Tests`: Swift Testing suites for both, plus a few XCTest performance tests.
 
 ## Build and test
@@ -26,7 +26,7 @@ Run the kit's tests in debug, the default. `swift test -c release` builds an emp
 
 `swift test` runs on the Mac, without a simulator. It covers the kit's platform-independent logic, the Mac tool, and contract tests that check the Mac reads exactly what the kit writes.
 
-To build the menu bar app into a folder of your choice:
+To build the desktop app into a folder of your choice:
 
 ```sh
 scripts/build-hub-app.sh <destination folder>
@@ -114,7 +114,7 @@ Releases are published by the "Publish to npm" workflow (`.github/workflows/publ
 1. Set the new version in `package.json`, in `version` in `Sources/RedlineTool/Update.swift`, in `kitVersion` in `Sources/Redline/HubLink.swift` and in `scripts/build-hub-app.sh`, move the Unreleased entries in [CHANGELOG.md](CHANGELOG.md) under it, and merge that into `main`.
 2. In the repository's Actions tab, open "Publish to npm" and click Run workflow on `main`.
 
-The workflow checks the version agrees in all three files, tags `main` with it (such as `0.1.1`, without a `v`), publishes a GitHub release with that version's CHANGELOG section, and publishes the package with a provenance record. Publishing a GitHub release by hand also works: the workflow then checks the tag matches the version and publishes the package. A version can't be published twice, so a mistake means a new version.
+The workflow checks the version agrees in all four files, tags `main` with it (such as `0.2.0`, without a `v`), publishes a GitHub release with that version's CHANGELOG section, and publishes the package with a provenance record. Publishing a GitHub release by hand also works: the workflow then checks the tag matches the version and publishes the package. A version can't be published twice, so a mistake means a new version.
 
 ## Pull requests
 

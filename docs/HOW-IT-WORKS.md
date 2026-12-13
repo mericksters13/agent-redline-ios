@@ -1,6 +1,16 @@
 # How Redline works
 
-This page has the details behind the [README](../README.md). You don't need any of it to use Redline.
+## Local runs and in-app reports
+
+The Mac app and the command share the same [local simulator queue](SIMULATOR-RUNS.md).
+The command builds the project on your Mac. The window shows reservations, device snapshots and the reasons jobs wait.
+A copied prompt can ask an agent to use the queue. It cannot intercept builds started outside Redline.
+
+[Finishing a run](SIMULATOR-RUNS.md#what-the-mac-controls) saves report folders and drafts before erasing each dedicated simulator.
+The backup stays with the run. It does not send a draft to a chat.
+[Optional cleanup](SIMULATOR-RUNS.md#optional-cleanup) handles private builds and registered temporary files separately.
+
+The rest of this guide covers [in-app reports](../README.md#send-your-first-report). Reports work without reserving a simulator.
 
 ## Which apps Redline takes reports for
 

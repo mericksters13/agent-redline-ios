@@ -34,9 +34,12 @@ Other apps get the system photo picker, which needs no permission.
 
 ### Set up the Mac
 
-Reports go to the Mac through Redline's Mac menu bar app, or the `redline` command built
+Reports go to the Mac through the Redline desktop app, or the `redline` command built
 from the same package. It takes reports off paired phones and simulators and hands each
 one to the Claude Code or Codex chat picked on the phone.
+
+Open **Reports** to review recent notes and **Connections** to check devices and agents.
+The Mac app can also reserve local simulators. Those runs work without the Swift package.
 
 ### Release builds
 

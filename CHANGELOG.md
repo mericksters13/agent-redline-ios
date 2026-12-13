@@ -4,6 +4,27 @@ Notable changes to Redline. The format follows [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-13
+
+### Added
+
+- Reserve a dedicated simulator from your project with `redline sim run`. Run jobs side by side with separate build folders. Redline starts one build at a time and queues work when capacity runs out.
+- Reserve an iPhone and Apple Watch together for a companion app. Inspect both screens in one run. You can also use two iPhones, an iPhone and iPad, or one supported device.
+- Set limits for CPU use, simultaneous simulators and free disk space. Redline also checks memory pressure before starting a job.
+- Finish a run to save reports and drafts, then erase the managed devices. If a reset fails twice, Redline holds the devices for review. It can use a clean spare or wait.
+- Choose when to remove finished builds or registered temporary files. File cleanup starts off. Redline leaves personal simulators, worktrees and shared caches alone.
+
+### Changed
+
+- Redline opens a full Mac window from the Dock or the menu bar. **Reports** and **Connections** replace the old popup. Closing the window keeps the local service running.
+- New users can copy an agent prompt or follow manual instructions. Guided setup suggests limits, checks local agent access and tests one reservation. Reopen it from **Agent workflow**.
+
+### Upgrade
+
+Run `redline update` on the Mac first. Simulator management works without adding code to your app. For in-app reports, change any Swift package requirement limited to 0.1.x to **Up to Next Minor Version** from **0.2.0**. Resolve packages and rebuild your Debug app.
+
+[Watch the demo](docs/images/redline-demo.mp4) · [Read the simulator guide](docs/SIMULATOR-RUNS.md)
+
 ## [0.1.11] - 2026-12-01
 
 ### Added
@@ -139,7 +160,8 @@ Notable changes to Redline. The format follows [Keep a Changelog](https://keepac
 
 First public release.
 
-[Unreleased]: https://github.com/mericksters13/agent-redline-ios/compare/0.1.11...HEAD
+[Unreleased]: https://github.com/mericksters13/agent-redline-ios/compare/0.2.0...HEAD
+[0.2.0]: https://github.com/mericksters13/agent-redline-ios/compare/0.1.11...0.2.0
 [0.1.11]: https://github.com/mericksters13/agent-redline-ios/compare/0.1.10...0.1.11
 [0.1.10]: https://github.com/mericksters13/agent-redline-ios/compare/0.1.9...0.1.10
 [0.1.9]: https://github.com/mericksters13/agent-redline-ios/compare/0.1.8...0.1.9

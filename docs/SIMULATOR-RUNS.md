@@ -6,11 +6,15 @@ The window and the `redline sim`
 command share one queue for the current Mac user. No cloud runner or account is required.
 The agent still runs its own tools. A project can still download its package dependencies.
 
+[Watch a paired run](images/redline-demo.mp4) or [install Redline](../README.md#install-on-the-mac) first.
+
 ## Guided setup
 
 The installer starts Redline in the background. Open its window to see **Welcome to Redline**.
 If you already have managed simulators, runs, custom limits or an inbox with reports, Redline opens the dashboard.
 **Skip setup** and **Finish later** both save your choice. Reopen the guide under **Agent workflow > Guided setup**.
+
+![Welcome to Redline offers agent setup or manual steps.](images/redline-welcome.png)
 
 1. Choose **Use an agent** or **Set up manually**. Copy the prompt into a project chat or open the command reference.
    **View instructions** lets you copy optional project rules into AGENTS.md or CLAUDE.md.
@@ -29,6 +33,8 @@ The suggestions are starting points. Redline suggests one simulator by default, 
 six cores and 35 GB free, or three with at least 32 GB of memory, ten cores and 80 GB free.
 It suggests keeping 20 GB free, or 30 GB when at least 100 GB is free. The suggested CPU threshold
 is 75% below eight cores and 85% otherwise. A paired run needs at least two slots.
+
+![Choose the simulator limit, minimum free space and CPU limit before starting runs.](images/redline-limits.png)
 
 ## Connect an agent
 
@@ -114,6 +120,8 @@ limit allows it. A single iPhone Duo uses one slot.
 | Two iPhones, or an iPhone and iPad | Use one scheme that supports both devices. Each receives the same app in a separate simulator. Redline does not link their data. |
 | One Apple Watch | Use a Watch-only scheme with a standalone simulator app and no companion identifier. |
 
+![The phone and Watch show the same lap in the Runs window.](images/redline-paired-light.png)
+
 The catalog lists installed models and runtimes individually. Only Xcode can confirm that a particular
 iPhone and Watch can pair. Redline checks the embedded app's companion identifier, platform and minimum
 OS version. If pairing fails twice, it holds both devices for review. An unexpected existing pair
@@ -136,24 +144,37 @@ fails twice, both stay isolated, even if one erase succeeded. Inspect the error,
 reset. A retry can leave another copy of a previously saved report. The shared build becomes
 eligible for removal only after both resets succeed.
 
+![After the run, Redline shows both simulators erased and the Watch unpaired.](images/redline-reset.png)
+
 ### Verify a real Watch action
 
 The [paired example](../Examples/PairedDemo/project.yml) builds a small test app separate from
 the annotation kit. Generate its project in a temporary directory with XcodeGen. Use installed
-models from the catalog if the examples below are unavailable.
+models from the catalog if the examples below are unavailable. Allow at least two simulators in **Limits**.
+Skip each creation command when a matching managed simulator is already available.
 
 ```sh
 demo="$(mktemp -d)"
 cp -R Examples/PairedDemo "$demo/"
 xcodegen generate --spec "$demo/PairedDemo/project.yml"
+redline sim catalog
+redline sim status
 redline sim create --type iPhone-17-Pro --runtime iOS-27-0
 redline sim create --type Apple-Watch-Series-11-46mm --runtime watchOS-27-0
-redline sim run --id lap-1 --session laps --agent "Local test" --task "Record a lap from the Watch"   --project "$demo/PairedDemo/PairDemo.xcodeproj" --scheme PairDemo   --type iPhone-17-Pro --runtime iOS-27-0   --companion-type Apple-Watch-Series-11-46mm --companion-runtime watchOS-27-0 --wait 120
+redline sim run --id lap-1 --session laps --agent "Local test" --task "Record a lap from the Watch" \
+  --project "$demo/PairedDemo/PairDemo.xcodeproj" --scheme PairDemo \
+  --type iPhone-17-Pro --runtime iOS-27-0 \
+  --companion-type Apple-Watch-Series-11-46mm --companion-runtime watchOS-27-0 --wait 120
 ```
 
 The Watch tries to send a lap to the iPhone in the foreground. Check the count and receipt on both
 screens. The Watch only shows a receipt after the phone replies. A retry uses the same event ID.
-Use **Add lap** to send another event. Finish the run to erase both devices.
+Use **Add lap** to send another event. Set `RUN_ID` to the value of `run.id` from the paired request. Finish the run to erase both devices.
+
+```sh
+redline sim finish "$RUN_ID"
+redline sim end laps
+```
 
 A successful foreground exchange does not test offline delivery. Apple documents that
 [queued user information transfers](https://developer.apple.com/documentation/watchconnectivity/wcsession/transferuserinfo(_:))
@@ -199,6 +220,8 @@ an individual removal. A changed build, a replaced directory, a Git checkout ins
 an unreadable folder can prevent removal. Redline never sweeps worktrees, shared caches or system
 temporary folders. It cannot discover arbitrary files an agent writes elsewhere. Logs, reports and
 unregistered files stay available. If safe cleanup cannot meet the minimum, new runs wait.
+
+![Cleanup shows three switches turned off and one released build available for review.](images/redline-cleanup.png)
 
 ## Verification
 
