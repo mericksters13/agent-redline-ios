@@ -3,50 +3,13 @@ import AppKit
 import SwiftUI
 
 @MainActor
-enum RunWindow {
-    private static var window: NSWindow?
-    private static var observer: (any NSObjectProtocol)?
-
-    static func show() {
-        defer { NSApp.activate() }
-        if let window {
-            if window.isMiniaturized { window.deminiaturize(nil) }
-            window.makeKeyAndOrderFront(nil)
-            return
-        }
-        let controller = NSHostingController(rootView: RunDashboard(model: RunModel(store: RunStore(.standard))))
-        let window = NSWindow(contentViewController: controller)
-        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-        window.title = "Redline"
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
-        window.styleMask.insert(.fullSizeContentView)
-        window.isMovableByWindowBackground = true
-        window.setContentSize(NSSize(width: 1280, height: 800))
-        window.isReleasedWhenClosed = false
-        window.center()
-        observer = NotificationCenter.default.addObserver(
-            forName: NSWindow.willCloseNotification,
-            object: window,
-            queue: .main
-        ) { _ in
-            MainActor.assumeIsolated {
-                if let observer { NotificationCenter.default.removeObserver(observer) }
-                observer = nil
-                Self.window = nil
-            }
-        }
-        self.window = window
-        window.makeKeyAndOrderFront(nil)
-    }
-}
-
-@MainActor
 @Observable
 final class RunModel {
     enum Page: String, CaseIterable, Identifiable {
         case runs = "Runs"
         case simulators = "Simulators"
+        case reports = "Reports"
+        case connections = "Connections"
         case workflow = "Agent workflow"
         case limits = "Limits"
         case cleanup = "Cleanup"
@@ -55,6 +18,8 @@ final class RunModel {
             switch self {
             case .runs: RunIcon.layers
             case .simulators: RunIcon.phone
+            case .reports: RunIcon.inbox
+            case .connections: Image(systemName: "cable.connector.horizontal")
             case .workflow: RunIcon.terminal
             case .limits: RunIcon.sliders
             case .cleanup: RunIcon.disk
@@ -64,6 +29,8 @@ final class RunModel {
             switch self {
             case .runs: RunIcon.layersTitle
             case .simulators: RunIcon.phoneTitle
+            case .reports: RunIcon.inbox
+            case .connections: Image(systemName: "cable.connector.horizontal")
             case .workflow: RunIcon.terminalTitle
             case .limits: RunIcon.limitsTitle
             case .cleanup: RunIcon.diskTitle

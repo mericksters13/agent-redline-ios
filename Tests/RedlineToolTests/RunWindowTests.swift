@@ -52,12 +52,25 @@ struct RunWindowTests {
         #expect(!model.belowMinimum)
     }
 
+    @Test @MainActor func dashboardRetainsAccessToReportsAndConnections() {
+        let folder = TemporaryFolder("Desktop")
+        let paths = HubPaths(root: folder.url)
+        let hub = Hub(paths: paths, devicectl: Devicectl(executable: URL(filePath: "/usr/bin/false")), apps: [])
+        let app = DesktopApp(hub: hub, background: true)
+        #expect(app.window == nil)
+        #expect(app.model.page == .runs)
+        #expect(RunModel.Page.allCases == [.runs, .simulators, .reports, .connections, .workflow, .limits, .cleanup])
+        #expect(app.model.store.root == paths.root.appending(path: "runs", directoryHint: .isDirectory))
+    }
+
     @Test @MainActor func renderDemoRuns() async throws {
         guard let root = ProcessInfo.processInfo.environment["REDLINE_DEMO_PROOF"] else { return }
         _ = NSApplication.shared
         let output = URL(filePath: root, directoryHint: .isDirectory)
-        let store = RunStore(HubPaths(root: output.appending(path: "home/Library/Application Support/Redline")))
-        let model = RunModel(store: store)
+        let paths = HubPaths(root: output.appending(path: "home/Library/Application Support/Redline"))
+        let hub = Hub(paths: paths, devicectl: Devicectl(executable: URL(filePath: "/usr/bin/false")), apps: [])
+        let desktop = DesktopApp(hub: hub, background: true)
+        let model = desktop.model
         await model.refresh()
         let runs = model.ledger.runs
         let demo = try #require(
@@ -65,20 +78,17 @@ struct RunWindowTests {
                 ?? runs.last { $0.request.scheme == "PairDemo" && $0.request.project.hasSuffix("/PairDemo.xcodeproj") }
         )
         model.show(demo)
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
-            styleMask: [.borderless],
-            backing: .buffered,
-            defer: false
-        )
-        window.isReleasedWhenClosed = false
+        defer { desktop.window?.close() }
+        #expect(desktop.window == nil)
+        desktop.showDashboard()
+        let window = try #require(desktop.window)
+        #expect(window.isVisible)
+        #expect(window.styleMask.contains(.resizable))
+        desktop.showDashboard()
+        #expect(desktop.window === window)
         window.appearance = NSAppearance(named: .aqua)
-        let host = NSHostingView(rootView: RunDashboard(model: model))
-        window.contentView = host
         window.setContentSize(NSSize(width: 1280, height: 800))
-        window.setFrameOrigin(NSPoint(x: -4000, y: -4000))
-        window.orderFront(nil)
-        defer { window.close() }
+        let host = try #require(window.contentView?.superview)
         for page in RunModel.Page.allCases {
             model.page = page
             try await Task.sleep(for: .seconds(page == .runs && demo.phase == .running ? 10 : 1))
@@ -88,6 +98,12 @@ struct RunWindowTests {
             let png = try #require(rep.representation(using: .png, properties: [:]))
             try png.write(to: output.appending(component: page.rawValue + ".png"))
         }
+        window.performClose(nil)
+        #expect(desktop.window == nil)
+        #expect(!desktop.applicationShouldTerminateAfterLastWindowClosed(NSApp))
+        _ = desktop.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
+        #expect(desktop.window?.isVisible == true)
+        #expect(model.page == .cleanup)
     }
 }
 #endif

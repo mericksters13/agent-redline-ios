@@ -1,6 +1,8 @@
 # Local simulator runs
 
-Choose **Manage runs** in the Redline menu bar app. The window and the `redline sim`
+Open Redline from the Dock or menu bar to reach the dashboard directly. Select **Runs**.
+Closing the dashboard leaves Redline running. Choose **Window > Show Dashboard** to return.
+The window and the `redline sim`
 command share one queue for the current Mac user. No cloud runner or account is required.
 The agent still runs its own tools. A project can still download its package dependencies.
 
@@ -137,15 +139,14 @@ require physical devices for testing. Redline never resets a physical device.
 
 The sidebar shows active runs, CPU use, free space and the saved disk minimum. **Runs** separates
 active requests, waiting requests, devices that need attention and history. Select a run to inspect
-its devices. Select a device in **Simulators** to open the run that holds it. **Reports** opens
-the inbox in Finder.
+its devices. Select a device in **Simulators** to open the run that holds it. **Reports** shows recent reports. **Open inbox** opens the folder in Finder.
 
 - **Limits** allows one to four active simulators and one build at a time. The defaults are
   two simulators, 20 GB of free disk space and an 85% CPU threshold. Redline samples CPU use for one
   second before a new start. The running hub listens for macOS memory warnings. Active runs continue.
   These checks cannot enforce a system-wide quota or stop other tools from using the same Mac.
 - **Runs** shows a snapshot from the selected simulator. Refresh it on demand.
-  **Reports** opens the usual inbox. **Show run folder** opens the separate backup of the run's
+  **Reports** lists the latest reports. **Show run folder** opens the separate backup of the run's
   files, including any pending reports. Backup does not deliver drafts to an agent.
 - **Finish run** always shuts down the dedicated simulator, copies report folders and drafts,
   then asks Xcode to erase all apps and data on that simulator. A copy or reset failure gets one
@@ -183,5 +184,5 @@ folders. Finish one, check that the app data container disappeared, then verify 
 owns its simulator. Check the copied report before removing your test fixtures.
 To render the window locally, use only a disposable demo account folder as `HOME` and name it
 `home` inside a private evidence directory. Set `REDLINE_DEMO_PROOF` to that parent directory
-and run `swift test --filter RunWindowTests` while the demo runs. The images include the job
-names, session and simulator screen. Review them before sharing.
+and run `swift test --filter RunWindowTests` while the demo runs. The test opens a dashboard, checks window reuse and the Dock reopen handler, and saves a capture of each page.
+The images can include job names, reports, connection details and simulator screens. Review them before sharing.

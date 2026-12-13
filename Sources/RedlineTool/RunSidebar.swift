@@ -11,21 +11,14 @@ struct RunSidebar: View {
                 .padding(.horizontal, 8).padding(.vertical, 4)
                 .overlay { RoundedRectangle(cornerRadius: 7).stroke(.red, lineWidth: 1.4) }
                 .overlay(alignment: .topTrailing) { Circle().fill(.red).frame(width: 7, height: 7).offset(x: 2, y: -2) }
-                .padding(.leading, 10).padding(.top, 46).padding(.bottom, 20)
+                .padding(.leading, 10).padding(.top, 40).padding(.bottom, 15)
             section("Workspace")
             item(.runs)
             item(.simulators)
-            Button(action: model.openInbox) {
-                HStack(spacing: 10) {
-                    RunIcon.inbox
-                    Text("Reports")
-                    Spacer()
-                    RunIcon.external.foregroundStyle(.secondary)
-                }.frame(minHeight: 34).padding(.horizontal, 11).contentShape(.rect)
-            }
-            .help("Open reports in Finder")
+            item(.reports)
+            item(.connections)
             item(.workflow)
-            section("This Mac").padding(.top, 16)
+            section("Settings").padding(.top, 12)
             item(.limits)
             item(.cleanup)
             Spacer(minLength: 8)

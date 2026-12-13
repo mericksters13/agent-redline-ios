@@ -2,7 +2,7 @@
 
 This file is for a coding agent, such as Claude Code or Codex, that a user asked to "install Redline and add it to this app", or to "update Redline" (see [Updating Redline](#updating-redline)). Follow the steps in order. The user's own guide is the [README](https://github.com/mericksters13/agent-redline-ios#readme).
 
-Redline has two parts: a Mac side (the `redline` command and the `Redline.app` menu bar app) that one installer sets up, and a Swift package, `Redline`, that goes into the user's iOS app with one line, `.redline()`.
+Redline has two parts: a Mac side (the `redline` command and the `Redline.app` desktop app) that one installer sets up, and a Swift package, `Redline`, that goes into the user's iOS app with one line, `.redline()`.
 
 ## Rules
 
@@ -17,7 +17,7 @@ Redline has two parts: a Mac side (the `redline` command and the `Redline.app` m
 
 Once you've read this guide and found the app (step 2), your first message, before you change anything, says in a few lines what you'll do:
 
-- install the Mac side (the `redline` command and the Redline menu bar app), which builds from source with Xcode, so the first run takes a few minutes;
+- install the Mac side (the `redline` command and the Redline desktop app), which builds from source with Xcode, so the first run takes a few minutes;
 - add the `Redline` package to the app target and `.redline()` to the root view.
 
 Then run the installer in the background, since it can take longer than a foreground command may run:
@@ -51,7 +51,7 @@ redline update
 
 It installs the latest release when it is newer than the installed one, the same way the installer does, and changes no settings that aren't Redline's. It prints the installer's checklist, which it also saves to `install-report.txt`. If `redline` isn't on `PATH` yet, run `~/.local/bin/redline update`. If Redline isn't installed, follow step 1 instead.
 
-When the user has allowed it in `redline setup`, Claude Code runs `redline update` without a permission prompt. Otherwise Claude Code may ask the user first; if your safety check refuses the command, give it to the user to run. The menu bar app also updates itself once a day, so an update is rarely needed by hand.
+When the user has allowed it in `redline setup`, Claude Code runs `redline update` without a permission prompt. Otherwise Claude Code may ask the user first; if your safety check refuses the command, give it to the user to run. The desktop app also updates itself once a day, so an update is rarely needed by hand.
 
 ## 2. Find the app's project
 

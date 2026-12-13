@@ -2,7 +2,8 @@
 import SwiftUI
 
 struct RunDashboard: View {
-    @State var model: RunModel
+    let model: RunModel
+    let connections: HubWindowModel
 
     var body: some View {
         HStack(spacing: 0) {
@@ -24,6 +25,8 @@ struct RunDashboard: View {
                         switch model.page {
                         case .runs: RunList(model: model)
                         case .simulators: RunSimulators(model: model)
+                        case .reports: ReportInbox(model: connections)
+                        case .connections: ConnectionsView(model: connections)
                         case .workflow: RunWorkflow(model: model)
                         case .limits, .cleanup: RunSettings(model: model).id(model.page)
                         }
@@ -51,6 +54,10 @@ struct RunDashboard: View {
         .tint(.primary)
         .ignoresSafeArea(.container, edges: .top)
         .task { await model.observe() }
+        .task(id: model.page) {
+            guard model.page == .connections || model.page == .reports else { return }
+            await connections.observe(checkConnections: model.page == .connections)
+        }
     }
 
     private var header: some View {
@@ -59,6 +66,16 @@ struct RunDashboard: View {
             Text(model.page.rawValue).font(.headline).accessibilityAddTraits(.isHeader)
             Spacer(minLength: 4)
             if model.busy { ProgressView().controlSize(.small) }
+            if model.page == .reports {
+                Button(action: model.openInbox) {
+                    Label {
+                        Text("Open inbox")
+                    } icon: {
+                        RunIcon.folder
+                    }
+                }.runButton()
+                    .help("Show the inbox in Finder")
+            }
             if model.page == .runs {
                 let used = model.ledger.simulatorCount
                 let limit = model.ledger.limits.parallel

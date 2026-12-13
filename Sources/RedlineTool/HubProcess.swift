@@ -43,10 +43,10 @@ enum HubProcess {
         )
     }
 
-    /// The menu bar app's bundle identifier, as scripts/build-hub-app.sh sets it.
+    /// The Mac app's bundle identifier, as scripts/build-hub-app.sh sets it.
     static let appBundleID = "com.agentredline.hub"
 
-    /// The menu bar app, which is the hub, when it's installed: in ~/Applications, where
+    /// The Mac app, which is the hub, when it's installed: in ~/Applications, where
     /// scripts/build-hub-app.sh puts it by default, or wherever else Launch Services knows it by its
     /// identifier, such as /Applications.
     ///
@@ -74,11 +74,11 @@ enum HubProcess {
         return dated.max { $0.builtAt < $1.builtAt }?.app
     }
 
-    /// Starts the hub, watching `apps` besides the open chats' apps: the menu bar app when it's
+    /// Starts the hub, watching `apps` besides the open chats' apps: the Mac app when it's
     /// installed, else this command in its own session, so it keeps running after the chat that
     /// started it closes, with nothing attached to the chat's input and output.
     ///
-    /// When the menu bar app can't be opened, such as over SSH with no one logged in, the
+    /// When the Mac app can't be opened, such as over SSH with no one logged in, the
     /// command-line hub starts instead.
     static func startIfNeeded(_ paths: HubPaths, apps: [String] = []) {
         guard running(paths) == nil else { return }
@@ -86,7 +86,7 @@ enum HubProcess {
         if let app = installedApp() {
             let open = Process()
             open.executableURL = URL(filePath: "/usr/bin/open")
-            open.arguments = ["-g", app.path] + (apps.isEmpty ? [] : ["--args", "app"] + appArguments)
+            open.arguments = ["-g", app.path, "--args", "app", "--background"] + appArguments
             open.standardOutput = FileHandle.nullDevice
             open.standardError = FileHandle.nullDevice
             do {
