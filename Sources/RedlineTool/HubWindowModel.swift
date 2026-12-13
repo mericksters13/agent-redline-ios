@@ -2,11 +2,11 @@
 import Foundation
 import Synchronization
 
-/// What the panel shows, read from the hub and its inbox.
+/// What the dashboard shows, read from the hub and its inbox.
 @MainActor
 @Observable
 final class HubWindowModel {
-    /// A device row in the panel: a paired phone or a running simulator.
+    /// A device row in the dashboard: a paired phone or a running simulator.
     struct DeviceRow: Identifiable, Equatable, Sendable {
         var id: String
         var name: String
@@ -27,7 +27,7 @@ final class HubWindowModel {
         var text: String
     }
 
-    /// A report row in the panel.
+    /// A report row in the dashboard.
     struct ReportRow: Identifiable, Equatable, Sendable {
         var id: String
         var folder: URL
@@ -66,36 +66,28 @@ final class HubWindowModel {
     /// The Tailscale row: whether reports reach this Mac from other networks, and what to do next.
     private(set) var tailscale = TailscaleSetup.row(mac: .notInstalled, phones: [])
     private let hub: Hub
-    private var timer: Timer?
-    /// The refresh under way; one at a time, cancelled when the panel closes.
+    /// The refresh under way; one at a time, cancelled when the dashboard closes.
     private var refreshing: Task<Void, Never>?
     /// The check of the agents under way; one at a time.
     private var checking: Task<Void, Never>?
     /// When the last check of the agents finished.
     private var checkedAt: ContinuousClock.Instant?
+    var checkedAgents: Bool { checkedAt != nil }
 
     init(hub: Hub) {
         self.hub = hub
     }
 
-    /// The hub's inbox, for the panel's Open inbox button.
-    var inbox: URL { hub.paths.inbox }
-
-    /// Refreshes now and every two seconds while the panel is open, and checks the agents.
-    func panelDidOpen() {
-        refresh()
-        checkAgents()
-        timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-            // Scheduled on the main run loop, so it fires on the main thread.
-            MainActor.assumeIsolated { self?.refresh() }
+    /// Refresh while the page is visible, at most one read at a time.
+    func observe(checkConnections: Bool) async {
+        while !Task.isCancelled {
+            refresh()
+            if checkConnections { checkAgents() }
+            do { try await Task.sleep(for: .seconds(2)) } catch { break }
         }
-        timer?.tolerance = 0.5
     }
 
-    func panelDidClose() {
-        timer?.invalidate()
-        timer = nil
+    func stopRefreshing() {
         refreshing?.cancel()
         refreshing = nil
     }
@@ -109,23 +101,23 @@ final class HubWindowModel {
         let hub = hub
         refreshing = Task {
             let state = await Self.loadState(hub: hub)
-            // panelDidClose cancels this task and clears the handle itself; a cancelled task must not
-            // clear the handle of a newer refresh started after the panel reopened.
+            // stopRefreshing cancels this task and clears the handle itself; a cancelled task must not
+            // clear the handle of a newer refresh started after the dashboard reopened.
             guard !Task.isCancelled else { return }
             refreshing = nil
             apply(state)
         }
     }
 
-    /// How long the panel shows a check of the agents before it opens with a new one.
+    /// How long the dashboard shows a check of the agents before it opens with a new one.
     static let agentCheckInterval = Duration.seconds(30)
 
     /// Checks off the main actor whether reports can reach each agent's chats, unless a check is
     /// under way or the last one finished less than `agentCheckInterval` ago.
     ///
-    /// The panel shows the last check meanwhile, and before the first, a row for each agent saying
-    /// it is checking. Closing the panel doesn't cancel a check: it ends on its own within half a
-    /// minute, and the panel shows it when it opens next.
+    /// The dashboard shows the last check meanwhile, and before the first, a row for each agent saying
+    /// it is checking. Closing the dashboard doesn't cancel a check: it ends on its own within half a
+    /// minute, and the dashboard shows it when it opens next.
     func checkAgents() {
         guard checking == nil else { return }
         if let checkedAt, checkedAt.duration(to: .now) < Self.agentCheckInterval { return }
@@ -163,7 +155,7 @@ final class HubWindowModel {
             DeviceRow(id: $0.udid, name: $0.name, kind: "Simulator", state: "Running", lastReport: last[$0.udid])
         }
         // Ready phones and running simulators first, then paired phones that can't take reports now.
-        // Only what changed is set, so the panel redraws only when something did.
+        // Only what changed is set, so the dashboard redraws only when something did.
         let newDevices = phones.filter(\.isActive) + simulators + phones.filter { !$0.isActive }
         if newDevices != devices { devices = newDevices }
         let newReports = state.reports
@@ -206,7 +198,7 @@ final class HubWindowModel {
 
     /// Where apps reach the hub, from its latest status.
     ///
-    /// None once the Mac leaves its networks, so the panel never shows an address apps can't use.
+    /// None once the Mac leaves its networks, so the dashboard never shows an address apps can't use.
     /// With Tailscale connected, it says so in place of the port, which never changes.
     nonisolated static func reach(_ status: HubStatus) -> String {
         guard let host = status.hosts.first else {
@@ -254,7 +246,7 @@ final class HubWindowModel {
         }
     }
 
-    /// A phone's state as the panel shows it, short.
+    /// A phone's state as the dashboard shows it, short.
     nonisolated static func phoneState(_ phone: HubStatus.Phone) -> String {
         if let state = phone.phoneState { return state.shortDescription }
         // Saved by an earlier hub, as text only.
@@ -268,7 +260,7 @@ final class HubWindowModel {
     /// The sources of the reports in the inbox, by folder.
     ///
     /// A report's folder appears in the inbox with its source.json, which never changes after, so
-    /// the panel refreshing every two seconds reads only the reports that are new since it last
+    /// the dashboard refreshing every two seconds reads only the reports that are new since it last
     /// looked.
     private nonisolated static let knownSources = Mutex<[URL: ReportSource]>([:])
 
@@ -401,7 +393,7 @@ final class HubWindowModel {
     /// Simulators that are booted, from `simctl`.
     ///
     /// None when `simctl` fails or takes longer than 10 seconds, so a stalled CoreSimulator can't
-    /// hold up every later refresh of the panel.
+    /// hold up every later refresh of the dashboard.
     nonisolated static func fetchBootedSimulators() -> [(udid: String, name: String)] {
         let process = Process()
         process.executableURL = URL(filePath: "/usr/bin/xcrun")

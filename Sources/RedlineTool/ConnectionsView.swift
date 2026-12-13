@@ -2,171 +2,87 @@
 import AppKit
 import SwiftUI
 
-/// Redline's red: the color it marks elements and numbers notes with on the phone, and the
-/// only color in the panel besides the snapshots.
-///
-/// It also marks an agent whose delivery needs fixing.
 private enum Mark {
     static let red = Color(red: 1, green: 0.271, blue: 0.227)
 }
 
-/// The panel: the devices, the agents reports go to, then the reports sent.
-struct HubPanel: View {
+struct ConnectionsView: View {
     let model: HubWindowModel
-    /// The height of the devices, agents and reports.
-    ///
-    /// A scroll view in the menu bar panel has no height of its own, so they set it, up to what
-    /// fits on the screen.
-    @State private var contentHeight: CGFloat = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
-            Divider().overlay(Color.white.opacity(0.12))
-            // Devices, agents and reports scroll together, so with many of them the header and the
-            // footer's Open inbox and Quit stay on the screen.
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Report delivery").font(.title.weight(.semibold))
+                Text(model.reach).foregroundStyle(.secondary).textSelection(.enabled).padding(.top, 7)
+                heading("Devices")
+                VStack(spacing: 0) {
+                    if model.devices.isEmpty {
+                        VStack(spacing: 4) {
+                            Label {
+                                Text("No connected devices")
+                            } icon: {
+                                RunIcon.phoneDetail.foregroundStyle(.secondary)
+                            }.font(.system(size: 14, weight: .medium))
+                            Text("Open a Debug build on a paired iPhone or a simulator to send a report.")
+                                .foregroundStyle(.secondary)
+                        }
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, minHeight: 76)
+                    }
+                    ForEach(model.devices) { device in
+                        if model.devices.first?.id != device.id { Divider() }
+                        DeviceRowView(device: device)
+                    }
+                }.runGroup()
+                heading("Tailscale")
+                TailscaleRowView(row: model.tailscale, perform: model.perform).runGroup()
+                heading("Agents")
+                VStack(spacing: 0) {
+                    if model.agents.isEmpty {
+                        Text(model.checkedAgents ? "Redline found no installed agents." : "Checking installed agents…")
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, minHeight: 62)
+                    }
+                    ForEach(model.agents) { agent in
+                        if model.agents.first?.id != agent.id { Divider() }
+                        AgentRowView(agent: agent)
+                    }
+                }.runGroup()
+            }.runColumn()
+        }
+    }
+
+    private func heading(_ name: String) -> some View {
+        Text(name).font(.headline).accessibilityAddTraits(.isHeader).padding(.top, 26).padding(.bottom, 10)
+    }
+}
+
+struct ReportInbox: View {
+    let model: HubWindowModel
+
+    var body: some View {
+        if model.reports.isEmpty {
+            ContentUnavailableView {
+                Label("No reports yet", systemImage: "tray")
+            } description: {
+                Text("Send a report from a connected iPhone or simulator to see it here.")
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
             ScrollView {
-                content.onGeometryChange(for: CGFloat.self) { proxy in
-                    proxy.size.height
-                } action: { height in
-                    contentHeight = height
-                }
-            }
-            .frame(
-                height: min(
-                    max(contentHeight, 1),
-                    Self.largestContentHeight(screen: NSScreen.main?.visibleFrame.height)
-                )
-            )
-            Divider().overlay(Color.white.opacity(0.12))
-            footer
-        }
-        .frame(width: 400)
-        .background(Color.black)
-        .preferredColorScheme(.dark)
-        .onAppear { model.panelDidOpen() }
-        .onDisappear { model.panelDidClose() }
-    }
-
-    /// The tallest the devices, agents and reports get: 720 points, less on a screen too short for
-    /// that with the header, the footer and some room below.
-    nonisolated static func largestContentHeight(screen: CGFloat?) -> CGFloat {
-        guard let screen else { return 520 }
-        return max(min(720, screen - 160), 120)
-    }
-
-    private var content: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            section("Devices")
-            if model.devices.isEmpty {
-                Text("No paired iPhone or running simulator.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 12)
-            } else {
-                ForEach(model.devices) { DeviceRowView(device: $0) }
-            }
-            Divider().overlay(Color.white.opacity(0.12)).padding(.top, 4)
-            section("Tailscale")
-            TailscaleRowView(row: model.tailscale) { model.perform($0) }
-            Divider().overlay(Color.white.opacity(0.12)).padding(.top, 4)
-            // Shown once the agents installed are known, which never holds the panel up.
-            if !model.agents.isEmpty {
-                section("Agents")
-                ForEach(model.agents) { AgentRowView(agent: $0) }
-                Divider().overlay(Color.white.opacity(0.12)).padding(.top, 4)
-            }
-            section("Reports")
-            if model.reports.isEmpty {
-                Text("Reports sent from the phone show here.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 12)
-            } else {
-                ForEach(model.reports) { report in
-                    ReportRowView(report: report)
-                    Divider().overlay(Color.white.opacity(0.08)).padding(.leading, 84)
-                }
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    Text("Recent reports").font(.title.weight(.semibold))
+                    Text("Open a report to review its screenshots, notes and destination.")
+                        .foregroundStyle(.secondary).padding(.top, 7).padding(.bottom, 24)
+                    VStack(spacing: 0) {
+                        ForEach(model.reports) { report in
+                            if model.reports.first?.id != report.id { Divider() }
+                            ReportRowView(report: report)
+                        }
+                    }.runGroup()
+                }.runColumn()
             }
         }
-    }
-
-    /// The name marked up the way Redline marks an element on the phone, as in the app icon:
-    /// outlined in red, with a red dot on the corner.
-    private var header: some View {
-        HStack(spacing: 12) {
-            Text("Redline")
-                .font(.headline)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(Mark.red, lineWidth: 1.5))
-                .overlay(alignment: .topTrailing) {
-                    Circle()
-                        .fill(Mark.red)
-                        .frame(width: 9, height: 9)
-                        .overlay(Circle().stroke(Color.black, lineWidth: 2))
-                        .offset(x: 4, y: -4)
-                }
-            Text(model.reach)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            Spacer(minLength: 0)
-        }
-        .padding(16)
-    }
-
-    private func section(_ title: String) -> some View {
-        Text(title.uppercased())
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
-            .padding(.bottom, 6)
-    }
-
-    private var footer: some View {
-        HStack {
-            Button {
-                // Before the first report arrives the inbox doesn't exist yet.
-                do {
-                    try FileManager.default.createDirectory(at: model.inbox, withIntermediateDirectories: true)
-                } catch {
-                    printError("Couldn't create the inbox: \(error.localizedDescription)")
-                }
-                NSWorkspace.shared.open(model.inbox)
-            } label: {
-                footerLabel("Open inbox")
-            }
-            Spacer()
-            Button {
-                // The hub stops first, on a thread of its own: it waits for the reports being
-                // handed over to reach their chats, which can take minutes, and the panel shouldn't
-                // freeze meanwhile. Stopping again as the app ends returns at once.
-                let hub = HubAppContext.hub
-                Thread {
-                    hub?.stop()
-                    Task { @MainActor in NSApplication.shared.terminate(nil) }
-                }.start()
-            } label: {
-                footerLabel("Quit")
-            }
-        }
-        .buttonStyle(.plain)
-        .font(.callout)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 4)
-    }
-
-    /// A footer button's label, with a click target at least 28 points tall.
-    private func footerLabel(_ title: String) -> some View {
-        Text(title)
-            .frame(minHeight: 28)
-            .padding(.horizontal, 4)
-            .contentShape(Rectangle())
     }
 }
 
@@ -185,37 +101,27 @@ private struct TailscaleRowView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("Send from anywhere")
-                        .font(.callout.weight(.semibold))
+                        .font(.system(size: 14, weight: .medium))
                     Spacer(minLength: 0)
                     Text(row.state)
-                        .font(.caption)
+                        .font(.body)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
                 if let detail = row.detail {
                     Text(detail)
-                        .font(.caption)
+                        .font(.body)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let action = row.action, let title = row.actionTitle {
-                    Button {
-                        perform(action)
-                    } label: {
-                        Text(title)
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 28)
-                            .background(Color.white.opacity(0.12), in: Capsule())
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.top, 2)
+                    Button(title) { perform(action) }
+                        .runButton()
+                        .padding(.top, 2)
                 }
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 5)
+        .padding(.vertical, 15)
         .accessibilityElement(children: .contain)
     }
 }
@@ -233,18 +139,17 @@ private struct DeviceRowView: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(device.name)
-                    .font(.callout.weight(.semibold))
+                    .font(.system(size: 14, weight: .medium))
                     .opacity(device.isActive ? 1 : 0.5)
                 // Not dimmed: for a phone that can't take reports, this says why.
                 details
-                    .font(.caption)
+                    .font(.body)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
             Spacer()
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 6)
+        .padding(.vertical, 15)
         .accessibilityElement(children: .combine)
     }
 
@@ -275,23 +180,23 @@ private struct AgentRowView: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(agent.name)
-                        .font(.callout.weight(.semibold))
+                        .font(.system(size: 14, weight: .medium))
                     Spacer(minLength: 0)
                     Text(agent.state)
-                        .font(.caption)
+                        .font(.body)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
                 if let advice = agent.advice {
                     Text(advice)
-                        .font(.caption)
+                        .font(.body)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let command = agent.command {
                     HStack(spacing: 4) {
                         Text(verbatim: command)
-                            .font(.caption.monospaced())
+                            .font(.body.monospaced())
                             .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
                         Button {
@@ -300,7 +205,7 @@ private struct AgentRowView: View {
                             isCopied = true
                         } label: {
                             Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
-                                .font(.caption)
+                                .font(.body)
                                 .frame(width: 28, height: 28)
                                 .contentShape(Rectangle())
                         }
@@ -312,20 +217,19 @@ private struct AgentRowView: View {
                 }
                 if let need = agent.terminalFix, let title = agent.terminalFixTitle {
                     Button(title) { couldNotOpen = !ClaudeCLI.openInTerminal(need) }
-                        .controlSize(.small)
+                        .runButton()
                         .help("Run \(ClaudeCLI.command(for: need)) in Terminal")
                         .padding(.top, 2)
                     if couldNotOpen {
                         Text("Couldn't open Terminal. Copy the command and run it there.")
-                            .font(.caption)
+                            .font(.body)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 5)
+        .padding(.vertical, 15)
         // Its own elements, so VoiceOver reaches both the copy button and the Terminal button.
         .accessibilityElement(children: .contain)
         .onChange(of: agent.command) {
@@ -373,30 +277,30 @@ private struct ReportRowView: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 source
-                    .font(.caption)
+                    .font(.body)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 DestinationText(report: report)
-                    .font(.callout.weight(.semibold))
+                    .font(.system(size: 14, weight: .medium))
                     .lineLimit(1)
                 ForEach(report.notes.prefix(3), id: \.number) { note in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         NoteNumber(number: note.number)
                         Text(note.text)
-                            .font(.caption)
+                            .font(.body)
                             .lineLimit(2)
                     }
                 }
                 if report.notes.count > 3 {
                     Text("\(report.notes.count - 3) more")
-                        .font(.caption)
+                        .font(.body)
                         .foregroundStyle(.secondary)
                 }
             }
             Spacer(minLength: 0)
+            RunIcon.disclosure.foregroundStyle(.secondary).frame(height: 100)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.vertical, 16)
         .contentShape(Rectangle())
     }
 }
@@ -437,13 +341,16 @@ private struct Thumbnail: View {
             if let image {
                 Image(nsImage: image).resizable().scaledToFill()
             } else {
-                Color.white.opacity(0.08)
+                Color.primary.opacity(0.045)
             }
         }
         .frame(width: 56, height: 100)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.white.opacity(0.16), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(
+                Color.primary.opacity(0.12),
+                lineWidth: 1
+            )
         )
         .task(id: url) {
             image = nil

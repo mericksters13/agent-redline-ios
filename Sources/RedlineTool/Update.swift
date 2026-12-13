@@ -5,7 +5,7 @@ import Synchronization
 
 /// Updates Redline on this Mac to the latest release, the same way the installer does.
 ///
-/// `redline update` runs it in the foreground; the menu bar app runs `redline update` in the
+/// `redline update` runs it in the foreground; the Mac app runs `redline update` in the
 /// background (see `AutoUpdate`).
 enum Update {
     /// This build's version, which the MCP server reports and `redline update` compares with the
@@ -96,7 +96,7 @@ enum Update {
         )
         guard lock >= 0, flock(lock, LOCK_EX | LOCK_NB) == 0 else {
             print(
-                "Another Redline update is running. One the menu bar app started writes to \(paths.hub.appending(path: "update.log").path)."
+                "Another Redline update is running. One the Mac app started writes to \(paths.hub.appending(path: "update.log").path)."
             )
             return 1
         }
@@ -120,7 +120,7 @@ enum Update {
             print("Redline \(version) is up to date. The latest release is \(latest).")
             return 0
         }
-        if installed != version { print("The menu bar app is still Redline \(installed).") }
+        if installed != version { print("The Mac app is still Redline \(installed).") }
         print("Installing Redline \(latest).")
         guard let url = URL(string: "https://raw.githubusercontent.com/\(repository)/\(tag)/install.sh"),
             let script = download(url)
@@ -166,7 +166,7 @@ enum Update {
         return installer.terminationStatus
     }
 
-    /// The menu bar app's version, when it's installed and says one.
+    /// The Mac app's version, when it's installed and says one.
     static func installedAppVersion() -> String? {
         HubProcess.installedApp().flatMap { Bundle(url: $0)?.infoDictionary?["CFBundleShortVersionString"] as? String }
     }

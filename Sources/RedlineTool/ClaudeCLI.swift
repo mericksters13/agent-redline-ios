@@ -168,7 +168,7 @@ enum ClaudeCLI {
         case .install: return nil
         }
         func quoted(_ text: String) -> String { "'" + text.replacing("'", with: #"'\''"#) + "'" }
-        var lines = ["#!/bin/zsh", "# Opened by Redline's menu bar panel."]
+        var lines = ["#!/bin/zsh", "# Opened from Connections in Redline."]
         // Without one in the hub, a value the terminal's startup files export is cleared, so the
         // command signs in the same settings folder that delivery checks.
         lines.append(configFolder.map { "export CLAUDE_CONFIG_DIR=\(quoted($0))" } ?? "unset CLAUDE_CONFIG_DIR")

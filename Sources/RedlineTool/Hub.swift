@@ -42,6 +42,7 @@ final class Hub: @unchecked Sendable {
     private var listener: HubListener?
     private var doctor: DoctorConnection?
     private var handoff: Handoff?
+    private var runMonitor: RunMonitor?
     private var discovery: DispatchSourceTimer?
     /// The descriptor that holds the lock on `hub.pid` while the hub runs.
     private var pidLock: Int32 = -1
@@ -212,6 +213,7 @@ final class Hub: @unchecked Sendable {
         timer.setEventHandler { [weak self] in self?.discover(includingNewApps: true) }
         timer.resume()
         discovery = timer
+        runMonitor = RunMonitor(paths)
         // A new Wi-Fi network or address, or Tailscale connecting, means apps need the new address.
         network.pathUpdateHandler = { [weak self] _ in
             guard let self else { return }
@@ -238,6 +240,7 @@ final class Hub: @unchecked Sendable {
             guard !isStopped else { return }
             isStopped = true
             discovery?.cancel()
+            runMonitor?.stop()
             chatsWatchers.withLock { watchers in
                 for watcher in watchers ?? [] { watcher.cancel() }
                 watchers = nil

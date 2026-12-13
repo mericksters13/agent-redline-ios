@@ -2,7 +2,7 @@
 import AppKit
 import SwiftUI
 
-/// One window per report, opened from the panel.
+/// One window per report, opened from Reports.
 @MainActor
 enum ReportWindows {
     private struct OpenWindow {
@@ -17,8 +17,7 @@ enum ReportWindows {
     /// only refreshes a window that was open then; a second click waits for the same read.
     private static var loading: [URL: Bool] = [:]
 
-    /// Opens the report's window, or brings it forward, in front of the other apps: Redline is a
-    /// menu bar app, so it isn't active when the panel is clicked.
+    /// Opens the report or brings its existing window forward.
     ///
     /// An open window reads the report again, since it may have gone to a chat since it opened. The
     /// report's files are read off the main actor first. A window closed while it was being

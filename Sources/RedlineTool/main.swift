@@ -35,8 +35,8 @@ let usage = """
           need to run.
       redline update
           Installs the latest release of Redline when it is newer than this one, the same way the
-          installer does. Asks nothing and changes no settings that aren't Redline's. The menu bar
-          app runs it by itself once a day.
+          installer does. Asks nothing and changes no settings that aren't Redline's. The Mac app
+          runs it by itself once a day.
       redline remove
           Removes Redline's hooks from Codex and Claude Code settings, and Cursor's from an earlier
           setup, and the Claude Code permission rule for redline update. Other hooks and rules stay.
@@ -46,8 +46,9 @@ let usage = """
           Takes reports from phones and simulators for the open chats' apps and files them in the inbox.
           Chats start it when it isn't running.
       redline app [--app <bundle ID> ...]
-          The hub as a menu bar app, showing the active devices and the reports sent. Opening the
-          app bundle does the same.
+          Open the Redline desktop app to manage simulator runs, devices and reports.
+      redline sim help
+          Manage local simulators and agent runs.
       redline status
           Shows what the hub is doing and what's in the inbox.
 
@@ -90,8 +91,25 @@ struct ChatOptions {
 
 var arguments = Array(CommandLine.arguments.dropFirst())
 let paths = HubPaths.standard
-// Opened as an app bundle, it's the menu bar app.
-if arguments.isEmpty, Bundle.main.bundleURL.pathExtension == "app" { arguments = ["app"] }
+// Opened as an app bundle, it's the Mac app.
+if Bundle.main.bundleURL.pathExtension == "app", arguments.first?.hasPrefix("-") ?? true {
+    arguments.insert("app", at: 0)
+}
+
+if arguments.first == "sim" {
+    if arguments.count == 1 || arguments.dropFirst().first == "help" {
+        print(SimulatorCommand.help)
+        exit(0)
+    }
+    do {
+        let data = try SimulatorCommand.execute(Array(arguments.dropFirst()), store: RunStore(paths))
+        print(String(decoding: data, as: UTF8.self))
+        exit(0)
+    } catch {
+        printError(error.localizedDescription)
+        exit(1)
+    }
+}
 
 // Doctor runs before migration or startup and never changes agent settings.
 if arguments.first == "doctor" {
@@ -159,7 +177,7 @@ if let movedApps, !isHubCommand {
 
 switch arguments.first {
 case "app":
-    // The menu bar app is the hub: one process. It watches the apps given with --app. A hub
+    // The Mac app is the hub: one process. It watches the apps given with --app. A hub
     // already running steps aside, and the apps it was told to watch on the command line stay
     // watched. Launch Services may add arguments of its own, so ones it doesn't know are ignored.
     // What the app needs was checked first, so a hub that works is never stopped for one that can't
@@ -242,7 +260,7 @@ case "app":
     // Set before the hub starts, like the handler above, since connections read it.
     let updates = AutoUpdate(paths: paths) { hub.log($0) }
     hub.whenKitIsNewer = { updates.kitIsNewer($0) }
-    // Before the hub starts: once its status is written, the menu bar app opening next can ask
+    // Before the hub starts: once its status is written, the Mac app opening next can ask
     // it to stop, and a hub without these handlers would be ended without letting go of its
     // hand-overs. A stop asked for while the hub starts waits until it has started.
     stopOnSignals { hub.stop() }
@@ -252,11 +270,10 @@ case "app":
     HubAppContext.hub = hub
     updates.start()
     // Report notifications come from Redline; macOS asks the user once. They show while the
-    // panel is open too.
+    // dashboard is open too.
     UNUserNotificationCenter.current().delegate = ForegroundNotifications.shared
     UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
-    NSApplication.shared.setActivationPolicy(.accessory)
-    HubMenuBarApp.main()
+    DesktopApp(hub: hub, background: given.first == "--background").run()
 
 case "hub":
     let options = ChatOptions.parseOrExit(arguments.dropFirst())
@@ -266,7 +283,7 @@ case "hub":
     }
     guard let devicectl = hubDevicectl else { exit(1) }
     let hub = Hub(paths: paths, devicectl: devicectl, apps: unique(options.apps + (movedApps ?? [])))
-    // Before the hub starts, for the same reason as in the menu bar app.
+    // Before the hub starts, for the same reason as in the Mac app.
     stopOnSignals { hub.stop() }
     guard hub.start() else {
         print("A hub is already running\(HubProcess.running(paths).map { " (pid \($0))" } ?? "").")
@@ -449,7 +466,7 @@ func savedStatus(_ paths: HubPaths) -> HubStatus? {
     }
 }
 
-/// Says why the menu bar app can't start, then exits.
+/// Says why the Mac app can't start, then exits.
 ///
 /// Opened from Finder or by a chat, the app has no terminal to print to, so it shows the reason in
 /// an alert too.

@@ -274,13 +274,6 @@ struct HubWindowModelTests {
         withExtendedLifetime(hub) {}
     }
 
-    @Test func thePanelFitsOnShortScreens() {
-        #expect(HubPanel.largestContentHeight(screen: 1_400) == 720)
-        // On a short screen the header and footer stay on it.
-        #expect(HubPanel.largestContentHeight(screen: 640) == 480)
-        #expect(HubPanel.largestContentHeight(screen: nil) == 520)
-    }
-
     @Test func theHeaderSaysWhereAppsReachTheHubOnlyWhileItCan() {
         var status = HubStatus(
             pid: 1,

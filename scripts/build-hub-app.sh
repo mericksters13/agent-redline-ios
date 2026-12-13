@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Builds "Redline.app", the hub as a menu bar app, from this package and signs it for
+# Builds "Redline.app", the Mac desktop app, from this package and signs it for
 # local use. Installs it in ~/Applications unless a destination folder is given, and registers it
 # with Launch Services. A running copy, from any folder, is stopped to replace it and opened again.
 # With --no-start, only a copy in the destination is stopped, and the app is neither opened again
@@ -49,7 +49,6 @@ cat > "$staging/Contents/Info.plist" <<PLIST
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$version</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
-    <key>LSUIElement</key><true/>
     <key>NSLocalNetworkUsageDescription</key><string>Redline takes the reports your apps send from iPhones on this network, and notices when a paired iPhone wakes.</string>
     <key>NSBonjourServices</key><array><string>_remotepairing._tcp</string></array>
 </dict>
@@ -121,6 +120,6 @@ if $reopen; then
     /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app" || true
 fi
 if $running; then
-    if $reopen; then open -g "$app"; else echo "Stopped the running Redline to replace it; not opened again (--no-start)"; fi
+    if $reopen; then open -g "$app" --args app --background; else echo "Stopped the running Redline to replace it; not opened again (--no-start)"; fi
 fi
 echo "Built $app"

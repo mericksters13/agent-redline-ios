@@ -1,0 +1,119 @@
+#if os(macOS)
+import SwiftUI
+
+struct RunDashboard: View {
+    let model: RunModel
+    let connections: HubWindowModel
+
+    var body: some View {
+        Group {
+            if !model.checkedWelcome {
+                ProgressView("Opening Redline…").frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if model.showingSetup {
+                GuidedSetup(model: model)
+            } else {
+                dashboard
+            }
+        }
+        .frame(minWidth: 1040, minHeight: 600)
+        .tint(.primary)
+        .task { await model.startDashboard() }
+    }
+
+    private var dashboard: some View {
+        HStack(spacing: 0) {
+            RunSidebar(model: model).labeledContentStyle(RunValueStyle())
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    header
+                    Divider()
+                    if let error = model.error {
+                        HStack {
+                            Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+                                .textSelection(.enabled).lineLimit(3).help(error)
+                            Spacer()
+                            Button("Dismiss") { model.error = nil }
+                        }.padding()
+                        Divider()
+                    }
+                    Group {
+                        switch model.page {
+                        case .runs: RunList(model: model)
+                        case .simulators: RunSimulators(model: model)
+                        case .reports: ReportInbox(model: connections)
+                        case .connections: ConnectionsView(model: connections)
+                        case .workflow: RunWorkflow(model: model)
+                        case .limits, .cleanup: RunSettings(model: model).id(model.page)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .background(.primary.opacity(model.page == .runs ? 0 : 0.018))
+                    .disabled(model.busy)
+                }
+                if model.page == .runs, let run = model.selected {
+                    Divider()
+                    RunInspector(model: model, run: run)
+                        .labeledContentStyle(RunValueStyle())
+                        .id(run.id)
+                        .frame(width: 439)
+                        .disabled(model.busy)
+                }
+            }
+            .clipShape(.rect(cornerRadius: 12))
+            .runSurface(radius: 12)
+        }
+        .padding([.top, .bottom, .trailing], 8)
+        .frame(minWidth: 1040, minHeight: 600)
+        .background(.primary.opacity(0.04))
+        .background(.background)
+        .tint(.primary)
+        .ignoresSafeArea(.container, edges: .top)
+        .task(id: model.page) {
+            guard model.page == .connections || model.page == .reports else { return }
+            await connections.observe(checkConnections: model.page == .connections)
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 9) {
+            model.page.titleIcon.foregroundStyle(.secondary).accessibilityHidden(true)
+            Text(model.page.rawValue).font(.headline).accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 4)
+            if model.busy { ProgressView().controlSize(.small) }
+            if model.page == .reports {
+                Button(action: model.openInbox) {
+                    Label {
+                        Text("Open inbox")
+                    } icon: {
+                        RunIcon.folder
+                    }
+                }.runButton()
+                    .help("Show the inbox in Finder")
+            }
+            if model.page == .runs {
+                let used = model.ledger.simulatorCount
+                let limit = model.ledger.limits.parallel
+                HStack(spacing: 3) {
+                    ForEach(0..<limit, id: \.self) { slot in
+                        RoundedRectangle(cornerRadius: 2).fill(.primary.opacity(slot < used ? 0.8 : 0.16))
+                            .frame(width: 12, height: 5)
+                    }
+                }
+                .accessibilityHidden(true)
+                Text("\(used) of \(limit) in use").font(.subheadline).foregroundStyle(.secondary)
+                    .help("Each simulator uses one slot. Redline starts one build at a time.")
+                Button {
+                    model.page = .simulators
+                } label: {
+                    Label {
+                        Text("Simulators")
+                    } icon: {
+                        RunIcon.phoneSmall
+                    }
+                }.runButton()
+            }
+        }
+        .padding(.horizontal, 22).frame(minHeight: 56)
+    }
+}
+#endif

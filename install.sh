@@ -70,9 +70,9 @@ set_paths() {
 
 usage() {
     cat <<'USAGE'
-Installs Redline on this Mac: the redline command, the Redline menu bar app, the Codex hook and
+Installs Redline on this Mac: the redline command, the Redline Mac app, the Codex hook and
 Claude Code's MCP server. Running it again updates Redline, as redline update does with the latest
-release. The menu bar app also updates itself once a day.
+release. The Mac app also updates itself once a day.
 
 Usage:
   install.sh                install or update
@@ -660,7 +660,7 @@ remove_old_install() {
         status=$?
         if [ "$status" -eq 2 ]; then
             item "Needs you" "Earlier version (Agentic Debugging): it is still running, so $OLD_APP stays." \
-                "Quit it from its menu bar icon, then run the installer again."
+                "Quit Redline, then run the installer again."
         else
             if [ "$status" -eq 0 ]; then removed="stopped it"; fi
             if remove_old_file "$OLD_APP"; then removed="${removed:+$removed, }removed $OLD_APP"; fi
@@ -776,7 +776,7 @@ register_mcp() {
 }
 
 # Writes the login item's property list to $1. It starts Redline's own executable at login, which
-# opens in the background as a menu bar app, so System Settings > General > Login Items names it
+# opens in the background without opening the dashboard, so System Settings > General > Login Items names it
 # after Redline, not after open. The executable is signed with the app, which
 # AssociatedBundleIdentifiers needs to show the item as the app. launchd gives it the account's home
 # folder, so HOME is passed on: Redline keeps its data under the HOME the installer used. So is
@@ -793,6 +793,8 @@ write_launch_agent_plist() {
         plutil -insert AssociatedBundleIdentifiers -string "$LABEL" "$1" &&
         plutil -insert ProgramArguments -array "$1" &&
         plutil -insert ProgramArguments -string "$APP/Contents/MacOS/redline" -append "$1" &&
+        plutil -insert ProgramArguments -string "app" -append "$1" &&
+        plutil -insert ProgramArguments -string "--background" -append "$1" &&
         plutil -insert RunAtLoad -bool true "$1" &&
         plutil -insert EnvironmentVariables -dictionary "$1" &&
         plutil -insert EnvironmentVariables.HOME -string "$HOME" "$1" || return 1
@@ -849,7 +851,7 @@ start_redline() {
             return
         fi
         if ! $opened && { ! $loaded || [ "$try" -ge 4 ]; }; then
-            open -g "$APP" >>"$LOG" 2>&1
+            open -g "$APP" --args app --background >>"$LOG" 2>&1
             opened=true
         fi
         sleep 1
@@ -903,7 +905,8 @@ install() {
         summary="Redline is installed. $NEEDS_YOU $([ "$NEEDS_YOU" -eq 1 ] && echo "item needs" || echo "items need") you: see Needs you above."
     fi
     summary="$summary
-Next: add Redline to your iOS app. Add the package https://github.com/mericksters13/agent-redline-ios
+Next: open Redline from Applications for guided simulator setup.
+For in-app reports, add the package https://github.com/mericksters13/agent-redline-ios
 (product Redline) and .redline() on the root view; INSTALL.md and the README show how."
     finish "Redline install checklist" "$summary"
 }
@@ -1050,11 +1053,11 @@ uninstall() {
                 if [ -e "$APP" ]; then
                     left="${left:+$left and }a running Redline and $APP"
                     item "Needs you" "Redline is still running and didn't stop when asked, so $APP stays for now." \
-                        "Quit it from its menu bar icon, then run the same command again."
+                        "Quit Redline, then run the same command again."
                 else
                     left="${left:+$left and }a running Redline"
                     item "Needs you" "Redline is still running and didn't stop when asked." \
-                        "Quit it from its menu bar icon, then run the same command again."
+                        "Quit Redline, then run the same command again."
                 fi
                 ;;
         esac

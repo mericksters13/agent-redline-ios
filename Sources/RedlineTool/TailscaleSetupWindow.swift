@@ -135,9 +135,7 @@ final class TailscaleSetupModel {
     }
 }
 
-/// The one setup window, opened from the panel.
-///
-/// A window rather than the panel, which closes as soon as the person switches to an installer.
+/// Keeps the setup steps visible while the installer runs.
 @MainActor
 enum TailscaleSetupWindow {
     private static var window: NSWindow?
