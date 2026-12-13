@@ -7,38 +7,37 @@ struct RunList: View {
 
     var body: some View {
         let ledger = model.ledger
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                ForEach(0..<ledger.limits.parallel, id: \.self) { slot in
-                    RoundedRectangle(cornerRadius: 2).fill(.primary.opacity(slot < ledger.simulatorCount ? 1 : 0.16))
-                        .frame(width: 15, height: 6)
-                }
-                Text("\(ledger.simulatorCount) of \(ledger.limits.parallel) simulators in use")
-                Spacer()
-                Text("One build at a time").lineLimit(2)
-            }.foregroundStyle(.secondary)
-            Divider()
+        let selected = model.selected?.id
+        VStack(spacing: 0) {
             if ledger.runs.isEmpty {
                 ContentUnavailableView {
                     Label("No runs yet", systemImage: "square.stack.3d.up")
                 } description: {
-                    Text("Create a simulator, then start a run from your agent.")
+                    Text("Check your simulators, then start a run from your agent.")
                 } actions: {
-                    Button("Set up an agent") { model.page = .workflow }
+                    Button("Set up an agent") { model.page = .workflow }.runButton(primary: true)
                 }
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        section("Active", runs: ledger.runs.filter { $0.phase.holdsDevice && $0.phase != .isolated })
-                        section("Waiting", runs: ledger.runs.filter { $0.phase == .queued })
-                        section("Needs attention", runs: ledger.runs.filter { $0.phase == .isolated })
-                        // Refresh live rows when a request changes sections. Load older runs as they scroll into view.
-                        LazyVStack(alignment: .leading, spacing: 8) {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            section(
+                                "Active",
+                                ledger.runs.filter { $0.phase.holdsDevice && $0.phase != .isolated },
+                                selected
+                            )
+                            section("Waiting", ledger.runs.filter { $0.phase == .queued }, selected)
+                            section("Needs attention", ledger.runs.filter { $0.phase == .isolated }, selected)
                             section(
                                 "History",
-                                runs: ledger.runs.reversed().filter { !$0.phase.holdsDevice && $0.phase != .queued }
+                                ledger.runs.reversed().filter { !$0.phase.holdsDevice && $0.phase != .queued },
+                                selected
                             )
                         }
+                        .padding(.horizontal, 10).padding(.bottom, 16)
+                    }
+                    .onChange(of: selected, initial: true) { _, id in
+                        if let id { proxy.scrollTo(id) }
                     }
                 }
             }
@@ -46,55 +45,85 @@ struct RunList: View {
             Button {
                 model.page = .workflow
             } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "link")
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Only runs started through Redline").font(.headline)
-                        Text("Xcode and other tools can still use this Mac.").foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                }.contentShape(.rect)
+                HStack(spacing: 8) {
+                    RunIcon.terminalSmall.foregroundStyle(.secondary)
+                    Text("Only runs started through Redline appear here.").foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Text("Agent workflow").fontWeight(.medium).fixedSize()
+                    RunIcon.chevron.foregroundStyle(.secondary)
+                }.padding(.horizontal, 22).frame(minHeight: 56).contentShape(.rect)
             }.buttonStyle(.plain)
         }
     }
 
-    @ViewBuilder private func section(_ title: String, runs: [SimulatorRun]) -> some View {
+    @ViewBuilder
+    private func section(_ title: String, _ runs: [SimulatorRun], _ selected: UUID?) -> some View {
         if !runs.isEmpty {
-            Text(title).font(.title3.bold()).padding(.top, 12).padding(.leading, 8)
+            HStack(spacing: 8) {
+                Text(title).fontWeight(.semibold)
+                Text(String(runs.count)).font(.subheadline).foregroundStyle(.secondary)
+            }
+            .padding(.leading, 14).frame(height: 36).padding(.top, 10)
+            .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
             ForEach(runs) { run in
-                let selected = model.selected?.id == run.id
+                let active = selected == run.id
+                let color = run.phase.color(for: scheme)
                 Button {
-                    model.selection = run.id
+                    model.show(run)
                 } label: {
-                    HStack(spacing: 14) {
-                        Image(systemName: run.request.profile.icon).font(.title2)
-                            .frame(width: 44, height: 48).background(.background, in: .rect(cornerRadius: 12))
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(run.request.task).font(.title3.bold()).lineLimit(2)
-                            Text(run.request.profile.label)
-                            if let other = run.request.companion { Text(other.label) }
-                            Text("\(run.request.agent)  ·  \(run.request.scheme)").foregroundStyle(.secondary)
-                            if let reason = run.reason {
-                                Text(run.phase == .queued ? "Last check: \(reason)" : reason)
-                                    .font(.callout).foregroundStyle(.secondary)
-                            }
+                    HStack(spacing: 12) {
+                        run.phase.icon(small: false).foregroundStyle(color).frame(width: 20)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(run.request.task)
+                                .font(.system(size: 14, weight: active ? .semibold : .medium)).lineLimit(2)
+                            Text(run.request.agent + "   ·   " + run.request.deviceNames)
+                                .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                         }
-                        Spacer()
-                        Text(run.phase.rawValue.capitalized)
-                            .foregroundStyle(run.phase.color(for: scheme)).font(.callout.weight(.medium))
+                        Spacer(minLength: 0)
+                        Text(run.phase.rawValue.capitalized).font(.subheadline.weight(.medium))
+                            .foregroundStyle(color).fixedSize()
                     }
-                    .padding(15).background(.primary.opacity(selected ? 0.065 : 0), in: .rect(cornerRadius: 15))
+                    .padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 65)
+                    .background(.primary.opacity(active ? 0.06 : 0), in: .rect(cornerRadius: 8))
                     .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? .isSelected : [])
+                .buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+                .help(run.reason ?? run.request.task)
             }
         }
     }
 }
 
+extension RunRequest {
+    var deviceNames: String { profiles.map(\.modelName).joined(separator: " + ") }
+}
+
+extension SimulatorProfile {
+    var modelName: String { type.replacingOccurrences(of: "-", with: " ") }
+    var systemName: String {
+        let family = isWatch ? "watchOS" : type.hasPrefix("iPad") ? "iPadOS" : "iOS"
+        return family + " " + runtime.split(separator: "-").dropFirst().joined(separator: ".")
+    }
+
+    @MainActor func icon(small: Bool) -> Image {
+        if isWatch { return small ? RunIcon.watchSmall : RunIcon.deviceWatch }
+        if type.hasPrefix("iPad") { return small ? RunIcon.padDetail : RunIcon.devicePad }
+        if type == "iPhone-Duo" { return Image(systemName: "rectangle.split.2x1") }
+        return small ? RunIcon.phoneSmall : RunIcon.devicePhone
+    }
+}
+
 extension SimulatorRun.Phase {
+    @MainActor func icon(small: Bool) -> Image {
+        switch self {
+        case .running, .building: small ? RunIcon.runningSmall : RunIcon.activity
+        case .queued: small ? RunIcon.clockSmall : RunIcon.clock
+        case .isolated, .failed: small ? RunIcon.alertSmall : RunIcon.alert
+        case .finished: small ? RunIcon.finishedSmall : RunIcon.finished
+        case .resetting: RunIcon.refresh
+        case .cancelled: Image(systemName: "xmark.circle")
+        }
+    }
     func color(for scheme: ColorScheme) -> Color {
         switch self {
         case .queued, .resetting: scheme == .dark ? .orange : Color(red: 0.60, green: 0.30, blue: 0)

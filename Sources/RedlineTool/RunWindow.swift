@@ -18,7 +18,11 @@ enum RunWindow {
         let window = NSWindow(contentViewController: controller)
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         window.title = "Redline"
-        window.setContentSize(NSSize(width: 1180, height: 730))
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.styleMask.insert(.fullSizeContentView)
+        window.isMovableByWindowBackground = true
+        window.setContentSize(NSSize(width: 1280, height: 800))
         window.isReleasedWhenClosed = false
         window.center()
         observer = NotificationCenter.default.addObserver(
@@ -47,13 +51,22 @@ final class RunModel {
         case limits = "Limits"
         case cleanup = "Cleanup"
         var id: String { rawValue }
-        var icon: String {
+        @MainActor var icon: Image {
             switch self {
-            case .runs: "square.stack.3d.up"
-            case .simulators: "iphone"
-            case .workflow: "link"
-            case .limits: "cpu"
-            case .cleanup: "internaldrive"
+            case .runs: RunIcon.layers
+            case .simulators: RunIcon.phone
+            case .workflow: RunIcon.terminal
+            case .limits: RunIcon.sliders
+            case .cleanup: RunIcon.disk
+            }
+        }
+        @MainActor var titleIcon: Image {
+            switch self {
+            case .runs: RunIcon.layersTitle
+            case .simulators: RunIcon.phoneTitle
+            case .workflow: RunIcon.terminalTitle
+            case .limits: RunIcon.limitsTitle
+            case .cleanup: RunIcon.diskTitle
             }
         }
     }
@@ -63,6 +76,7 @@ final class RunModel {
     var page = Page.runs
     var selection: UUID?
     var profiles: [SimulatorProfile] = []
+    var checkingCatalog = false
     var profile: SimulatorProfile?
     private var previousTicks = RunStore.ticks()
     var cpu: Int?
@@ -71,7 +85,18 @@ final class RunModel {
     var error: String?
     var memoryWarning = false
     var selected: SimulatorRun? {
-        ledger.runs.first { $0.id == selection } ?? ledger.runs.first { $0.phase.holdsDevice } ?? ledger.runs.last
+        if let selection, let selected = ledger.runs.first(where: { $0.id == selection }) { return selected }
+        return ledger.runs.first { $0.phase.holdsDevice && $0.phase != .isolated }
+            ?? ledger.runs.first { $0.phase == .isolated }
+            ?? ledger.runs.first { $0.phase == .queued }
+            ?? ledger.runs.last
+    }
+
+    var belowMinimum: Bool { free.map { $0 < ledger.limits.minimumGB } ?? false }
+
+    func show(_ run: SimulatorRun) {
+        selection = run.id
+        page = .runs
     }
 
     init(store: RunStore) { self.store = store }
@@ -99,10 +124,17 @@ final class RunModel {
     }
 
     func catalog() async {
+        guard !checkingCatalog else { return }
+        checkingCatalog = true
+        defer { checkingCatalog = false }
         do {
             profiles = try await Self.installed(store)
-            if profile == nil { profile = profiles.first }
-        } catch { self.error = error.localizedDescription }
+            if !profiles.contains(where: { $0 == profile }) { profile = profiles.first }
+        } catch {
+            profiles = []
+            profile = nil
+            self.error = error.localizedDescription
+        }
     }
 
     @concurrent private static func installed(_ store: RunStore) async throws -> [SimulatorProfile] {

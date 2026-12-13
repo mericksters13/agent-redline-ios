@@ -6,8 +6,13 @@ The agent still runs its own tools. A project can still download its package dep
 
 ## Connect an agent
 
-1. Open **Simulators**. Create a dedicated simulator for each slot you need.
-   Redline never adopts an existing simulator. Use these devices only through Redline.
+Open **Agent workflow**. **Use an agent** lets you copy a prompt for a project chat.
+Copying the prompt does not edit project files, install hooks or enforce use of the queue.
+**Set up manually** includes a command reference.
+
+1. Open **Simulators** and check the devices Redline already manages. Choose **Create simulator**
+   only when you need a missing model, runtime or extra slot. The sheet shows how many matching
+   devices Redline already tracks. Redline never adopts personal simulators.
 2. Give each agent a session name and each job a unique request ID.
    Run the command in the checkout that contains the project.
 3. Read the JSON response. Work on the returned device only when the phase is `running`.
@@ -129,6 +134,11 @@ A successful foreground exchange does not test offline delivery. Apple documents
 require physical devices for testing. Redline never resets a physical device.
 
 ## What the Mac controls
+
+The sidebar shows active runs, CPU use, free space and the saved disk minimum. **Runs** separates
+active requests, waiting requests, devices that need attention and history. Select a run to inspect
+its devices. Select a device in **Simulators** to open the run that holds it. **Reports** opens
+the inbox in Finder.
 
 - **Limits** allows one to four active simulators and one build at a time. The defaults are
   two simulators, 20 GB of free disk space and an 85% CPU threshold. Redline samples CPU use for one

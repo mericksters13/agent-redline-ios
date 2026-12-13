@@ -7,56 +7,37 @@ struct RunSettings: View {
     @State private var remove: SimulatorRun?
 
     var body: some View {
-        Form {
-            if model.page == .limits {
-                Section("Start new runs") {
-                    Stepper("Simulator limit: \(limits.parallel)", value: $limits.parallel, in: 1...4)
-                    Stepper("Minimum free space: \(limits.minimumGB) GB", value: $limits.minimumGB, in: 1...1000)
-                    Stepper("Pause at \(limits.cpuPercent)% CPU use", value: $limits.cpuPercent, in: 10...100, step: 5)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Text(model.page == .limits ? "Limits for new runs" : "Automatic cleanup")
+                        .font(.title.weight(.semibold))
+                    Spacer()
+                    Button("Save settings") { model.update(limits) }
+                        .runButton(primary: true).disabled(limits == model.ledger.limits)
                 }
                 Text(
-                    "An iPhone and Watch use two slots. Redline samples CPU use for one second before starting. The Mac app also listens for memory warnings. Active runs continue."
-                ).foregroundStyle(.secondary)
-            } else {
-                Section("Automatic cleanup") {
-                    Toggle("Remove this run’s build after a successful reset", isOn: $limits.cleanReleased)
-                    Toggle(
-                        "Remove oldest eligible builds below \(limits.minimumGB) GB free",
-                        isOn: $limits.cleanLowDisk
-                    )
-                    Toggle("Remove registered temporary files when the session ends", isOn: $limits.cleanScratch)
-                }
-                Text(
-                    "Every finished run resets its simulator. Cleanup leaves worktrees, shared folders, pinned builds and saved reports alone."
-                ).foregroundStyle(.secondary)
-            }
-            Button("Save settings") { model.update(limits) }.disabled(limits == model.ledger.limits)
-            if model.page == .cleanup {
-                Section("Retained builds") {
-                    let builds = model.ledger.runs.filter { $0.released != nil && !$0.removedBuild }
-                    if builds.isEmpty { Text("No retained builds.").foregroundStyle(.secondary) }
-                    ForEach(builds) { run in
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text(run.request.task).font(.headline)
-                                Text(run.request.profile.label).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            if run.keepBuild {
-                                Text("Pinned")
-                            } else if run.build == nil {
-                                Text("Needs review")
-                            } else {
-                                Button("Remove…") { remove = run }
-                            }
+                    model.page == .limits
+                        ? "Redline checks this Mac before starting a run. Active runs continue."
+                        : "Every finished run resets its simulators. These options control files on your Mac."
+                )
+                .foregroundStyle(.secondary).padding(.top, 7).padding(.bottom, 26)
+                if model.belowMinimum, let free = model.free {
+                    HStack {
+                        RunIcon.warning.foregroundStyle(.orange)
+                        RunDetail(
+                            "Low disk space",
+                            "\(free) GB free is below your \(model.ledger.limits.minimumGB) GB minimum. Active runs can finish."
+                        )
+                        if model.page == .limits {
+                            Button("Review cleanup") { model.page = .cleanup }.runButton()
                         }
-                    }
+                    }.runGroup().padding(.bottom, 20)
                 }
-            }
+                if model.page == .limits { thresholds } else { cleanup }
+            }.runColumn()
         }
-        .formStyle(.grouped)
-        .onAppear { limits = model.ledger.limits }
-        .onChange(of: model.ledger.limits) { _, new in limits = new }
+        .onChange(of: model.ledger.limits, initial: true) { _, new in limits = new }
         .alert(
             "Remove this build?",
             isPresented: Binding(get: { remove != nil }, set: { if !$0 { remove = nil } }),
@@ -68,6 +49,135 @@ struct RunSettings: View {
             Button("Cancel", role: .cancel) {}
         } message: { run in
             Text("Remove only the build for \(run.request.task). This cannot be undone.")
+        }
+    }
+
+    private var thresholds: some View {
+        Group {
+            Text("Before a run starts").font(.headline).padding(.bottom, 10)
+            VStack(spacing: 0) {
+                limit(
+                    "Simulator limit",
+                    "An iPhone and a Watch use two slots.",
+                    RunIcon.phoneDetail,
+                    $limits.parallel,
+                    1...4
+                )
+                Divider()
+                limit(
+                    "Minimum free space",
+                    "Wait when free space falls below this amount.",
+                    RunIcon.diskDetail,
+                    $limits.minimumGB,
+                    1...1000,
+                    suffix: " GB"
+                )
+                Divider()
+                limit(
+                    "CPU limit",
+                    "Check CPU use for one second before starting.",
+                    RunIcon.cpu,
+                    $limits.cpuPercent,
+                    10...100,
+                    suffix: "%",
+                    step: 5
+                )
+            }.runGroup()
+            Text("Redline starts one build at a time. It also waits when macOS reports memory pressure.")
+                .foregroundStyle(.secondary).padding(.top, 16)
+            Text("Disk space").font(.headline).padding(.top, 28).padding(.bottom, 10)
+            Button {
+                model.page = .cleanup
+            } label: {
+                HStack(spacing: 14) {
+                    RunIcon.diskDetail
+                    RunDetail(
+                        model.free.map { "\($0) GB free" } ?? "Free space unknown",
+                        "Review automatic cleanup and retained builds."
+                    )
+                    Text("Cleanup")
+                    RunIcon.disclosure
+                }.contentShape(.rect)
+            }.buttonStyle(.plain).runGroup()
+        }
+    }
+
+    private func limit(
+        _ title: String,
+        _ description: String,
+        _ icon: Image,
+        _ value: Binding<Int>,
+        _ range: ClosedRange<Int>,
+        suffix: String = "",
+        step: Int = 1
+    ) -> some View {
+        HStack(spacing: 12) {
+            icon.foregroundStyle(.secondary)
+            RunDetail(title, description)
+            Text("\(value.wrappedValue)\(suffix)").monospacedDigit()
+                .frame(width: 89, height: 30).runSurface(radius: 6)
+            Stepper(title, value: value, in: range, step: step).labelsHidden()
+                .accessibilityValue("\(value.wrappedValue)\(suffix)")
+        }
+    }
+
+    private var cleanup: some View {
+        Group {
+            VStack(spacing: 0) {
+                Toggle(isOn: $limits.cleanReleased) {
+                    RunDetail("After a successful reset", "Remove only the build for that run.")
+                }
+                Divider()
+                Toggle(isOn: $limits.cleanLowDisk) {
+                    RunDetail(
+                        "Below \(limits.minimumGB) GB free",
+                        "Remove the oldest eligible builds first. If space stays low, new runs wait."
+                    )
+                }
+                Divider()
+                Toggle(isOn: $limits.cleanScratch) {
+                    RunDetail("When a session ends", "Remove only unchanged temporary files the agent registered.")
+                }
+            }.toggleStyle(.switch).runGroup()
+            Text("Redline leaves worktrees, shared caches, pinned builds and saved reports alone.")
+                .foregroundStyle(.secondary).padding(.top, 15)
+            HStack {
+                Text("Retained builds").font(.headline)
+                Spacer()
+                if let free = model.free { Text("\(free) GB free").foregroundStyle(.secondary) }
+                Button {
+                    model.page = .limits
+                } label: {
+                    HStack {
+                        Text("Limits")
+                        RunIcon.chevron
+                    }
+                }.buttonStyle(.plain)
+            }.padding(.top, 26).padding(.bottom, 12)
+            let builds = model.ledger.runs.filter { $0.released != nil && !$0.removedBuild }
+            LazyVStack(alignment: .leading, spacing: 0) {
+                if builds.isEmpty {
+                    Text("No retained builds.").foregroundStyle(.secondary).frame(minHeight: 60)
+                }
+                ForEach(builds) { run in
+                    if run.id != builds.first?.id { Divider() }
+                    HStack(spacing: 14) {
+                        run.request.profile.icon(small: true)
+                        RunDetail(run.request.task, run.request.scheme + "   ·   " + run.request.deviceNames)
+                        if run.keepBuild {
+                            Label {
+                                Text("Pinned")
+                            } icon: {
+                                RunIcon.archive
+                            }
+                        } else if run.build == nil {
+                            Text("Needs review")
+                        } else {
+                            Button("Remove…") { remove = run }.runButton()
+                        }
+                    }
+                }
+            }.runGroup()
         }
     }
 }

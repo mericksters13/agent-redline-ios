@@ -26,7 +26,8 @@ let package = Package(
         ),
         // The Mac side: takes reports off paired phones and simulators for agent chats. It runs
         // on the Mac only and never ships in an app, so it isn't limited to debug builds.
-        .executableTarget(name: "RedlineTool"),
+        // The Mac executable ships on its own as well as in the app bundle.
+        .executableTarget(name: "RedlineTool", resources: [.embedInCode("DashboardIcons")]),
         // Depends on the kit too, so tests check that the Mac reads exactly what the kit writes:
         // the messages between them and report.json.
         .testTarget(

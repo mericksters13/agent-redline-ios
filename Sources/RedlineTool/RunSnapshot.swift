@@ -15,28 +15,39 @@ struct RunSnapshot: View {
 
     var body: some View {
         let profile = member == run.device ? run.request.profile : run.request.companion
-        VStack(spacing: 12) {
-            if let profile, run.request.companion != nil {
-                Text(profile.label).font(.callout.weight(.medium)).multilineTextAlignment(.center)
-                    .lineLimit(2, reservesSpace: true)
-            }
+        let height: CGFloat = run.deviceIDs.count == 2 ? 210 : 267
+        VStack(spacing: 8) {
             Group {
                 if let image {
                     Image(nsImage: image).resizable().scaledToFit()
+                        .frame(maxHeight: profile?.isWatch == true ? 140 : height)
                         .clipShape(.rect(cornerRadius: 14))
                         .accessibilityLabel(profile?.label ?? "Simulator snapshot")
                 } else if let problem {
-                    Text(problem).foregroundStyle(.secondary)
+                    Text(problem).foregroundStyle(.secondary).lineLimit(6).help(problem)
                 } else {
                     ProgressView().controlSize(.small)
                 }
             }
-            .frame(maxWidth: .infinity).frame(height: 305)
-            Button("Refresh snapshot", systemImage: "arrow.clockwise") { Task { await snapshot() } }
-                .disabled(loading).help("Refresh \(profile?.label ?? "simulator")")
+            .frame(maxWidth: .infinity).frame(height: height)
+            VStack(spacing: 1) {
+                Button {
+                    Task { await snapshot() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(profile?.modelName ?? "Simulator").font(.subheadline.weight(.medium))
+                        if loading { ProgressView().controlSize(.mini) } else { RunIcon.refresh }
+                    }.frame(minHeight: 22).contentShape(.rect)
+                }
+                .buttonStyle(.plain).disabled(loading)
+                .accessibilityLabel("Refresh \(profile?.label ?? "simulator") snapshot")
+                .help("Refresh \(profile?.label ?? "simulator") snapshot")
+                if let profile { Text(profile.systemName).font(.caption).foregroundStyle(.secondary) }
+            }
         }
+        .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
-        .task { await snapshot() }
+        .task(id: member) { await snapshot() }
     }
 
     private func snapshot() async {
