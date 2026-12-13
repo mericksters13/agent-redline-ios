@@ -185,6 +185,22 @@ struct RunStoreTests {
         #expect(throws: RunProblem.self) { try store.removeBuild(first.id, trigger: .manual) }
     }
 
+    @Test func manualCleanupRejectsNestedEditsEvenWhenTheRootIsUnchanged() throws {
+        let run = try running()
+        let root = store.build(run.id)
+        let nested = root.appending(path: "Products")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: false)
+        let file = nested.appending(path: "result")
+        try Data([1]).write(to: file)
+        _ = try store.release(run.id, phase: .running) { _, _ in }
+        let original = try FileStamp(root)
+        try Data([2, 3]).write(to: file, options: .atomic)
+        #expect(try FileStamp(root) == original)
+        #expect(throws: RunProblem.self) { try store.removeBuild(run.id, trigger: .manual) }
+        #expect(try Data(contentsOf: file) == Data([2, 3]))
+        #expect(try !store.read().runs[0].removedBuild)
+    }
+
     @Test func endOnlyRemovesExplicitUnchangedFilesAfterTheLastRun() throws {
         let first = try running()
         let second = try running("two")
@@ -223,6 +239,33 @@ struct RunStoreTests {
             at: draft.appending(path: "unsafe"),
             withDestinationURL: temporary.url
         )
+        #expect(throws: RunProblem.self) { try store.saveReports(from: temporary.url, run: run.id) }
+    }
+
+    @Test func archiveIncludesStandaloneDraftsFromBothLayouts() throws {
+        let run = try running()
+        let app = temporary.url.appending(path: "Containers/Data/Application/App")
+        let files = FileManager.default
+        for kit in [HubMessage.kitFolder, HubMessage.earlierKitFolder] {
+            let draft = app.appending(path: kit + "/draft")
+            try files.createDirectory(at: draft, withIntermediateDirectories: true)
+            try Data(kit.utf8).write(to: draft.appending(path: "annotations.json"))
+            try Data([17, 24]).write(to: draft.appending(path: "screen.png"))
+        }
+        let count = try store.saveReports(from: temporary.url, run: run.id)
+        #expect(count == 2)
+        let archive = store.reports(run.id)
+        let paths = try files.subpathsOfDirectory(atPath: archive.path)
+        let notes = try paths.filter { $0.hasSuffix("/annotations.json") }.map {
+            try String(contentsOf: archive.appending(path: $0), encoding: .utf8)
+        }
+        #expect(Set(notes) == [HubMessage.kitFolder, HubMessage.earlierKitFolder])
+        let images = try paths.filter { $0.hasSuffix("/screen.png") }.map {
+            try Data(contentsOf: archive.appending(path: $0))
+        }
+        #expect(images == [Data([17, 24]), Data([17, 24])])
+        let unsafe = app.appending(path: HubMessage.earlierKitFolder + "/draft/link")
+        try files.createSymbolicLink(at: unsafe, withDestinationURL: temporary.url)
         #expect(throws: RunProblem.self) { try store.saveReports(from: temporary.url, run: run.id) }
     }
 

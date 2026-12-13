@@ -121,17 +121,11 @@ extension RunStore {
     ///
     /// Recheck ownership, settings and the pin under the queue lock.
     func removeBuild(_ id: UUID, trigger: Cleanup) throws {
-        let snapshot = try read()
-        let run = snapshot.runs[try snapshot.index(id)]
-        guard let stamp = run.build, !run.removedBuild, !run.keepBuild, run.released != nil
-        else { throw RunProblem("This build is protected.") }
-        try checkFolder(id)
-        guard try FileStamp.output(build(id)) == stamp else {
-            throw RunProblem("The build changed. Review it in Finder.")
-        }
         try change { ledger in
             let i = try ledger.index(id)
-            guard ledger.runs[i] == run else { throw RunProblem("The run changed.") }
+            let run = ledger.runs[i]
+            guard let stamp = run.build, !run.removedBuild, !run.keepBuild, run.released != nil
+            else { throw RunProblem("This build is protected.") }
             switch trigger {
             case .release: guard ledger.limits.cleanReleased else { return }
             case .lowDisk:
@@ -139,9 +133,10 @@ extension RunStore {
             case .manual: break
             }
             try checkFolder(id)
-            var identity = stamp
-            identity.tree = nil
-            guard try FileStamp(build(id)) == identity else { throw RunProblem("The build moved.") }
+            // An edit below the root can leave its timestamp unchanged while we wait for the lock.
+            guard try FileStamp.output(build(id)) == stamp else {
+                throw RunProblem("The build changed. Review it in Finder.")
+            }
             try FileManager.default.removeItem(at: build(id))
             ledger.runs[i].removedBuild = true
         }

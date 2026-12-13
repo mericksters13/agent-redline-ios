@@ -156,6 +156,37 @@ struct PairedRunTests {
         #expect(try store.read().reservation(second.id, phase: .building).count == 2)
     }
 
+    @Test func failedFinalWriteAllowsRecoveryWhileTheHubIsStillRunning() throws {
+        let first = try store.change { ledger in
+            ledger.devices = [owned(phone), owned(watch)]
+            let run = try ledger.claim(job("first"), pressure: nil)
+            ledger.runs[0].phase = .running
+            return run
+        }
+        try store.prepare(first.id)
+        let files = FileManager.default
+        let path = store.root.path(percentEncoded: false)
+        // Make only the final atomic write fail. Keep the existing lock and ledger readable.
+        defer { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path) }
+        #expect(throws: (any Error).self) {
+            try store.release(first.id, phase: .running) { _, _ in
+                #expect(try store.read().runs[0].phase == .resetting)
+                try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: path)
+            }
+        }
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path)
+        let held = try store.read()
+        #expect(held.runs[0].phase == .isolated)
+        #expect(held.runs[0].keepBuild)
+        for id in first.deviceIDs { #expect(held.occupant(id)?.id == first.id) }
+        let recovered = try store.release(first.id, phase: .isolated) { members, _ in
+            #expect(members.map(\.id) == first.deviceIDs)
+        }
+        #expect(recovered.phase == .finished)
+        #expect(!files.fileExists(atPath: store.resetLock(first.id)))
+        #expect(try store.read().simulatorCount == 0)
+    }
+
     @Test func rejectExternalOrAmbiguousPairs() throws {
         let members = [owned(phone), owned(watch)]
         let id = UUID()

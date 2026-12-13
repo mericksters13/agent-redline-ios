@@ -1,4 +1,5 @@
 #if os(macOS)
+import Darwin
 import Foundation
 
 extension RunStore {
@@ -104,9 +105,18 @@ extension RunStore {
         failed: String? = nil,
         reset: ([ManagedSimulator], UUID) throws -> Void
     ) throws -> SimulatorRun {
+        // Hold a separate lock until the final ledger write succeeds. If that write fails,
+        // leave the unlocked file so another client can detect the interruption and offer retry.
+        let path = resetLock(id)
+        var descriptor: Int32 = -1
+        defer { if descriptor >= 0 { close(descriptor) } }
         let devices = try change { ledger in
             let i = try ledger.index(id)
             let owned = try ledger.reservation(id, phase: phase)
+            descriptor = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0o600)
+            guard descriptor >= 0, flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
+                throw RunProblem("Cannot lock the simulator reset.")
+            }
             ledger.runs[i].phase = .resetting
             ledger.runs[i].worker = getpid()
             ledger.runs[i].reason = nil
@@ -139,6 +149,7 @@ extension RunStore {
             ledger.runs[i].build = stamp
             return ledger.limits.cleanReleased && !ledger.runs[i].keepBuild && stamp != nil
         }
+        unlink(path)
         if shouldRemove { try? removeBuild(id, trigger: .release) }
         let ledger = try read()
         return ledger.runs[try ledger.index(id)]

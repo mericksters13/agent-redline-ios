@@ -194,9 +194,11 @@ extension RunStore {
         guard try directory(containers), try directory(containers.appending(path: "Data")),
             try directory(applications)
         else { return 0 }
+        // Unsent annotations live beside reports. Keep them out of the hub's delivery scan.
+        let folders = ReportFolder.paths + [HubMessage.kitFolder + "/draft", HubMessage.earlierKitFolder + "/draft"]
         for app in try manager.contentsOfDirectory(at: applications, includingPropertiesForKeys: nil) {
             guard try directory(app) else { continue }
-            paths: for (index, folder) in ReportFolder.paths.enumerated() {
+            paths: for (index, folder) in folders.enumerated() {
                 var source = app
                 for component in folder.split(separator: "/") {
                     source = source.appending(component: String(component))
@@ -212,9 +214,11 @@ extension RunStore {
                     try manager.createDirectory(at: archive, withIntermediateDirectories: false)
                 }
                 let prefix = device?.uuidString ?? "device"
-                let target = archive.appending(component: "\(prefix)-\(app.lastPathComponent)-\(index)")
+                let suffix = "\(index)-\(source.lastPathComponent)"
+                let target = archive.appending(component: "\(prefix)-\(app.lastPathComponent)-\(suffix)")
                 try manager.copyItem(at: source, to: target)
-                saved += try manager.contentsOfDirectory(atPath: target.path(percentEncoded: false)).count
+                let count = try manager.contentsOfDirectory(atPath: target.path(percentEncoded: false)).count
+                saved += source.lastPathComponent == "draft" ? min(1, count) : count
             }
         }
         return saved

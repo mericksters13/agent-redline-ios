@@ -100,8 +100,8 @@ redline sim snapshot "$RUN_ID" companion
 ```
 
 Finish the whole run with its single run UUID. Redline shuts both simulators down and copies
-their report folders before unpairing or erasing either one. If backup or reset fails twice,
-both stay isolated, even if one erase succeeded. Inspect the error, resolve it and retry the
+their reports and unsent drafts before unpairing or erasing either one. If backup or reset
+fails twice, both stay isolated, even if one erase succeeded. Inspect the error, resolve it and retry the
 reset. A retry can leave another copy of a previously saved report. The shared build becomes
 eligible for removal only after both resets succeed.
 
@@ -143,7 +143,9 @@ require physical devices for testing. Redline never resets a physical device.
   Otherwise it waits. Redline never creates extra devices automatically.
 - Redline records the simulator identifier, generated name, model, runtime and last use reported by Xcode.
   A missing or changed device cannot start a run. A worker that disappears during build or reset
-  leaves the device isolated and its build pinned. A disappeared agent with a running app still
+  leaves the device isolated and its build pinned. If the Mac cannot save the final reset status,
+  free disk space and open **Runs** again. Check the reservation before retrying the reset.
+  A disappeared agent with a running app still
   holds its reservation. Check it before you finish it. No inactivity timer erases a device.
 
 ## Optional cleanup

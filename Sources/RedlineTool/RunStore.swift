@@ -209,6 +209,21 @@ struct RunStore: Sendable {
     func scratch(_ id: UUID) -> URL { folder(id).appending(path: "Scratch", directoryHint: .isDirectory) }
     func reports(_ id: UUID) -> URL { folder(id).appending(path: "Reports", directoryHint: .isDirectory) }
 
+    func resetLock(_ id: UUID) -> String {
+        root.appending(component: "\(id.uuidString).reset.lock").path(percentEncoded: false)
+    }
+
+    /// A hub process can outlive a failed reset.
+    ///
+    /// Only an unlocked file proves that the
+    /// operation has ended. Older workers have no file, so keep checking their process.
+    private func resetStopped(_ id: UUID) -> Bool {
+        let descriptor = open(resetLock(id), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        guard descriptor >= 0 else { return false }
+        defer { close(descriptor) }
+        return flock(descriptor, LOCK_SH | LOCK_NB) == 0
+    }
+
     func read() throws -> RunLedger { try change { $0 } }
 
     func change<T>(_ edit: (inout RunLedger) throws -> T) throws -> T {
@@ -234,14 +249,14 @@ struct RunStore: Sendable {
         // for explicit review. A reused PID errs on the side of keeping the reservation.
         for i in ledger.runs.indices {
             let run = ledger.runs[i]
-            guard run.phase == .building || run.phase == .resetting, let pid = run.worker,
-                pid > 0, kill(pid, 0) != 0, errno == ESRCH
-            else { continue }
+            guard run.phase == .building || run.phase == .resetting, let pid = run.worker, pid > 0 else { continue }
+            let exited = kill(pid, 0) != 0 && errno == ESRCH
+            guard exited || (run.phase == .resetting && resetStopped(run.id)) else { continue }
             ledger.runs[i].phase = .isolated
             ledger.runs[i].worker = nil
             ledger.runs[i].keepBuild = true
-            ledger.runs[i].buildError = "The worker stopped unexpectedly."
-            ledger.runs[i].reason = "Check that Xcode stopped before retrying the reset."
+            if run.phase == .building { ledger.runs[i].buildError = "The worker stopped unexpectedly." }
+            ledger.runs[i].reason = "The worker stopped. Check that Xcode stopped before retrying the reset."
         }
         let result = try edit(&ledger)
         if ledger != old {
