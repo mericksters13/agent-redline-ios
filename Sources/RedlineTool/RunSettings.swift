@@ -55,34 +55,7 @@ struct RunSettings: View {
     private var thresholds: some View {
         Group {
             Text("Before a run starts").font(.headline).padding(.bottom, 10)
-            VStack(spacing: 0) {
-                limit(
-                    "Simulator limit",
-                    "An iPhone and a Watch use two slots.",
-                    RunIcon.phoneDetail,
-                    $limits.parallel,
-                    1...4
-                )
-                Divider()
-                limit(
-                    "Minimum free space",
-                    "Wait when free space falls below this amount.",
-                    RunIcon.diskDetail,
-                    $limits.minimumGB,
-                    1...1000,
-                    suffix: " GB"
-                )
-                Divider()
-                limit(
-                    "CPU limit",
-                    "Check CPU use for one second before starting.",
-                    RunIcon.cpu,
-                    $limits.cpuPercent,
-                    10...100,
-                    suffix: "%",
-                    step: 5
-                )
-            }.runGroup()
+            RunLimitFields(limits: $limits)
             Text("Redline starts one build at a time. It also waits when macOS reports memory pressure.")
                 .foregroundStyle(.secondary).padding(.top, 16)
             Text("Disk space").font(.headline).padding(.top, 28).padding(.bottom, 10)
@@ -99,25 +72,6 @@ struct RunSettings: View {
                     RunIcon.disclosure
                 }.contentShape(.rect)
             }.buttonStyle(.plain).runGroup()
-        }
-    }
-
-    private func limit(
-        _ title: String,
-        _ description: String,
-        _ icon: Image,
-        _ value: Binding<Int>,
-        _ range: ClosedRange<Int>,
-        suffix: String = "",
-        step: Int = 1
-    ) -> some View {
-        HStack(spacing: 12) {
-            icon.foregroundStyle(.secondary)
-            RunDetail(title, description)
-            Text("\(value.wrappedValue)\(suffix)").monospacedDigit()
-                .frame(width: 89, height: 30).runSurface(radius: 6)
-            Stepper(title, value: value, in: range, step: step).labelsHidden()
-                .accessibilityValue("\(value.wrappedValue)\(suffix)")
         }
     }
 
@@ -178,6 +132,60 @@ struct RunSettings: View {
                     }
                 }
             }.runGroup()
+        }
+    }
+}
+
+struct RunLimitFields: View {
+    @Binding var limits: RunLimits
+
+    var body: some View {
+        VStack(spacing: 0) {
+            limit(
+                "Simulator limit",
+                "An iPhone and a Watch use two slots.",
+                RunIcon.phoneDetail,
+                $limits.parallel,
+                1...4
+            )
+            Divider()
+            limit(
+                "Minimum free space",
+                "Wait when free space falls below this amount.",
+                RunIcon.diskDetail,
+                $limits.minimumGB,
+                1...1000,
+                suffix: " GB"
+            )
+            Divider()
+            limit(
+                "CPU limit",
+                "Check CPU use for one second before starting.",
+                RunIcon.cpu,
+                $limits.cpuPercent,
+                10...100,
+                suffix: "%",
+                step: 5
+            )
+        }.runGroup()
+    }
+
+    private func limit(
+        _ title: String,
+        _ description: String,
+        _ icon: Image,
+        _ value: Binding<Int>,
+        _ range: ClosedRange<Int>,
+        suffix: String = "",
+        step: Int = 1
+    ) -> some View {
+        HStack(spacing: 12) {
+            icon.foregroundStyle(.secondary)
+            RunDetail(title, description)
+            Text("\(value.wrappedValue)\(suffix)").monospacedDigit()
+                .frame(width: 89, height: 30).runSurface(radius: 6)
+            Stepper(title, value: value, in: range, step: step).labelsHidden()
+                .accessibilityValue("\(value.wrappedValue)\(suffix)")
         }
     }
 }

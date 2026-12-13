@@ -41,6 +41,27 @@ final class RunModel {
     let store: RunStore
     var ledger = RunLedger()
     var page = Page.runs
+    var checkedWelcome = false
+    var showingSetup = false
+
+    func startDashboard() async {
+        if !checkedWelcome {
+            do {
+                let (state, welcome) = try await Self.firstVisit(store)
+                guard !Task.isCancelled else { return }
+                ledger = state
+                showingSetup = welcome && page == .runs
+            } catch { self.error = error.localizedDescription }
+            checkedWelcome = true
+        }
+        await observe()
+    }
+
+    @concurrent private static func firstVisit(_ store: RunStore) async throws -> (RunLedger, Bool) {
+        let ledger = try store.read()
+        return (ledger, store.needsWelcome(ledger))
+    }
+
     var selection: UUID?
     var profiles: [SimulatorProfile] = []
     var checkingCatalog = false
@@ -96,7 +117,9 @@ final class RunModel {
         defer { checkingCatalog = false }
         do {
             profiles = try await Self.installed(store)
-            if !profiles.contains(where: { $0 == profile }) { profile = profiles.first }
+            if !profiles.contains(where: { $0 == profile }) {
+                profile = SimulatorProfile.preferred(in: profiles, managed: ledger.devices)
+            }
         } catch {
             profiles = []
             profile = nil

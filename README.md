@@ -141,6 +141,8 @@ The installer ends with a checklist, each item marked Done, Needs you, Optional,
 
 ### After installing
 
+Open Redline from Applications to set up local simulators. The [setup guide](docs/SIMULATOR-RUNS.md#guided-setup) covers both agent and manual setup. You only need the iOS package to send reports from your app.
+
 The checklist names the steps only you can take, each with its command. The usual ones:
 
 - **Update the `claude` command** with `claude update` if it's too old for the Claude app.
@@ -314,7 +316,7 @@ With `.contain` alone, the stack is pickable but has no name of its own, so Redl
 
 ### On the Mac
 
-Open Redline from Applications, the Dock or its menu bar icon. All three open the same dashboard.
+Open Redline from Applications, the Dock or its menu bar icon. New users see [guided setup](docs/SIMULATOR-RUNS.md#guided-setup). Choose **Skip setup** to open the dashboard immediately. To return, select **Agent workflow > Guided setup**.
 Redline starts in the background at login or when an agent needs it.
 
 - **Runs** shows active and waiting jobs. **Simulators** lists the simulators Redline manages.

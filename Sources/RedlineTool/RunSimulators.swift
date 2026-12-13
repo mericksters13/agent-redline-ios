@@ -106,9 +106,7 @@ struct RunSimulators: View {
                 Text(model.error ?? "No supported runtimes found. Check Xcode.").foregroundStyle(.secondary)
                 Button("Check again") { Task { await model.catalog() } }
             } else {
-                Picker("Model and runtime", selection: $model.profile) {
-                    ForEach(model.profiles, id: \.self) { p in Text(p.label).tag(Optional(p)) }
-                }.labelsHidden()
+                SimulatorPicker(model: model)
                 if let profile = model.profile {
                     let count = model.ledger.devices.filter { $0.profile == profile }.count
                     if count > 0 {

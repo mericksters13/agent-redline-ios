@@ -1,10 +1,34 @@
 # Local simulator runs
 
-Open Redline from the Dock or menu bar to reach the dashboard directly. Select **Runs**.
+Open Redline from Applications, the Dock or the menu bar.
 Closing the dashboard leaves Redline running. Choose **Window > Show Dashboard** to return.
 The window and the `redline sim`
 command share one queue for the current Mac user. No cloud runner or account is required.
 The agent still runs its own tools. A project can still download its package dependencies.
+
+## Guided setup
+
+The installer starts Redline in the background. Open its window to see **Welcome to Redline**.
+If you already have managed simulators, runs, custom limits or an inbox with reports, Redline opens the dashboard.
+**Skip setup** and **Finish later** both save your choice. Reopen the guide under **Agent workflow > Guided setup**.
+
+1. Choose **Use an agent** or **Set up manually**. Copy the prompt into a project chat or open the command reference.
+   **View instructions** lets you copy optional project rules into AGENTS.md or CLAUDE.md.
+   Redline leaves your files alone. Agents can still use other tools.
+2. Review the current limits. **Use suggested** fills in starting values based on memory, CPU cores and free space.
+   Select **Save and continue** to apply edits. Redline keeps your existing cleanup settings.
+3. Select a runtime and model from Xcode. The guide prefers a matching managed device.
+   **Create simulator** adds one dedicated simulator. It uses disk space. For a pair, add the second device in **Simulators**.
+4. Choose **Run checks**. Redline checks for a responding Codex app or a ready Claude Code command.
+   One working agent is enough. To retry a failed check, follow the advice and click **Check again**.
+   The test briefly claims one device under the queue lock, checks its ownership and releases it before unlocking.
+   It respects earlier requests and resource limits. It leaves no job, boots no device and erases no data.
+   It does not test a build, a specific chat, a Watch pair or report delivery. Use `redline doctor` in the project for report checks.
+
+The suggestions are starting points. Redline suggests one simulator by default, two with at least 16 GB of memory,
+six cores and 35 GB free, or three with at least 32 GB of memory, ten cores and 80 GB free.
+It suggests keeping 20 GB free, or 30 GB when at least 100 GB is free. The suggested CPU threshold
+is 75% below eight cores and 85% otherwise. A paired run needs at least two slots.
 
 ## Connect an agent
 

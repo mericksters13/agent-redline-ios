@@ -1,16 +1,22 @@
 #if os(macOS)
 import SwiftUI
 
+struct RedlineWordmark: View {
+    var body: some View {
+        Text("Redline")
+            .font(.system(size: 15, weight: .semibold))
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .overlay { RoundedRectangle(cornerRadius: 7).stroke(.red, lineWidth: 1.4) }
+            .overlay(alignment: .topTrailing) { Circle().fill(.red).frame(width: 7, height: 7).offset(x: 2, y: -2) }
+    }
+}
+
 struct RunSidebar: View {
     let model: RunModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("Redline")
-                .font(.system(size: 15, weight: .semibold))
-                .padding(.horizontal, 8).padding(.vertical, 4)
-                .overlay { RoundedRectangle(cornerRadius: 7).stroke(.red, lineWidth: 1.4) }
-                .overlay(alignment: .topTrailing) { Circle().fill(.red).frame(width: 7, height: 7).offset(x: 2, y: -2) }
+            RedlineWordmark()
                 .padding(.leading, 10).padding(.top, 40).padding(.bottom, 15)
             section("Workspace")
             item(.runs)

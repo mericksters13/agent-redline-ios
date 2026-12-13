@@ -905,7 +905,8 @@ install() {
         summary="Redline is installed. $NEEDS_YOU $([ "$NEEDS_YOU" -eq 1 ] && echo "item needs" || echo "items need") you: see Needs you above."
     fi
     summary="$summary
-Next: add Redline to your iOS app. Add the package https://github.com/mericksters13/agent-redline-ios
+Next: open Redline from Applications for guided simulator setup.
+For in-app reports, add the package https://github.com/mericksters13/agent-redline-ios
 (product Redline) and .redline() on the root view; INSTALL.md and the README show how."
     finish "Redline install checklist" "$summary"
 }

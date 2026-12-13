@@ -6,6 +6,21 @@ struct RunDashboard: View {
     let connections: HubWindowModel
 
     var body: some View {
+        Group {
+            if !model.checkedWelcome {
+                ProgressView("Opening Redline…").frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if model.showingSetup {
+                GuidedSetup(model: model)
+            } else {
+                dashboard
+            }
+        }
+        .frame(minWidth: 1040, minHeight: 600)
+        .tint(.primary)
+        .task { await model.startDashboard() }
+    }
+
+    private var dashboard: some View {
         HStack(spacing: 0) {
             RunSidebar(model: model).labeledContentStyle(RunValueStyle())
             HStack(spacing: 0) {
@@ -53,7 +68,6 @@ struct RunDashboard: View {
         .background(.background)
         .tint(.primary)
         .ignoresSafeArea(.container, edges: .top)
-        .task { await model.observe() }
         .task(id: model.page) {
             guard model.page == .connections || model.page == .reports else { return }
             await connections.observe(checkConnections: model.page == .connections)

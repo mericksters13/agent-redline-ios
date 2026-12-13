@@ -98,6 +98,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func navigate(_ sender: NSMenuItem) {
         guard window?.attachedSheet == nil, let page = RunModel.Page(rawValue: sender.title) else { return }
+        guard !model.showingSetup else { return }
         model.page = page
         showDashboard()
     }
