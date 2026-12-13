@@ -157,7 +157,7 @@ struct RunSettings: View {
             let builds = model.ledger.runs.filter { $0.released != nil && !$0.removedBuild }
             LazyVStack(alignment: .leading, spacing: 0) {
                 if builds.isEmpty {
-                    Text("No retained builds.").foregroundStyle(.secondary).frame(minHeight: 60)
+                    Text("No retained builds.").foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 60)
                 }
                 ForEach(builds) { run in
                     if run.id != builds.first?.id { Divider() }

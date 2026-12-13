@@ -17,6 +17,7 @@ struct RunList: View {
                 } actions: {
                     Button("Set up an agent") { model.page = .workflow }.runButton(primary: true)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {

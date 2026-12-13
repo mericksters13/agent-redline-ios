@@ -33,6 +33,7 @@ struct RunSimulators: View {
                 VStack(spacing: 0) {
                     if model.ledger.devices.isEmpty {
                         ContentUnavailableView("No managed simulators", systemImage: "iphone")
+                            .frame(maxWidth: .infinity)
                     }
                     ForEach(model.ledger.devices) { device in
                         if model.ledger.devices.first?.id != device.id { Divider() }

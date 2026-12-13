@@ -17,13 +17,17 @@ struct ConnectionsView: View {
                 heading("Devices")
                 VStack(spacing: 0) {
                     if model.devices.isEmpty {
-                        HStack(spacing: 14) {
-                            RunIcon.phoneDetail.foregroundStyle(.secondary)
-                            RunDetail(
-                                "No connected devices",
-                                "Open a Debug build on a paired iPhone or a simulator to send a report."
-                            )
+                        VStack(spacing: 4) {
+                            Label {
+                                Text("No connected devices")
+                            } icon: {
+                                RunIcon.phoneDetail.foregroundStyle(.secondary)
+                            }.font(.system(size: 14, weight: .medium))
+                            Text("Open a Debug build on a paired iPhone or a simulator to send a report.")
+                                .foregroundStyle(.secondary)
                         }
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, minHeight: 76)
                     }
                     ForEach(model.devices) { device in
                         if model.devices.first?.id != device.id { Divider() }
@@ -37,7 +41,7 @@ struct ConnectionsView: View {
                     if model.agents.isEmpty {
                         Text(model.checkedAgents ? "Redline found no installed agents." : "Checking installed agents…")
                             .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
+                            .frame(maxWidth: .infinity, minHeight: 62)
                     }
                     ForEach(model.agents) { agent in
                         if model.agents.first?.id != agent.id { Divider() }
@@ -63,6 +67,7 @@ struct ReportInbox: View {
             } description: {
                 Text("Send a report from a connected iPhone or simulator to see it here.")
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
