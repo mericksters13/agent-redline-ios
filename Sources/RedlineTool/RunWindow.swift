@@ -179,22 +179,17 @@ final class RunModel {
         try action(store)
     }
 
-    var cleanupResult: String?
+    private(set) var lastCleanupCount: Int?
 
     func cleanUpNow() {
         guard !busy else { return }
         busy = true
-        cleanupResult = nil
+        lastCleanupCount = nil
         error = nil
         Task {
             defer { busy = false }
             do {
-                let count = try await Self.cleanSessionFiles(store)
-                switch count {
-                case 0: cleanupResult = "No temporary files could be removed."
-                case 1: cleanupResult = "Removed 1 temporary file."
-                default: cleanupResult = "Removed \(count) temporary files."
-                }
+                lastCleanupCount = try await Self.cleanSessionFiles(store)
             } catch { self.error = error.localizedDescription }
             await refresh(afterCleanup: true)
         }
@@ -205,7 +200,7 @@ final class RunModel {
     }
 
     func update(_ limits: RunLimits) {
-        cleanupResult = nil
+        lastCleanupCount = nil
         let previous = ledger.limits
         perform(refreshSessions: true) { store in
             try store.change { ledger in

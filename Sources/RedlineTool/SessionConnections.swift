@@ -3,6 +3,7 @@ import SwiftUI
 
 struct SessionConnections: View {
     let model: RunModel
+    private var motion = RunMotion()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -31,11 +32,14 @@ struct SessionConnections: View {
     private func row(_ agent: Agent) -> some View {
         let link = model.sessionLog.links[agent.rawValue]
         let repair = model.missingHooks.contains(agent)
+        let connected = link?.verified == true && !repair
         return HStack(spacing: 12) {
             Image(systemName: "terminal").font(.title3).foregroundStyle(.secondary)
             RunDetail(agent.name, status(agent, link, repair))
-            if link?.verified == true && !repair {
+                .transaction { $0.animation = nil }
+            if connected {
                 Label("Connected", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    .transition(motion.reveal)
             }
             if link == nil || repair {
                 Button(repair ? "Repair" : "Connect") { model.track(agent, enabled: true) }
@@ -44,7 +48,9 @@ struct SessionConnections: View {
             if link != nil {
                 Button("Disconnect") { model.track(agent, enabled: false) }.runButton()
             }
-        }.disabled(model.busy)
+        }
+        .animation(motion.change, value: connected)
+        .disabled(model.busy)
     }
 
     private func status(_ agent: Agent, _ link: SessionLink?, _ repair: Bool) -> String {
@@ -81,6 +87,7 @@ struct TemporaryRouting: View {
 
 struct SessionHistory: View {
     let model: RunModel
+    private var motion = RunMotion()
 
     var body: some View {
         if !model.sessionLog.sessions.isEmpty {
@@ -116,6 +123,9 @@ struct SessionHistory: View {
                             RunDetail("\(agent) · \(session.project)", details(session))
                             Text(session.interrupted ? "Interrupted" : session.ended ? "Ended" : "Open")
                                 .foregroundStyle(session.interrupted ? Color.orange : Color.secondary)
+                                .contentTransition(.opacity)
+                                .animation(motion.change, value: session.ended)
+                                .animation(motion.change, value: session.interrupted)
                         }
                     }
                 }

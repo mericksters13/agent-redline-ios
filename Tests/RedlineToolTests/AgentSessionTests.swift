@@ -331,6 +331,23 @@ struct AgentSessionTests {
         #expect(try Data(contentsOf: file) == Data([1]))
     }
 
+    @Test @MainActor func cleanupFeedbackCountsOnlyTheLatestAction() async throws {
+        let link = try begin(clean: false)
+        _ = try store.saveScratch("file", data: Data([1]), environment: env)
+        try event("PostToolUse", link)
+        try event("SessionEnd", link)
+        let model = RunModel(store: store)
+        model.page = .cleanup
+        #expect(model.lastCleanupCount == nil)
+        for expected in [1, 0] {
+            model.cleanUpNow()
+            while model.busy { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(model.error == nil)
+            #expect(model.lastCleanupCount == expected)
+            #expect(model.sessionLog.sessions.first?.removed == 1)
+        }
+    }
+
     @Test @MainActor func savingLimitsRefreshesCleanupResultsWhileCovered() async throws {
         let link = try begin()
         try store.change { $0.limits.minimumGB = 0 }

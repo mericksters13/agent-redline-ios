@@ -3,6 +3,7 @@ import SwiftUI
 
 struct RunSettings: View {
     let model: RunModel
+    private var motion = RunMotion()
     @State private var limits = RunLimits()
     @State private var remove: SimulatorRun?
 
@@ -75,6 +76,39 @@ struct RunSettings: View {
         }
     }
 
+    private var sessionCleanup: some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 10) {
+                    Text("Session files").font(.system(size: 14, weight: .medium))
+                    if let count = model.lastCleanupCount {
+                        HStack(spacing: 5) {
+                            if count > 0 {
+                                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                                    .accessibilityHidden(true)
+                                Text(count == 1 ? "Removed 1 temporary file." : "Removed \(count) temporary files.")
+                            } else {
+                                Text("No temporary files could be removed.")
+                            }
+                        }
+                        .foregroundStyle(.secondary)
+                        // Replace the previous confirmation when the count changes.
+                        .id(count)
+                        .transition(motion.reveal)
+                    }
+                }
+                .animation(motion.change, value: model.lastCleanupCount)
+                Text(
+                    "Remove unchanged temporary files from ended sessions now, regardless of the disk limit or automatic settings."
+                )
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
+            .padding(.vertical, 4)
+            Button("Clean up now") { model.cleanUpNow() }.runButton()
+        }.runGroup()
+    }
+
     private var cleanup: some View {
         Group {
             VStack(spacing: 0) {
@@ -103,16 +137,7 @@ struct RunSettings: View {
                     set: { limits.routeTemporary = $0 }
                 )
             ).padding(.top, 10)
-            HStack(spacing: 16) {
-                RunDetail(
-                    "Session files",
-                    "Remove unchanged temporary files from ended sessions now, regardless of the disk limit or automatic settings."
-                )
-                Button("Clean up now") { model.cleanUpNow() }.runButton()
-            }.runGroup().padding(.top, 10)
-            if let result = model.cleanupResult {
-                Text(result).foregroundStyle(.secondary).padding(.top, 8)
-            }
+            sessionCleanup.padding(.top, 10)
             SessionHistory(model: model)
             Text("Redline leaves worktrees, shared caches, pinned builds and saved reports alone.")
                 .foregroundStyle(.secondary).padding(.top, 15)

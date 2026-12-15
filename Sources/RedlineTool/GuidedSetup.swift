@@ -18,6 +18,7 @@ struct GuidedSetup: View {
     }
 
     let model: RunModel
+    private var motion = RunMotion()
     @State private var step = Step.welcome
     @State private var manual = false
     @State private var busy = false
@@ -70,7 +71,10 @@ struct GuidedSetup: View {
                         .frame(maxWidth: 656, alignment: .leading)
                         .padding(.vertical, 24).padding(.horizontal, 28)
                         .frame(maxWidth: .infinity, minHeight: space.size.height)
-                    }.id(step)
+                    }
+                    // Start each step at the top with its own entrance.
+                    .modifier(RunPageEntrance())
+                    .id(step)
                 }
                 Divider()
                 footer
@@ -99,6 +103,7 @@ struct GuidedSetup: View {
                     Group {
                         if past {
                             Image(systemName: "checkmark").foregroundStyle(.green)
+                                .transition(motion.reduced ? .opacity : .scale(scale: 0.7).combined(with: .opacity))
                         } else {
                             Text("\(item.rawValue + 1)")
                         }
@@ -113,6 +118,7 @@ struct GuidedSetup: View {
                 .foregroundStyle(current ? .primary : .secondary)
                 .padding(.horizontal, 10).frame(height: 39)
                 .background(.primary.opacity(current ? 0.065 : 0), in: .rect(cornerRadius: 8))
+                .animation(motion.change, value: step)
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(current ? .isSelected : [])
             }
@@ -168,6 +174,7 @@ struct GuidedSetup: View {
                 .overlay {
                     RoundedRectangle(cornerRadius: 11).strokeBorder(.primary.opacity(manual == value ? 0.75 : 0))
                 }
+                .animation(motion.feedback, value: manual)
                 .contentShape(.rect)
         }.buttonStyle(.plain).accessibilityAddTraits(manual == value ? .isSelected : [])
     }
