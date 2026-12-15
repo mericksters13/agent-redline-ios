@@ -14,6 +14,31 @@ final class RunModel {
         case limits = "Limits"
         case cleanup = "Cleanup"
         var id: String { rawValue }
+        func changedStatuses(from old: RunLedger, to new: RunLedger) -> Set<UUID> {
+            switch self {
+            case .runs:
+                var previous: [UUID: SimulatorRun.Phase] = [:]
+                for run in old.runs { previous[run.id] = run.phase }
+                return Set(
+                    new.runs.compactMap { run in
+                        guard let phase = previous[run.id], phase != run.phase else { return nil }
+                        return run.id
+                    }
+                )
+            case .simulators:
+                let known = Set(old.devices.map(\.id))
+                return Set(
+                    new.devices.compactMap { device in
+                        guard known.contains(device.id),
+                            old.occupant(device.id)?.phase != new.occupant(device.id)?.phase
+                        else { return nil }
+                        return device.id
+                    }
+                )
+            default: return []
+            }
+        }
+
         @MainActor var icon: Image {
             switch self {
             case .runs: RunIcon.layers
@@ -165,12 +190,19 @@ final class RunModel {
         }
     }
 
-    func perform(refreshSessions: Bool = false, _ action: @escaping @Sendable (RunStore) throws -> Void) {
+    func perform(
+        refreshSessions: Bool = false,
+        onSuccess: @escaping @MainActor () -> Void = {},
+        _ action: @escaping @Sendable (RunStore) throws -> Void
+    ) {
         guard !busy else { return }
         busy = true
         Task {
             defer { busy = false }
-            do { try await Self.apply(action, store: store) } catch { self.error = error.localizedDescription }
+            do {
+                try await Self.apply(action, store: store)
+                onSuccess()
+            } catch { self.error = error.localizedDescription }
             await refresh(afterCleanup: refreshSessions)
         }
     }
@@ -199,10 +231,12 @@ final class RunModel {
         try store.cleanSessionFiles(manual: true)
     }
 
-    func update(_ limits: RunLimits) {
+    func update(_ limits: RunLimits, onSaved: @escaping @MainActor () -> Void = {}) {
+        guard !busy else { return }
         lastCleanupCount = nil
+        error = nil
         let previous = ledger.limits
-        perform(refreshSessions: true) { store in
+        perform(refreshSessions: true, onSuccess: onSaved) { store in
             try store.change { ledger in
                 guard ledger.limits == previous else { throw RunProblem("The settings changed. Try again.") }
                 ledger.limits = limits

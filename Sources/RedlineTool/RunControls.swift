@@ -29,6 +29,16 @@ struct RunPageEntrance: ViewModifier {
 
 /// Keep the same neutral contrast hierarchy in both Mac appearances.
 extension View {
+    func statusHighlight(_ changed: Bool) -> some View {
+        background {
+            Capsule()
+                .fill(.primary.opacity(changed ? 0.12 : 0))
+                .padding(.horizontal, -8).padding(.vertical, -4)
+                .animation(.easeOut(duration: changed ? 0.12 : 0.26), value: changed)
+                .allowsHitTesting(false)
+        }
+    }
+
     func runSurface(radius: CGFloat = 11) -> some View {
         background(.background, in: .rect(cornerRadius: radius))
             .overlay { RoundedRectangle(cornerRadius: radius).strokeBorder(.primary.opacity(0.1)) }
@@ -46,6 +56,29 @@ extension View {
 
     func runButton(primary: Bool = false) -> some View {
         buttonStyle(RunButtonStyle(primary: primary))
+    }
+}
+
+/// Give rows that open details a visible target without shifting their contents.
+struct RunRowButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovering = false
+    private var motion = RunMotion()
+
+    func makeBody(configuration: Configuration) -> some View {
+        let pressed = enabled && configuration.isPressed
+        let hover = enabled && hovering
+        configuration.label
+            .background {
+                RoundedRectangle(cornerRadius: 7)
+                    .fill(.primary.opacity(pressed ? 0.11 : hover ? 0.06 : 0))
+                    .padding(.horizontal, -9).padding(.vertical, 5)
+                    .animation(motion.feedback, value: hover)
+                    .animation(motion.feedback, value: pressed)
+                    .allowsHitTesting(false)
+            }
+            .contentShape(.rect)
+            .onHover { hovering = $0 }
     }
 }
 

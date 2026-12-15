@@ -49,6 +49,94 @@ struct RunWindowTests {
         #expect(model.selected == nil)
     }
 
+    @Test @MainActor func runHighlightsFollowPhaseChangesAcrossSections() {
+        let request = RunRequest(
+            key: "phone",
+            session: "demo",
+            agent: "Local test",
+            task: "Check the counter",
+            project: "Demo.xcodeproj",
+            scheme: "Demo",
+            profile: SimulatorProfile(type: "iPhone-17-Pro", runtime: "iOS-27-0")
+        )
+        let queued = SimulatorRun(request: request)
+        let previous = SimulatorRun(request: request, phase: .finished)
+        let before = RunLedger(runs: [previous, queued])
+        var after = RunLedger(runs: [queued, previous, SimulatorRun(request: request)])
+        after.runs[1].keepBuild = true
+        let page = RunModel.Page.runs
+        #expect(page.changedStatuses(from: before, to: after).isEmpty)
+        after.runs[0].phase = .building
+        #expect(page.changedStatuses(from: before, to: after) == [queued.id])
+        #expect(RunModel.Page.reports.changedStatuses(from: before, to: after).isEmpty)
+        let active = after
+        after.runs[0].phase = .finished
+        #expect(page.changedStatuses(from: active, to: after) == [queued.id])
+    }
+
+    @Test @MainActor func simulatorHighlightsFollowBothDevicesUntilRelease() {
+        let phone = SimulatorProfile(type: "iPhone-17-Pro", runtime: "iOS-27-0")
+        let watch = SimulatorProfile(type: "Apple-Watch-Series-11-46mm", runtime: "watchOS-27-0")
+        let devices = [phone, watch, phone].map { ManagedSimulator(id: UUID(), name: $0.modelName, profile: $0) }
+        let request = RunRequest(
+            key: "pair",
+            session: "demo",
+            agent: "Local test",
+            task: "Check both screens",
+            project: "PairDemo.xcodeproj",
+            scheme: "PairDemo",
+            profile: phone,
+            companion: watch
+        )
+        let pair = Set([devices[0].id, devices[1].id])
+        let run = SimulatorRun(
+            request: request,
+            phase: .building,
+            device: devices[0].id,
+            companionDevice: devices[1].id
+        )
+        let pool = RunLedger(devices: devices)
+        var active = RunLedger(devices: devices, runs: [run])
+        let page = RunModel.Page.simulators
+        #expect(page.changedStatuses(from: RunLedger(), to: active).isEmpty)
+        #expect(page.changedStatuses(from: pool, to: active) == pair)
+        let building = active
+        active.runs[0].phase = .resetting
+        #expect(page.changedStatuses(from: building, to: active) == pair)
+        #expect(page.changedStatuses(from: active, to: active).isEmpty)
+        let resetting = active
+        active.runs[0].phase = .finished
+        #expect(page.changedStatuses(from: resetting, to: active) == pair)
+    }
+
+    @Test @MainActor func onlySuccessfulSettingsWritesConfirmTheSave() async throws {
+        let folder = TemporaryFolder("DashboardSave")
+        let store = RunStore(HubPaths(root: folder.url))
+        let model = RunModel(store: store)
+        var confirmations = 0
+        var limits = model.ledger.limits
+        limits.parallel = 3
+        model.update(limits) { confirmations += 1 }
+        model.update(limits) { confirmations += 1 }
+        while model.busy { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(confirmations == 1)
+        #expect(try store.read().limits == limits)
+
+        try store.change { $0.limits.parallel = 1 }
+        limits.parallel = 4
+        model.update(limits) { confirmations += 1 }
+        while model.busy { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(confirmations == 1)
+        #expect(model.error != nil)
+        #expect(try store.read().limits.parallel == 1)
+
+        model.update(limits) { confirmations += 1 }
+        while model.busy { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(confirmations == 2)
+        #expect(model.error == nil)
+        #expect(try store.read().limits == limits)
+    }
+
     @Test @MainActor func diskWarningMatchesTheAdmissionThreshold() {
         let folder = TemporaryFolder("DashboardDisk")
         let model = RunModel(store: RunStore(HubPaths(root: folder.url)))

@@ -6,6 +6,7 @@ struct RunSettings: View {
     private var motion = RunMotion()
     @State private var limits = RunLimits()
     @State private var remove: SimulatorRun?
+    @State private var saved = false
 
     var body: some View {
         ScrollView {
@@ -14,8 +15,18 @@ struct RunSettings: View {
                     Text(model.page == .limits ? "Limits for new runs" : "Cleanup")
                         .font(.title.weight(.semibold))
                     Spacer()
-                    Button("Save settings") { model.update(limits) }
+                    HStack(spacing: 12) {
+                        if saved {
+                            Label("Saved", systemImage: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                                .transition(motion.reveal)
+                        }
+                        Button("Save settings") {
+                            model.update(limits) { saved = true }
+                        }
                         .runButton(primary: true).disabled(limits == model.ledger.limits)
+                    }
+                    .animation(motion.change, value: saved)
                 }
                 Text(
                     model.page == .limits
@@ -39,6 +50,12 @@ struct RunSettings: View {
             }.runColumn()
         }
         .onChange(of: model.ledger.limits, initial: true) { _, new in limits = new }
+        .onChange(of: limits) { saved = false }
+        .task(id: saved) {
+            guard saved else { return }
+            do { try await Task.sleep(for: .seconds(1.6)) } catch { return }
+            saved = false
+        }
         .alert(
             "Remove this build?",
             isPresented: Binding(get: { remove != nil }, set: { if !$0 { remove = nil } }),

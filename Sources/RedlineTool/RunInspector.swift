@@ -5,6 +5,7 @@ import SwiftUI
 struct RunInspector: View {
     let model: RunModel
     let run: SimulatorRun
+    let highlighted: Bool
     @State private var confirming: SimulatorRun.Phase?
     @Environment(\.colorScheme) private var scheme
 
@@ -28,6 +29,7 @@ struct RunInspector: View {
                         run.phase.icon(small: true)
                     }
                     .font(.subheadline.weight(.medium)).foregroundStyle(run.phase.color(for: scheme))
+                    .statusHighlight(highlighted)
                     Text(run.request.task).font(.title2.weight(.semibold))
                         .textSelection(.enabled).padding(.top, 8)
                     Text(run.request.scheme + "   /   " + run.request.agent).foregroundStyle(.secondary)

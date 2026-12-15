@@ -3,6 +3,7 @@ import SwiftUI
 
 struct RunSimulators: View {
     @Bindable var model: RunModel
+    let highlighted: Set<UUID>
     @State private var creating = false
 
     var body: some View {
@@ -43,7 +44,7 @@ struct RunSimulators: View {
                                 model.show(run)
                             } label: {
                                 deviceRow(device, run: run)
-                            }.buttonStyle(.plain)
+                            }.buttonStyle(RunRowButtonStyle())
                         } else {
                             deviceRow(device, run: nil)
                         }
@@ -81,6 +82,7 @@ struct RunSimulators: View {
             }
             .fixedSize().font(.subheadline.weight(.medium))
             .foregroundStyle(held ? Color.red : run == nil ? .secondary : .primary)
+            .statusHighlight(highlighted.contains(device.id))
             RunIcon.chevron.opacity(run == nil ? 0 : 1)
         }
         .frame(minHeight: 77).contentShape(.rect)

@@ -5,6 +5,7 @@ struct RunDashboard: View {
     let model: RunModel
     let connections: HubWindowModel
     private var motion = RunMotion()
+    @State private var highlighted = Set<UUID>()
 
     var body: some View {
         Group {
@@ -58,7 +59,7 @@ struct RunDashboard: View {
                 }
                 if model.page == .runs, let run = model.selected {
                     Divider()
-                    RunInspector(model: model, run: run)
+                    RunInspector(model: model, run: run, highlighted: highlighted.contains(run.id))
                         .labeledContentStyle(RunValueStyle())
                         .id(run.id)
                         .frame(width: 439)
@@ -74,6 +75,18 @@ struct RunDashboard: View {
         .background(.background)
         .tint(.primary)
         .ignoresSafeArea(.container, edges: .top)
+        // Track status across section moves and the change from a button to an unreserved row.
+        .onChange(of: model.ledger) { previous, current in
+            guard model.dashboardVisible else { return }
+            let changes = model.page.changedStatuses(from: previous, to: current)
+            if !changes.isEmpty { highlighted = changes }
+        }
+        .onChange(of: model.dashboardVisible ? model.page : nil) { highlighted.removeAll() }
+        .task(id: highlighted) {
+            guard !highlighted.isEmpty else { return }
+            do { try await Task.sleep(for: .milliseconds(700)) } catch { return }
+            highlighted.removeAll()
+        }
         .task(id: model.dashboardVisible ? model.page : nil) {
             guard model.dashboardVisible, model.page == .connections || model.page == .reports else { return }
             await connections.observe(checkConnections: model.page == .connections)
@@ -83,8 +96,8 @@ struct RunDashboard: View {
     @ViewBuilder
     private var page: some View {
         switch model.page {
-        case .runs: RunList(model: model)
-        case .simulators: RunSimulators(model: model)
+        case .runs: RunList(model: model, highlighted: highlighted)
+        case .simulators: RunSimulators(model: model, highlighted: highlighted)
         case .reports: ReportInbox(model: connections)
         case .connections: ConnectionsView(model: connections, runs: model)
         case .workflow: RunWorkflow(model: model)

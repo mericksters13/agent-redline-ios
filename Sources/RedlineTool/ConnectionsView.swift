@@ -265,7 +265,7 @@ private struct ReportRowView: View {
         } label: {
             row
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RunRowButtonStyle())
     }
 
     /// "Test iPhone · 2 minutes ago", the time kept current by the system, and "over Tailscale"
