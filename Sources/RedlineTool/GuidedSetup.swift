@@ -24,13 +24,15 @@ struct GuidedSetup: View {
     @State private var busy = false
     @State private var problem: String?
     @State private var original = RunLimits()
-    @State private var limits = RunLimits()
+    @State private var draft = RunLimitDraft(RunLimits())
     @State private var checked: ManagedSimulator?
     @State private var agents: [HubWindowModel.AgentRow]?
     @State private var reservationError: String?
 
     private let cores = ProcessInfo.processInfo.activeProcessorCount
     private let memory = Int(ProcessInfo.processInfo.physicalMemory >> 30)
+
+    private var limits: RunLimits? { draft.applying(to: original) }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -197,15 +199,15 @@ struct GuidedSetup: View {
                     .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Use suggested") { limits = suggested }.runButton().disabled(limits == suggested)
+                Button("Use suggested") { draft = RunLimitDraft(suggested) }.runButton().disabled(limits == suggested)
             }
-            RunLimitFields(limits: $limits)
-            if limits.cleanLowDisk {
+            RunLimitFields(draft: $draft)
+            if original.cleanLowDisk {
                 Text("Low disk cleanup is on. Raising the minimum may remove eligible builds.").foregroundStyle(
                     .secondary
                 )
             }
-            if let free = model.free, free < limits.minimumGB {
+            if let free = model.free, let minimum = draft.minimumGB.value, free < minimum {
                 Label("Free space is below your minimum. New runs will wait.", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.orange)
             } else {
@@ -364,13 +366,14 @@ struct GuidedSetup: View {
             }
             Button(actionTitle) { advance() }
                 .runButton(primary: true)
+                .disabled(step == .limits && limits == nil)
                 .disabled(step == .simulator && (model.checkingCatalog || model.profile == nil))
         }.padding(.horizontal, 26).padding(.vertical, 17)
     }
 
     private func reviewLimits() {
         original = model.ledger.limits
-        limits = original
+        draft = RunLimitDraft(original)
         step = .limits
     }
 
@@ -413,6 +416,7 @@ struct GuidedSetup: View {
         case .welcome: step = .workflow
         case .workflow: reviewLimits()
         case .limits:
+            guard let limits else { return }
             perform {
                 if limits != original {
                     try await model.store.saveSetupLimits(limits, replacing: original)
