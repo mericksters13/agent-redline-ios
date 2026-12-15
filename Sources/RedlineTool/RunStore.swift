@@ -81,6 +81,7 @@ struct SimulatorRun: Codable, Equatable, Identifiable {
     var scratch: [String: FileStamp] = [:]
     var trackingSession: UUID?
     var sessionEnded = false
+    var scratchOnLowDisk: Bool?
     var waitingUntil: Date?
     var worker: Int32?
 }
@@ -94,6 +95,11 @@ struct RunLimits: Codable, Equatable {
     var cleanLowDisk = false
     var cleanScratch = false
     var routeTemporary: Bool?
+
+    func belowMinimum(_ free: Int?) -> Bool {
+        guard let free else { return false }
+        return free < minimumGB
+    }
 }
 
 struct RunLedger: Codable, Equatable {

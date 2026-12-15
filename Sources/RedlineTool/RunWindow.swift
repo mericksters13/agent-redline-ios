@@ -98,7 +98,7 @@ final class RunModel {
             ?? ledger.runs.last
     }
 
-    var belowMinimum: Bool { free.map { $0 < ledger.limits.minimumGB } ?? false }
+    var belowMinimum: Bool { ledger.limits.belowMinimum(free) }
 
     func show(_ run: SimulatorRun) {
         selection = run.id
@@ -114,9 +114,9 @@ final class RunModel {
         }
     }
 
-    func refresh() async {
+    func refresh(afterCleanup: Bool = false) async {
         do {
-            let includeSessions = showingSetup || page == .connections || page == .cleanup
+            let includeSessions = afterCleanup || showingSetup || page == .connections || page == .cleanup
             let snapshot = try await Self.load(store, includeSessions: includeSessions)
             if ledger != snapshot.0 { ledger = snapshot.0 }
             if let previousTicks { cpu = RunStore.cpuPercent(since: previousTicks) }
@@ -165,13 +165,13 @@ final class RunModel {
         }
     }
 
-    func perform(_ action: @escaping @Sendable (RunStore) throws -> Void) {
+    func perform(refreshSessions: Bool = false, _ action: @escaping @Sendable (RunStore) throws -> Void) {
         guard !busy else { return }
         busy = true
         Task {
             defer { busy = false }
             do { try await Self.apply(action, store: store) } catch { self.error = error.localizedDescription }
-            await refresh()
+            await refresh(afterCleanup: refreshSessions)
         }
     }
 
@@ -179,9 +179,35 @@ final class RunModel {
         try action(store)
     }
 
+    var cleanupResult: String?
+
+    func cleanUpNow() {
+        guard !busy else { return }
+        busy = true
+        cleanupResult = nil
+        error = nil
+        Task {
+            defer { busy = false }
+            do {
+                let count = try await Self.cleanSessionFiles(store)
+                switch count {
+                case 0: cleanupResult = "No temporary files could be removed."
+                case 1: cleanupResult = "Removed 1 temporary file."
+                default: cleanupResult = "Removed \(count) temporary files."
+                }
+            } catch { self.error = error.localizedDescription }
+            await refresh(afterCleanup: true)
+        }
+    }
+
+    @concurrent private static func cleanSessionFiles(_ store: RunStore) async throws -> Int {
+        try store.cleanSessionFiles(manual: true)
+    }
+
     func update(_ limits: RunLimits) {
+        cleanupResult = nil
         let previous = ledger.limits
-        perform { store in
+        perform(refreshSessions: true) { store in
             try store.change { ledger in
                 guard ledger.limits == previous else { throw RunProblem("The settings changed. Try again.") }
                 ledger.limits = limits

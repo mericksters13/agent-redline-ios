@@ -5,7 +5,7 @@ import Foundation
 extension RunLimits {
     func pauseReason(free: Int?, cpu: Int?, memory: Bool) -> String? {
         guard let free else { return "Cannot check free disk space." }
-        if free < minimumGB { return "Below the \(minimumGB) GB disk minimum." }
+        if belowMinimum(free) { return "Below the \(minimumGB) GB disk minimum." }
         if memory { return "macOS reported memory pressure." }
         guard let cpu else { return "Cannot check CPU use." }
         if cpu >= cpuPercent { return "CPU use reached the \(cpuPercent)% limit." }

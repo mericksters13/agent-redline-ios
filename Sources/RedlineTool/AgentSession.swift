@@ -29,6 +29,9 @@ struct AgentSession: Codable, Equatable, Identifiable {
     var scratch: [String: FileStamp] = [:]
     var temporary: [String: SessionTemporary]?
     var waitingForRelease: Bool?
+    var waitingForCleanup: Bool?
+    var scratchOnLowDisk: Bool?
+    var commandsOnLowDisk: Bool?
     var removed = 0
 
     var temporaryCount: Int { temporary?.values.reduce(0) { $0 + $1.files.count } ?? 0 }
@@ -108,8 +111,10 @@ extension RunStore {
         return try HubPaths.decoder.decode(SessionLog.self, from: data)
     }
 
-    private func recentSessions() throws -> [AgentSession] {
-        guard let data = try StoredFile.read(recentFile) else { return [] }
+    private var cleanupQueueFile: URL { root.appending(component: "session-cleanup.json") }
+
+    private func storedSessions(_ file: URL) throws -> [AgentSession] {
+        guard let data = try StoredFile.read(file) else { return [] }
         return try HubPaths.decoder.decode([AgentSession].self, from: data)
     }
 
@@ -117,20 +122,29 @@ extension RunStore {
         var log = try activeSessions()
         let current = Set(log.sessions.map(\.id))
         if current.count < 10 {
-            log.sessions += try recentSessions().filter { !current.contains($0.id) }.prefix(10 - current.count)
+            log.sessions += try storedSessions(recentFile).filter { !current.contains($0.id) }.prefix(
+                10 - current.count
+            )
         }
         return log
     }
 
     /// Move completed rows out of the file rewritten on each tool event.
     ///
-    /// Save the display history first. If interrupted between writes, the active copy wins.
+    /// Save the queue and display history before dropping active copies. If interrupted between writes, the active copy wins.
     /// The history can never authorize a cleanup.
     private func archiveFinished(_ log: inout SessionLog) throws {
         let finished = log.sessions.filter(\.canArchive)
         guard !finished.isEmpty else { return }
         let ids = Set(finished.map(\.id))
-        let older = try recentSessions().filter { !ids.contains($0.id) }
+        let waiting = finished.reversed().filter { $0.waitingForCleanup == true }
+        if !waiting.isEmpty {
+            var queue = try storedSessions(cleanupQueueFile)
+            queue.removeAll { ids.contains($0.id) || log.links[$0.agent]?.id != $0.link }
+            queue.append(contentsOf: waiting)
+            try JSONEncoder().encode(queue).write(to: cleanupQueueFile, options: .atomic)
+        }
+        let older = try storedSessions(recentFile).filter { !ids.contains($0.id) }
         try JSONEncoder().encode(Array((finished + older).prefix(10))).write(to: recentFile, options: .atomic)
         log.sessions.removeAll(where: \.canArchive)
     }
@@ -215,8 +229,10 @@ extension RunStore {
                 session.ended = true
                 session.interrupted =
                     !session.pending.isEmpty || ["error", "crash", "interrupt"].contains(event.reason ?? "")
-                if !session.interrupted && (runs.limits.cleanScratch || runs.limits.routeTemporary == true) {
-                    cleanSession(&session, runs: &runs)
+                if !session.interrupted {
+                    session.scratchOnLowDisk = runs.limits.cleanScratch
+                    session.commandsOnLowDisk = runs.limits.routeTemporary == true
+                    cleanSession(&session, runs: &runs, manual: false)
                 }
             default: return
             }
@@ -264,37 +280,108 @@ extension RunStore {
         try changeSessions { log, runs in
             guard let i = log.sessions.firstIndex(where: { $0.id == owner }),
                 log.sessions[i].waitingForRelease == true, log.sessions[i].ended,
-                !log.sessions[i].interrupted, runs.limits.cleanScratch || runs.limits.routeTemporary == true,
+                !log.sessions[i].interrupted,
                 log.links[log.sessions[i].agent]?.id == log.sessions[i].link
             else { return }
-            cleanSession(&log.sessions[i], runs: &runs)
+            // A chat can resume while its last simulator is still resetting.
+            let waiting = log.sessions[i]
+            if log.sessions.contains(where: {
+                $0.agent == waiting.agent && $0.key == waiting.key && !$0.ended && !$0.interrupted
+            }) {
+                log.sessions[i].waitingForRelease = false
+                log.sessions[i].waitingForCleanup = true
+                return
+            }
+            cleanSession(&log.sessions[i], runs: &runs, manual: false)
         }
     }
 
-    private func cleanSession(_ session: inout AgentSession, runs: inout RunLedger) {
+    /// Both paths run under the reservation lock and recheck the current connection.
+    @discardableResult
+    func cleanSessionFiles(manual: Bool) throws -> Int {
+        try changeSessions { log, runs in
+            let limits = runs.limits
+            guard manual || limits.belowMinimum(freeGB()) else { return 0 }
+            var removed = 0
+            let links = log.links
+            let live = Set(log.sessions.map(\.id))
+            let active = log.sessions.filter { !$0.ended && !$0.interrupted }
+
+            func clean(_ session: inout AgentSession) {
+                guard session.waitingForCleanup == true, links[session.agent]?.id == session.link,
+                    !active.contains(where: { $0.agent == session.agent && $0.key == session.key })
+                else { return }
+                let before = session.removed
+                cleanSession(&session, runs: &runs, manual: manual)
+                removed += session.removed - before
+            }
+
+            let saved = try storedSessions(cleanupQueueFile)
+            var queue = saved.filter { !live.contains($0.id) && links[$0.agent]?.id == $0.link }
+            for i in queue.indices {
+                guard manual || limits.belowMinimum(freeGB()) else { break }
+                clean(&queue[i])
+            }
+            if saved != queue {
+                var recent = try storedSessions(recentFile)
+                for i in recent.indices {
+                    if let updated = queue.first(where: { $0.id == recent[i].id }) { recent[i] = updated }
+                }
+                try JSONEncoder().encode(recent).write(to: recentFile, options: .atomic)
+                queue.removeAll { $0.waitingForCleanup != true }
+                try JSONEncoder().encode(queue).write(to: cleanupQueueFile, options: .atomic)
+            }
+            for i in log.sessions.indices.reversed() {
+                guard manual || limits.belowMinimum(freeGB()) else { break }
+                clean(&log.sessions[i])
+            }
+            for i in runs.runs.indices {
+                let run = runs.runs[i]
+                guard run.trackingSession == nil, run.sessionEnded, run.released != nil,
+                    run.scratchOnLowDisk != nil, manual || (limits.cleanScratch && run.scratchOnLowDisk == true)
+                else { continue }
+                removed += cleanTrackedFiles(&runs.runs[i]) { manual || limits.belowMinimum(freeGB()) }
+            }
+            return removed
+        }
+    }
+
+    private func cleanSession(_ session: inout AgentSession, runs: inout RunLedger, manual: Bool) {
+        guard session.ended, !session.interrupted, session.pending.isEmpty else { return }
         let linked = runs.runs.indices.filter { runs.runs[$0].trackingSession == session.id }
         guard linked.allSatisfy({ runs.runs[$0].released != nil || runs.runs[$0].phase == .cancelled }) else {
             session.waitingForRelease = true
             return
         }
         session.waitingForRelease = false
-        if runs.limits.routeTemporary == true, let jobs = session.temporary {
+        let limits = runs.limits
+        func permitted() -> Bool { manual || limits.belowMinimum(freeGB()) }
+        let commands = manual || (session.commandsOnLowDisk == true && limits.routeTemporary == true)
+        let scratch = manual || (session.scratchOnLowDisk == true && limits.cleanScratch)
+        if let jobs = session.temporary {
             for (id, var job) in jobs {
-                session.removed += job.clean()
+                // Empty private directories have no files to retain.
+                guard job.files.isEmpty || (commands && permitted()) else { continue }
+                session.removed += job.clean(while: permitted)
                 session.temporary?[id] = job.files.isEmpty ? nil : job
             }
         }
-        guard runs.limits.cleanScratch else { return }
-        for (name, stamp) in session.scratch {
-            guard let url = try? sessionFile(session, name: name), stamp.removeIfUnchanged(url) else { continue }
-            session.scratch[name] = nil
-            session.removed += 1
+        if scratch {
+            for (name, stamp) in session.scratch {
+                guard permitted() else { break }
+                guard let url = try? sessionFile(session, name: name), stamp.removeIfUnchanged(url) else { continue }
+                session.scratch[name] = nil
+                session.removed += 1
+            }
+            if session.scratch.isEmpty { _ = rmdir(sessionFolder(session).path(percentEncoded: false)) }
         }
-        if session.scratch.isEmpty { _ = rmdir(sessionFolder(session).path(percentEncoded: false)) }
         for i in linked {
             runs.runs[i].sessionEnded = true
-            session.removed += cleanTrackedFiles(&runs.runs[i])
+            if scratch { session.removed += cleanTrackedFiles(&runs.runs[i], while: permitted) }
         }
+        session.waitingForCleanup =
+            !session.scratch.isEmpty || session.temporaryCount > 0
+            || linked.contains { !runs.runs[$0].scratch.isEmpty }
     }
 }
 #endif

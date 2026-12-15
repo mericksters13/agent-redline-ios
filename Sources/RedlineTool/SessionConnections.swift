@@ -18,6 +18,7 @@ struct SessionConnections: View {
             }.runGroup()
             if !model.sessionLog.links.isEmpty {
                 TemporaryRouting(
+                    minimumGB: model.ledger.limits.minimumGB,
                     enabled: Binding(
                         get: { model.ledger.limits.routeTemporary == true },
                         set: { value in model.setRouting(value) }
@@ -60,13 +61,14 @@ struct SessionConnections: View {
 }
 
 struct TemporaryRouting: View {
+    let minimumGB: Int
     @Binding var enabled: Bool
 
     var body: some View {
         Toggle(isOn: $enabled) {
             RunDetail(
                 "Clean up temporary files from commands",
-                "Use a private folder for supported commands. Remove unchanged temporary files when the session ends."
+                "Use private folders for supported commands. Clean ended sessions below \(minimumGB) GB free."
             )
         }
         .toggleStyle(.switch)
@@ -131,6 +133,11 @@ struct SessionHistory: View {
         var parts = [session.files.count == 1 ? "1 edited file" : "\(session.files.count) edited files"]
         if remaining > 0 {
             parts.append(remaining == 1 ? "1 temporary file" : "\(remaining) temporary files")
+        }
+        if session.waitingForRelease == true {
+            parts.append("Waiting for release")
+        } else if session.waitingForCleanup == true && remaining > 0 {
+            parts.append("Kept")
         }
         if session.removed > 0 {
             parts.append(

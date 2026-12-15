@@ -52,10 +52,11 @@ struct SessionTemporary: Codable, Equatable {
         }
     }
 
-    mutating func clean() -> Int {
+    mutating func clean(while permitted: () -> Bool) -> Int {
         guard original else { return 0 }
         let before = files.count
         for (name, stamp) in files {
+            guard permitted() else { break }
             guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\0"),
                 stamp.removeIfUnchanged(folder.appending(component: name))
             else { continue }

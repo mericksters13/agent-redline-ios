@@ -10,7 +10,7 @@ struct RunSettings: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    Text(model.page == .limits ? "Limits for new runs" : "Automatic cleanup")
+                    Text(model.page == .limits ? "Limits for new runs" : "Cleanup")
                         .font(.title.weight(.semibold))
                     Spacer()
                     Button("Save settings") { model.update(limits) }
@@ -90,15 +90,29 @@ struct RunSettings: View {
                 }
                 Divider()
                 Toggle(isOn: $limits.cleanScratch) {
-                    RunDetail("When a session ends", "Remove only unchanged temporary files the agent registered.")
+                    RunDetail(
+                        "Registered temporary files",
+                        "Remove unchanged files from ended sessions below \(limits.minimumGB) GB free."
+                    )
                 }
             }.toggleStyle(.switch).runGroup()
             TemporaryRouting(
+                minimumGB: limits.minimumGB,
                 enabled: Binding(
                     get: { limits.routeTemporary == true },
                     set: { limits.routeTemporary = $0 }
                 )
             ).padding(.top, 10)
+            HStack(spacing: 16) {
+                RunDetail(
+                    "Session files",
+                    "Remove unchanged temporary files from ended sessions now, regardless of the disk limit or automatic settings."
+                )
+                Button("Clean up now") { model.cleanUpNow() }.runButton()
+            }.runGroup().padding(.top, 10)
+            if let result = model.cleanupResult {
+                Text(result).foregroundStyle(.secondary).padding(.top, 8)
+            }
             SessionHistory(model: model)
             Text("Redline leaves worktrees, shared caches, pinned builds and saved reports alone.")
                 .foregroundStyle(.secondary).padding(.top, 15)

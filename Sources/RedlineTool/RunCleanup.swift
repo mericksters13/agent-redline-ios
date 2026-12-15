@@ -131,17 +131,27 @@ extension RunStore {
             guard !indices.isEmpty,
                 indices.allSatisfy({ ledger.runs[$0].released != nil || ledger.runs[$0].phase == .cancelled })
             else { throw RunProblem("Finish or cancel all requests for this session first.") }
+            let limits = ledger.limits
             for i in indices {
-                ledger.runs[i].sessionEnded = true
-                guard ledger.limits.cleanScratch else { continue }
-                _ = cleanTrackedFiles(&ledger.runs[i])
+                // Only the chat's own end event can release files attached to an agent.
+                if ledger.runs[i].trackingSession != nil {
+                    ledger.runs[i].sessionEnded = true
+                    continue
+                }
+                if !ledger.runs[i].sessionEnded {
+                    ledger.runs[i].sessionEnded = true
+                    ledger.runs[i].scratchOnLowDisk = limits.cleanScratch
+                }
+                guard limits.cleanScratch, ledger.runs[i].scratchOnLowDisk == true else { continue }
+                _ = cleanTrackedFiles(&ledger.runs[i]) { limits.belowMinimum(freeGB()) }
             }
         }
     }
 
-    func cleanTrackedFiles(_ run: inout SimulatorRun) -> Int {
+    func cleanTrackedFiles(_ run: inout SimulatorRun, while permitted: () -> Bool) -> Int {
         let count = run.scratch.count
         for (name, stamp) in run.scratch {
+            guard permitted() else { break }
             guard let url = try? temporary(run.id, name), stamp.removeIfUnchanged(url) else { continue }
             run.scratch[name] = nil
         }
@@ -167,7 +177,7 @@ extension RunStore {
             switch trigger {
             case .release: guard ledger.limits.cleanReleased else { return }
             case .lowDisk:
-                guard ledger.limits.cleanLowDisk, let free = freeGB(), free < ledger.limits.minimumGB else { return }
+                guard ledger.limits.cleanLowDisk, ledger.limits.belowMinimum(freeGB()) else { return }
             case .manual: break
             }
             try checkFolder(id)
@@ -192,13 +202,20 @@ extension RunStore {
 
     func relieveDisk() throws {
         let ledger = try read()
-        guard ledger.limits.cleanLowDisk else { return }
+        let limits = ledger.limits
+        guard limits.cleanLowDisk || limits.cleanScratch || limits.routeTemporary == true,
+            limits.belowMinimum(freeGB())
+        else { return }
+        if limits.cleanScratch || limits.routeTemporary == true {
+            try cleanSessionFiles(manual: false)
+        }
+        guard limits.cleanLowDisk else { return }
         let candidates = ledger.runs.filter {
             $0.released != nil && !$0.removedBuild && !$0.keepBuild && $0.build != nil
         }
         .sorted { ($0.released ?? .distantFuture) < ($1.released ?? .distantFuture) }
         for run in candidates {
-            guard let free = freeGB(), free < ledger.limits.minimumGB else { return }
+            guard limits.belowMinimum(freeGB()) else { return }
             // A changed or missing build stays protected. Continue with the next eligible one.
             try? removeBuild(run.id, trigger: .lowDisk)
         }

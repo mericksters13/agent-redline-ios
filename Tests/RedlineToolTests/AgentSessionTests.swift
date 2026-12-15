@@ -31,7 +31,10 @@ struct AgentSessionTests {
 
     private func begin(clean: Bool = true) throws -> UUID {
         let id = try connect()
-        try store.change { $0.limits.cleanScratch = clean }
+        try store.change {
+            $0.limits.cleanScratch = clean
+            $0.limits.minimumGB = Int.max
+        }
         try event("SessionStart", id)
         try event("PreToolUse", id)
         return id
@@ -189,7 +192,7 @@ struct AgentSessionTests {
         #expect(try store.sessions().sessions.first?.removed == 1)
     }
 
-    @Test func anActiveReservationKeepsSessionFiles() throws {
+    @Test(arguments: [false, true]) func anActiveReservationKeepsSessionFiles(resumed: Bool) throws {
         let id = try begin()
         let owner = try #require(store.sessions().sessions.first?.id)
         let request = RunRequest(
@@ -207,11 +210,24 @@ struct AgentSessionTests {
         try event("SessionEnd", id)
         #expect(FileManager.default.fileExists(atPath: saved.path))
         #expect(try store.sessions().sessions.first?.waitingForRelease == true)
+        #expect(try store.cleanSessionFiles(manual: true) == 0)
+        if resumed {
+            try event("SessionStart", id)
+        } else {
+            try store.change { $0.limits.minimumGB = 0 }
+        }
         try store.change {
             $0.runs[0].released = .now
             $0.runs[0].phase = .finished
         }
         try store.resumeCleanup(for: owner)
+        #expect(FileManager.default.fileExists(atPath: saved.path))
+        if resumed {
+            #expect(try store.cleanSessionFiles(manual: true) == 0)
+            #expect(FileManager.default.fileExists(atPath: saved.path))
+            return
+        }
+        #expect(try store.cleanSessionFiles(manual: true) == 1)
         #expect(!FileManager.default.fileExists(atPath: saved.path))
         #expect(try store.sessions().sessions.first?.waitingForRelease == false)
     }
@@ -233,6 +249,106 @@ struct AgentSessionTests {
         try event("PostToolUse", link)
         try event("SessionEnd", link)
         #expect(try store.activeSessions().sessions.last?.ended == true)
+    }
+
+    @Test func diskMinimumIsStrictAndUnknownCapacityProtectsFiles() {
+        let limits = RunLimits(minimumGB: 40)
+        #expect(!limits.belowMinimum(nil))
+        #expect(!limits.belowMinimum(41))
+        #expect(!limits.belowMinimum(40))
+        #expect(limits.belowMinimum(39))
+    }
+
+    @Test func waitForPressureBeyondTheDashboardHistory() throws {
+        let link = try begin()
+        try store.change { $0.limits.minimumGB = 0 }
+        let file = try store.saveScratch("kept", data: Data([7]), environment: env)
+        try event("PostToolUse", link)
+        try event("SessionEnd", link)
+        try store.relieveDisk()
+        #expect(try Data(contentsOf: file) == Data([7]))
+        #expect(try store.sessions().sessions.first?.waitingForCleanup == true)
+        for n in 0..<12 {
+            try event("SessionStart", link, key: "next-\(n)")
+            try event("SessionEnd", link, key: "next-\(n)")
+        }
+        #expect(try !store.sessions().sessions.contains { $0.key == "first" })
+        try store.change { $0.limits.minimumGB = Int.max }
+        try store.relieveDisk()
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(try store.cleanSessionFiles(manual: true) == 0)
+    }
+
+    @Test func manualCleanupProtectsActiveChangedAndInterruptedFiles() throws {
+        let link = try begin(clean: false)
+        try store.change { $0.limits.minimumGB = 0 }
+        let kept = try store.saveScratch("changed", data: Data([1]), environment: env)
+        let disposable = try store.saveScratch("delete", data: Data([2]), environment: env)
+        #expect(try store.cleanSessionFiles(manual: true) == 0)
+        try event("PostToolUse", link)
+        try event("SessionEnd", link)
+        try Data([1, 2, 3]).write(to: kept)
+        try event("SessionStart", link, key: "other")
+        try event("PreToolUse", link, key: "other")
+        let active = try store.saveScratch("other", data: Data([4]), environment: ["CODEX_THREAD_ID": "other"])
+        #expect(try store.cleanSessionFiles(manual: true) == 1)
+        #expect(!FileManager.default.fileExists(atPath: disposable.path))
+        #expect(try store.sessions().sessions.last?.removed == 1)
+        try event("SessionEnd", link, key: "other")
+        #expect(try store.cleanSessionFiles(manual: true) == 0)
+        #expect(try Data(contentsOf: kept) == Data([1, 2, 3]))
+        #expect(try Data(contentsOf: active) == Data([4]))
+    }
+
+    @Test func disconnectedAndResumedSessionsKeepDeferredFiles() throws {
+        let link = try begin()
+        try store.change { $0.limits.minimumGB = 0 }
+        let file = try store.saveScratch("file", data: Data([1]), environment: env)
+        try event("PostToolUse", link)
+        try event("SessionEnd", link)
+        try event("SessionStart", link)
+        #expect(try store.cleanSessionFiles(manual: true) == 0)
+        try store.setTracking(.codex, executable: nil, file: settings)
+        _ = try connect()
+        try store.change { $0.limits.minimumGB = Int.max }
+        try store.relieveDisk()
+        #expect(try store.cleanSessionFiles(manual: true) == 0)
+        #expect(try Data(contentsOf: file) == Data([1]))
+    }
+
+    @Test func disablingCleanupProtectsDeferredFiles() throws {
+        let link = try begin()
+        try store.change { $0.limits.minimumGB = 0 }
+        let file = try store.saveScratch("kept", data: Data([1]), environment: env)
+        try event("PostToolUse", link)
+        try event("SessionEnd", link)
+        try store.change {
+            $0.limits.minimumGB = Int.max
+            $0.limits.cleanScratch = false
+            $0.limits.cleanLowDisk = true
+        }
+        try store.relieveDisk()
+        #expect(try Data(contentsOf: file) == Data([1]))
+    }
+
+    @Test @MainActor func savingLimitsRefreshesCleanupResultsWhileCovered() async throws {
+        let link = try begin()
+        try store.change { $0.limits.minimumGB = 0 }
+        let file = try store.saveScratch("queued", data: Data([1]), environment: env)
+        try event("PostToolUse", link)
+        try event("SessionEnd", link)
+        let model = RunModel(store: store)
+        model.page = .cleanup
+        await model.refresh()
+        #expect(model.sessionLog.sessions.first?.waitingForCleanup == true)
+        model.page = .limits
+        model.dashboardVisible = false
+        var limits = model.ledger.limits
+        limits.minimumGB = Int.max
+        model.update(limits)
+        while model.busy { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(model.sessionLog.sessions.first?.removed == 1)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
     }
 
     @Test func openFileStaysOnDisk() throws {

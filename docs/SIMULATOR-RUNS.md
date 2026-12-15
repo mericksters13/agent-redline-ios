@@ -79,7 +79,7 @@ before removal. On macOS 27 with the new SDK the system also checks for busy fil
 A reference saved for future use is invisible to this check. Keep lasting outputs outside the temporary folder.
 
 For a command that supplies a matching session ID, `redline scratch <filename> < input` creates a new registered file.
-**When a session ends** controls these files and registered simulator scratch files separately.
+**Registered temporary files** controls automatic cleanup for these files and registered simulator scratch files.
 Simulator reservations can link to a chat when the command provides one matching active session ID.
 If the agent omits the ID, use the normal simulator commands below.
 
@@ -260,8 +260,25 @@ when you save. A reset always clears the simulator regardless of those settings.
 |---|---|
 | Released builds | Only the private DerivedData for a run after a successful reset. |
 | Low disk space | Oldest eligible released builds, one at a time. Redline checks free space again before each removal, before admission and once a minute while the hub runs. |
-| When a session ends | Unchanged files registered with Redline after the session ends and its runs stop. |
-| Clean up temporary files from commands | Unchanged files from [supported commands](#track-sessions-and-temporary-files) in private temporary folders after session end and release. |
+| Registered temporary files | Unchanged files registered with Redline, when free space falls below the minimum. |
+| Clean up temporary files from commands | Unchanged files from [supported commands](#track-sessions-and-temporary-files) in private temporary folders below the same minimum. |
+
+### Session files
+
+The two temporary file switches use **Limits > Minimum free space** independently of build cleanup.
+Redline waits for the session to end and for its last simulator reservation to finish or cancel.
+An agent hook ends a connected chat. For a standalone simulator run, use `redline sim end`.
+
+With 83 GB free and a 20 GB minimum, Redline keeps the files. It also keeps them at exactly 20 GB
+or when free space is unknown. The next low disk check can clean eligible files even if their
+sessions have left the dashboard. Redline checks at session end, on release, when you save settings,
+before new runs and once a minute while the hub runs. It checks the minimum before each file removal.
+The relevant switch must be on at session end and when cleanup runs.
+
+Choose **Cleanup > Clean up now** to remove eligible temporary files from ended sessions immediately,
+even when automatic cleanup is off. This action applies to all eligible sessions and reports how many
+files Redline removed. It skips open or interrupted sessions, disconnected agents and changed or linked files.
+It leaves builds and simulator data alone.
 
 Pin a build with **Keep build** before finishing. Use **Cleanup** to review retained builds and confirm
 an individual removal. A changed build, a replaced directory, a Git checkout inside the build, or
@@ -269,7 +286,7 @@ an unreadable folder can prevent removal. Redline never sweeps worktrees, shared
 temporary folders. It cannot discover arbitrary files an agent writes elsewhere. Logs, reports and
 unregistered files stay available. If safe cleanup cannot meet the minimum, new runs wait.
 
-![Cleanup shows all four switches off.](images/redline-cleanup.png)
+![Cleanup shows four automatic settings and Clean up now for ended sessions.](images/redline-cleanup.png)
 
 ## Verification
 

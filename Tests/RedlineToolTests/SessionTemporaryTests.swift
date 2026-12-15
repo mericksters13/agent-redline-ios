@@ -43,7 +43,10 @@ struct SessionTemporaryTests {
         #expect(try store.receive(event, agent: agent, connection: id) == nil)
         event = tool("python3 sample.py", "PostToolUse")
         try store.receive(event, agent: agent, connection: id)
-        try store.change { $0.limits.routeTemporary = true }
+        try store.change {
+            $0.limits.routeTemporary = true
+            $0.limits.minimumGB = Int.max
+        }
         event = tool("python3 sample.py", "PreToolUse", call: "next")
         let replacement = try store.receive(event, agent: agent, connection: id)
         let command = try #require(replacement)
@@ -92,10 +95,27 @@ struct SessionTemporaryTests {
         #expect(!saved.contains("python3 sample.py"))
     }
 
+    @Test func cleanupStopsWhenTheLimitIsMet() throws {
+        var job = try SessionTemporary.create()
+        defer { try? FileManager.default.removeItem(at: job.folder) }
+        for name in ["one", "two"] {
+            try Data([1]).write(to: job.folder.appending(component: name))
+        }
+        job.capture(limit: 2)
+        var samples = [39, 40]
+        let limits = RunLimits(minimumGB: 40)
+        let removed = job.clean { limits.belowMinimum(samples.removeFirst()) }
+        #expect(removed == 1 && job.files.count == 1)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: job.folder.path).count == 1)
+    }
+
     @Test func incompleteCommandKeepsFiles() throws {
         try store.setTracking(.codex, executable: "/usr/bin/true", file: root.url.appending(component: "hooks.json"))
         let id = try #require(store.sessions().links["codex"]?.id)
-        try store.change { $0.limits.routeTemporary = true }
+        try store.change {
+            $0.limits.routeTemporary = true
+            $0.limits.minimumGB = Int.max
+        }
         var event = tool("mktemp", "SessionStart")
         try store.receive(event, agent: .codex, connection: id)
         event = tool("mktemp", "PreToolUse")
