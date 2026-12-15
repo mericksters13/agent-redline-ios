@@ -67,7 +67,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let dashboard = window ?? makeWindow()
         if dashboard.isMiniaturized { dashboard.deminiaturize(nil) }
         dashboard.makeKeyAndOrderFront(nil)
-        model.dashboardVisible = dashboard.isVisible
+        model.dashboardVisible = dashboard.occlusionState.contains(.visible)
         NSApp.activate()
     }
 

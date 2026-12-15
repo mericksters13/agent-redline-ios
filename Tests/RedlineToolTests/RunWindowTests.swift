@@ -8,6 +8,16 @@ import Testing
 ///
 /// The screenshot contains the agent's task and simulator screen.
 struct RunWindowTests {
+    @Test @MainActor func hiddenDashboardLoadsSetupWithoutPolling() async {
+        let folder = TemporaryFolder("DashboardVisibility")
+        let model = RunModel(store: RunStore(HubPaths(root: folder.url)))
+        model.dashboardVisible = false
+        await model.startDashboard()
+        #expect(model.checkedWelcome && model.showingSetup)
+        await model.observe()
+        #expect(model.free == nil)
+    }
+
     @Test @MainActor func selectionTracksTheRunInsteadOfItsRow() {
         let folder = TemporaryFolder("DashboardSelection")
         let model = RunModel(store: RunStore(HubPaths(root: folder.url)))

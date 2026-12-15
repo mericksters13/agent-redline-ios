@@ -108,7 +108,7 @@ final class RunModel {
     init(store: RunStore) { self.store = store }
 
     func observe() async {
-        while !Task.isCancelled {
+        while dashboardVisible && !Task.isCancelled {
             await refresh()
             do { try await Task.sleep(for: .seconds(3)) } catch { return }
         }
