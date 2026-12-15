@@ -9,7 +9,7 @@ struct SessionConnections: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Connect your agents").font(.headline)
             Text(
-                "Install local hooks to track sessions and edited paths. Redline does not save prompts or file contents."
+                "Connect to track sessions and edited paths. Redline checks your limits before supported simulator starts. Add a device in Simulators first."
             )
             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             VStack(spacing: 0) {
@@ -141,6 +141,7 @@ struct SessionHistory: View {
             + model.ledger.runs.filter { $0.trackingSession == session.id }
             .reduce(0) { $0 + $1.scratch.count }
         var parts = [session.files.count == 1 ? "1 edited file" : "\(session.files.count) edited files"]
+        if let block = session.simulatorBlock { parts.insert("Simulator blocked. " + block, at: 0) }
         if remaining > 0 {
             parts.append(remaining == 1 ? "1 temporary file" : "\(remaining) temporary files")
         }

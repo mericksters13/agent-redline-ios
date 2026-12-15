@@ -72,10 +72,25 @@ final class RunMonitor {
             }
         }
         pressure.resume()
+        queue.async {
+            let store = RunStore(paths)
+            guard FileManager.default.fileExists(atPath: store.root.path) else { return }
+            try? store.changeSessions { log, _ in
+                for agent in Agent.allCases {
+                    try? log.links[agent.rawValue]?.upgradeSimulatorMatcher(
+                        agent,
+                        file: AgentSettings.fileURL(for: agent)
+                    )
+                }
+            }
+        }
         timer.schedule(deadline: .now() + 60, repeating: 60, leeway: .seconds(10))
         timer.setEventHandler {
             let store = RunStore(paths)
-            if FileManager.default.fileExists(atPath: store.root.path) { try? store.relieveDisk() }
+            if FileManager.default.fileExists(atPath: store.root.path) {
+                try? store.finishSessionBoots()
+                try? store.relieveDisk()
+            }
         }
         timer.resume()
     }

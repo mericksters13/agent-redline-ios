@@ -17,7 +17,8 @@ struct SessionLink: Codable, Equatable {
     static let events = ["SessionStart", "PreToolUse", "PostToolUse", "SessionEnd"]
 
     private static func matcher(_ event: String) -> String? {
-        event.hasSuffix("ToolUse") ? "^(Bash|Write|Edit|MultiEdit|apply_patch)$" : nil
+        if event == "PreToolUse" { return "^(Bash|Write|Edit|MultiEdit|apply_patch|\(SimulatorIntent.tools))$" }
+        return event == "PostToolUse" ? "^(Bash|Write|Edit|MultiEdit|apply_patch)$" : nil
     }
 
     func installed(_ agent: Agent, in file: URL) -> Bool {
@@ -35,6 +36,51 @@ struct SessionLink: Codable, Equatable {
                     $0["type"] as? String == "command" && $0["command"] as? String == command(agent)
                 }
             }
+        }
+    }
+
+    /// Upgrade only the original, standalone PreToolUse group.
+    ///
+    /// Keep the connection and
+    /// other settings, including the agent's own trust decisions, unchanged.
+    func upgradeSimulatorMatcher(_ agent: Agent, file: URL) throws {
+        guard !installed(agent, in: file),
+            (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) == nil
+        else { return }
+        try AgentSettings.update(file) { source in
+            guard source["disableAllHooks"] as? Bool != true,
+                var events = source["hooks"] as? [String: Any],
+                var groups = events["PreToolUse"] as? [[String: Any]]
+            else { return source }
+            var index: Int?
+            for event in Self.events {
+                guard let entries = events[event] as? [[String: Any]] else { return source }
+                let owned = entries.indices.filter { i in
+                    let items = entries[i]["hooks"] as? [[String: Any]] ?? []
+                    return items.contains { $0["command"] as? String == command(agent) }
+                }
+                guard owned.count == 1, let i = owned.first else { return source }
+                var expected: [String: Any] = [
+                    "hooks": [
+                        [
+                            "type": "command", "command": command(agent),
+                            "timeout": event == "SessionEnd" ? 3 : 5,
+                            "statusMessage": "Redline session tracking",
+                        ]
+                    ]
+                ]
+                expected["matcher"] = Self.matcher(event == "PreToolUse" ? "PostToolUse" : event)
+                guard NSDictionary(dictionary: expected).isEqual(to: entries[i]) else { return source }
+                if event == "PreToolUse" { index = i }
+            }
+            guard let index, var items = groups[index]["hooks"] as? [[String: Any]] else { return source }
+            items[0]["timeout"] = 45
+            groups[index]["matcher"] = Self.matcher("PreToolUse")
+            groups[index]["hooks"] = items
+            events["PreToolUse"] = groups
+            var result = source
+            result["hooks"] = events
+            return result
         }
     }
 
@@ -72,7 +118,8 @@ struct SessionLink: Codable, Equatable {
                         "hooks": [
                             [
                                 "type": "command", "command": new.command(agent),
-                                "timeout": event == "SessionEnd" ? 3 : 5, "statusMessage": "Redline session tracking",
+                                "timeout": event == "PreToolUse" ? 45 : (event == "SessionEnd" ? 3 : 5),
+                                "statusMessage": "Redline session tracking",
                             ]
                         ]
                     ]

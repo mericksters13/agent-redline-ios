@@ -101,9 +101,31 @@ if Bundle.main.bundleURL.pathExtension == "app", arguments.first?.hasPrefix("-")
 
 if arguments.first == "session-hook" {
     let input = FileHandle.standardInput.readDataToEndOfFile()
-    guard arguments.count == 3, let agent = Agent(rawValue: arguments[1]), let link = UUID(uuidString: arguments[2]),
-        let event = try? JSONDecoder().decode(SessionEvent.self, from: input)
+    guard arguments.count == 3, let agent = Agent(rawValue: arguments[1]), let link = UUID(uuidString: arguments[2])
     else { exit(0) }
+    guard let event = try? JSONDecoder().decode(SessionEvent.self, from: input) else {
+        if let json = try? JSONSerialization.jsonObject(with: input) as? [String: Any],
+            json["hook_event_name"] as? String == "PreToolUse", let name = json["tool_name"] as? String,
+            name == SimulatorIntent.control || name.hasPrefix(SimulatorIntent.xcode) || name == "Bash"
+        {
+            printError("Redline cannot verify this simulator request.")
+            exit(2)
+        }
+        exit(0)
+    }
+    if let intent = SimulatorIntent.parse(event) {
+        // Return a blocking result before the agent times out on a stalled Xcode call.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 35) {
+            printError("Redline timed out while checking the simulator. Check the reservation.")
+            exit(2)
+        }
+        guard let reply = try? RunStore(paths).simulatorReply(intent, event: event, agent: agent, link: link)
+        else { exit(2) }
+        if !reply.isEmpty { FileHandle.standardOutput.write(reply + Data("\n".utf8)) }
+        exit(0)
+    }
+    // Simulator hooks only subscribe to PreToolUse. Passive operations have no matching PostToolUse.
+    if event.toolName == SimulatorIntent.control { exit(0) }
     do {
         if let command = try RunStore(paths).receive(event, agent: agent, connection: link) {
             let response = try SessionEvent.reply(command, input: input, agent: agent)

@@ -32,6 +32,7 @@ struct AgentSession: Codable, Equatable, Identifiable {
     var waitingForCleanup: Bool?
     var scratchOnLowDisk: Bool?
     var commandsOnLowDisk: Bool?
+    var simulatorBlock: String?
     var removed = 0
 
     var temporaryCount: Int { temporary?.values.reduce(0) { $0 + $1.files.count } ?? 0 }
@@ -48,11 +49,14 @@ struct SessionEvent: Decodable {
     struct Input: Decodable {
         enum CodingKeys: String, CodingKey {
             case filePath = "file_path"
-            case command
+            case command, action, device, simulatorId
             case background = "run_in_background"
         }
         var filePath: String?
         var command: String?
+        var action: String?
+        var device: String?
+        var simulatorId: String?
         var background: Bool?
     }
 

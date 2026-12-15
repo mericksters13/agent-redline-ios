@@ -80,6 +80,7 @@ struct SimulatorRun: Codable, Equatable, Identifiable {
     var keepBuild = false
     var scratch: [String: FileStamp] = [:]
     var trackingSession: UUID?
+    var sessionBoot: Bool?
     var sessionEnded = false
     var scratchOnLowDisk: Bool?
     var waitingUntil: Date?
@@ -134,12 +135,13 @@ struct RunLedger: Codable, Equatable {
     }
 
     /// Either return the complete set or hold nothing, even if both profiles are identical.
-    private func available(_ profiles: [SimulatorProfile]) -> [ManagedSimulator]? {
+    private func available(_ profiles: [SimulatorProfile], preferredDevice: UUID? = nil) -> [ManagedSimulator]? {
         var selected: [ManagedSimulator] = []
         for profile in profiles {
             guard
                 let free = devices.first(where: { device in
-                    device.profile == profile && occupant(device.id) == nil && !selected.contains { $0.id == device.id }
+                    (preferredDevice == nil || preferredDevice == device.id) && device.profile == profile
+                        && occupant(device.id) == nil && !selected.contains { $0.id == device.id }
                 })
             else { return nil }
             selected.append(free)
@@ -155,7 +157,9 @@ struct RunLedger: Codable, Equatable {
     /// Only a caller actively waiting in the queue has priority.
     ///
     /// A departed agent cannot block later requests.
-    mutating func claim(_ request: RunRequest, pressure: String?, now: Date = .now) throws -> SimulatorRun {
+    mutating func claim(_ request: RunRequest, pressure: String?, now: Date = .now, preferredDevice: UUID? = nil) throws
+        -> SimulatorRun
+    {
         try request.validateCombination()
         if let existing = runs.first(where: { $0.request.key == request.key }) {
             guard existing.request == request else { throw RunProblem("That request ID already has a different job.") }
@@ -184,7 +188,7 @@ struct RunLedger: Codable, Equatable {
                 && available($0.request.profiles) != nil
         }) {
             runs[i].reason = "An earlier request is waiting for this model."
-        } else if let free = available(needed) {
+        } else if let free = available(needed, preferredDevice: preferredDevice) {
             runs[i].phase = .building
             runs[i].worker = getpid()
             runs[i].device = free.first?.id

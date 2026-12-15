@@ -56,6 +56,34 @@ Report delivery and session tracking are separate. Connecting does not require p
    Redline shows the session status, edits the agent reported, and counts of tracked and removed files.
    **Disconnect** removes that connection's hooks and leaves unfinished work in place.
 
+### Simulator starts in connected chats
+
+Create a dedicated iPhone in **Simulators** once. Connect the agent and start a new chat.
+There is no special launch prompt. Redline checks supported starts before the tool runs
+using the [Claude Code](https://code.claude.com/docs/en/hooks#pretooluse) or
+[Codex](https://developers.openai.com/codex/hooks/) hook. It never grants tool permissions.
+On launch the app updates intact older Redline connections. Custom hooks stay unchanged.
+An agent can require another review after a hook changes.
+
+- For Claude Code's iOS Simulator `control` tool with action `attach`, or a direct
+  `open -a Simulator`, Redline uses a managed iPhone by default. An explicit device must match.
+- For a simple `xcrun simctl boot <device>` or XcodeBuildMCP `boot_sim` with a simulator ID,
+  Redline looks up that device in the pool. It never takes over a personal simulator.
+- Redline checks the active session, disk, CPU, memory warnings, queue and simulator slots.
+  If it can start the device, it reserves it and boots it through Xcode. The agent sees a denial
+  for the duplicate launch with the reserved device ID. This boots the device in the background.
+  It does not attach the original controller, show a window or guarantee screenshots.
+- If blocked, check **Recent sessions** for the reason. There is no background retry.
+  Check **Runs** for the reservation. The running Mac app checks for normal session ends
+  once a minute and resets devices that it started this way. Interrupted sessions need review.
+  Existing build runs still use **Finish run**.
+
+Redline blocks recognized compound boot commands and simulator creation requests.
+It requires an explicit reserved device ID for subsequent simulator controls and for the
+XcodeBuildMCP open, build-and-run, test and launch tools it recognizes.
+The hooks cannot control a command hidden inside a script, an unrecognized tool,
+another application or a client that skips the hook. This is not a system-wide block.
+
 ### What Redline can see
 
 The hooks run on session start, before and after supported tools, and on session end.
