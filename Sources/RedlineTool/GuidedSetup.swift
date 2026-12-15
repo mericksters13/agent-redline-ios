@@ -56,6 +56,11 @@ struct GuidedSetup: View {
                                         ? "Use the Redline command in Terminal."
                                         : "Ask your agent to check Xcode and reuse managed simulators."
                                 )
+                                SessionConnections(model: model)
+                                if let error = model.error {
+                                    Text(error).foregroundStyle(.red)
+                                }
+                                Divider()
                                 SetupInstructions(manual: manual)
                             case .limits: thresholds
                             case .simulator: simulator
@@ -75,7 +80,7 @@ struct GuidedSetup: View {
         .background(.primary.opacity(0.04))
         .background(.background)
         .ignoresSafeArea(.container, edges: .top)
-        .disabled(busy)
+        .disabled(busy || model.busy)
         .onChange(of: model.ledger.limits) {
             if step == .verify { invalidateChecks() }
         }
@@ -246,6 +251,20 @@ struct GuidedSetup: View {
         }
     }
 
+    @ViewBuilder private var sessionChecks: some View {
+        ForEach(Agent.allCases, id: \.rawValue) { agent in
+            if let link = model.sessionLog.links[agent.rawValue] {
+                let ready = link.verified && !model.missingHooks.contains(agent)
+                Divider()
+                result(
+                    "\(agent.name) hooks",
+                    ready ? "Connected" : "Waiting for a session. Review Connections.",
+                    passed: ready ? true : nil
+                )
+            }
+        }
+    }
+
     private var verified: Bool { checked != nil && agents?.contains(where: { $0.health == .working }) == true }
 
     static func resultTitle(agents: [HubWindowModel.AgentRow]?, reserved: Bool) -> String {
@@ -282,9 +301,10 @@ struct GuidedSetup: View {
                     .label ?? "Choose a simulator.",
                 passed: checked != nil ? true : (reservationError != nil ? false : nil)
             )
+            sessionChecks
         }.runGroup()
         Text(
-            "One working agent is enough. Only jobs started through Redline enter the queue. These checks do not test project builds or report delivery."
+            "One working agent is enough for simulator runs. Agent access does not verify session hooks or report delivery."
         )
         .foregroundStyle(.secondary)
     }

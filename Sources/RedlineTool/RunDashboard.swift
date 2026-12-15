@@ -18,6 +18,17 @@ struct RunDashboard: View {
         .frame(minWidth: 1040, minHeight: 600)
         .tint(.primary)
         .task { await model.startDashboard() }
+        .task(id: model.dashboardVisible && model.checkedWelcome) {
+            if model.dashboardVisible && model.checkedWelcome { await model.observe() }
+        }
+        .task(id: model.page) {
+            if model.dashboardVisible && (model.page == .connections || model.page == .cleanup) {
+                await model.refresh()
+            }
+        }
+        .task(id: model.showingSetup) {
+            if model.dashboardVisible && model.showingSetup { await model.refresh() }
+        }
     }
 
     private var dashboard: some View {
@@ -41,7 +52,7 @@ struct RunDashboard: View {
                         case .runs: RunList(model: model)
                         case .simulators: RunSimulators(model: model)
                         case .reports: ReportInbox(model: connections)
-                        case .connections: ConnectionsView(model: connections)
+                        case .connections: ConnectionsView(model: connections, runs: model)
                         case .workflow: RunWorkflow(model: model)
                         case .limits, .cleanup: RunSettings(model: model).id(model.page)
                         }
@@ -68,8 +79,8 @@ struct RunDashboard: View {
         .background(.background)
         .tint(.primary)
         .ignoresSafeArea(.container, edges: .top)
-        .task(id: model.page) {
-            guard model.page == .connections || model.page == .reports else { return }
+        .task(id: model.dashboardVisible ? model.page : nil) {
+            guard model.dashboardVisible, model.page == .connections || model.page == .reports else { return }
             await connections.observe(checkConnections: model.page == .connections)
         }
     }

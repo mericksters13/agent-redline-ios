@@ -18,7 +18,7 @@ If you already have managed simulators, runs, custom limits or an inbox with rep
 
 1. Choose **Use an agent** or **Set up manually**. Copy the prompt into a project chat or open the command reference.
    **View instructions** lets you copy optional project rules into AGENTS.md or CLAUDE.md.
-   Redline leaves your files alone. Agents can still use other tools.
+   Choose **Connect** to [track agent sessions](#track-sessions-and-temporary-files). Agents can still use other tools.
 2. Review the current limits. **Use suggested** fills in starting values based on memory, CPU cores and free space.
    Select **Save and continue** to apply edits. Redline keeps your existing cleanup settings.
 3. Select a runtime and model from Xcode. The guide prefers a matching managed device.
@@ -35,6 +35,53 @@ It suggests keeping 20 GB free, or 30 GB when at least 100 GB is free. The sugge
 is 75% below eight cores and 85% otherwise. A paired run needs at least two slots.
 
 ![Choose the simulator limit, minimum free space and CPU limit before starting runs.](images/redline-limits.png)
+
+## Track sessions and temporary files
+
+Choose **Connect** for Codex or Claude Code during guided setup or in **Connections**.
+Redline installs four local hooks in the agent's default user settings. It keeps other hooks and settings.
+Report delivery and session tracking are separate. Connecting does not require project instructions or a launcher.
+
+![Guided setup shows the Codex review step and the Claude Code connection button.](images/redline-session-setup.png)
+
+1. For [Codex](https://learn.chatgpt.com/docs/hooks), open `/hooks` in Codex and review all four Redline session hooks.
+   For [Claude Code](https://code.claude.com/docs/en/hooks), start a new chat in a trusted project.
+   Custom agent profiles can use different settings files. Redline only changes the default files.
+2. Start a new session. **Connected** means Redline received a session start.
+   It cannot confirm the other hooks have permission until the agent sends those events.
+   If a hook is missing, use **Repair** and repeat the trust check.
+3. To manage temporary files, turn on **Clean up temporary files from commands**.
+   The switch saves immediately in setup and **Connections**. Under **Cleanup**, choose **Save settings**.
+4. Check **Recent sessions** in **Connections** or **Cleanup**.
+   Redline shows the session status, edits the agent reported, and counts of tracked and removed files.
+   **Disconnect** removes that connection's hooks and leaves unfinished work in place.
+
+### What Redline can see
+
+The hooks run on session start, before and after supported tools, and on session end.
+Redline stores session and tool identifiers, the project folder name, reported edit paths and file metadata locally.
+It does not store prompts, command text, tool output or file contents in the session log.
+The dashboard shows up to ten sessions and 50 paths per session. Shell commands can write files without reporting an edit.
+Redline never uses an edit path as permission to delete the file.
+
+With temporary cleanup enabled, Redline sets `TMPDIR` to a new private folder for each supported command.
+It keeps the working directory unchanged. This applies to simple foreground invocations of
+`mktemp`, `python3`, `node`, `swift`, `swiftc`, `xcodebuild` and `xcrun` through the agent's Bash tool.
+Compound commands, shell expansion, quoted arguments, explicit `TMPDIR` assignments and background requests are skipped.
+A tool can ignore `TMPDIR`. Explicit output paths, nested folders and files created after the tool returns stay in place.
+Redline limits this feature to 128 calls and 256 tracked files per session. It does not scan the disk for additional files.
+
+After a matched tool call, Redline records regular files directly inside its private folder.
+It waits for the session end and release of all linked simulator reservations before checking them again.
+A quiet chat or a finished answer does not end a session. A missing end event can leave a session open.
+Redline keeps interrupted work, changed files, links and files in use. Older systems check for open handles
+before removal. On macOS 27 with the new SDK the system also checks for busy files at removal.
+A reference saved for future use is invisible to this check. Keep lasting outputs outside the temporary folder.
+
+For a command that supplies a matching session ID, `redline scratch <filename> < input` creates a new registered file.
+**When a session ends** controls these files and registered simulator scratch files separately.
+Simulator reservations can link to a chat when the command provides one matching active session ID.
+If the agent omits the ID, use the normal simulator commands below.
 
 ## Connect an agent
 
@@ -206,14 +253,15 @@ its devices. Select a device in **Simulators** to open the run that holds it. **
 
 ## Optional cleanup
 
-All three switches start off. Choose **Save settings** to apply changes. The disk check also runs
+All cleanup switches start off. Choose **Save settings** to apply changes. The disk check also runs
 when you save. A reset always clears the simulator regardless of those settings.
 
 | Switch | What Redline can remove |
 |---|---|
 | Released builds | Only the private DerivedData for a run after a successful reset. |
 | Low disk space | Oldest eligible released builds, one at a time. Redline checks free space again before each removal, before admission and once a minute while the hub runs. |
-| Temporary files | Only unchanged regular files explicitly registered in Scratch, when the agent ends the session after all its runs have stopped. |
+| When a session ends | Unchanged files registered with Redline after the session ends and its runs stop. |
+| Clean up temporary files from commands | Unchanged files from [supported commands](#track-sessions-and-temporary-files) in private temporary folders after session end and release. |
 
 Pin a build with **Keep build** before finishing. Use **Cleanup** to review retained builds and confirm
 an individual removal. A changed build, a replaced directory, a Git checkout inside the build, or
@@ -221,7 +269,7 @@ an unreadable folder can prevent removal. Redline never sweeps worktrees, shared
 temporary folders. It cannot discover arbitrary files an agent writes elsewhere. Logs, reports and
 unregistered files stay available. If safe cleanup cannot meet the minimum, new runs wait.
 
-![Cleanup shows three switches turned off and one released build available for review.](images/redline-cleanup.png)
+![Cleanup shows all four switches off.](images/redline-cleanup.png)
 
 ## Verification
 

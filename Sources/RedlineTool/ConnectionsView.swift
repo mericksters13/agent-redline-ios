@@ -8,10 +8,14 @@ private enum Mark {
 
 struct ConnectionsView: View {
     let model: HubWindowModel
+    let runs: RunModel
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
+                SessionConnections(model: runs)
+                SessionHistory(model: runs)
+                Divider().padding(.vertical, 28)
                 Text("Report delivery").font(.title.weight(.semibold))
                 Text(model.reach).foregroundStyle(.secondary).textSelection(.enabled).padding(.top, 7)
                 heading("Devices")

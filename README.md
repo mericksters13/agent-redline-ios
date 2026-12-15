@@ -83,7 +83,9 @@ On a new Mac, choose **Use an agent** or **Set up manually**. If Redline already
   </picture>
 </p>
 
-**Build cleanup is optional.** All three automatic cleanup switches start off. Use **Cleanup** to remove a finished run’s private build, clean when free space runs low, or remove unchanged files the agent registered in its Scratch folder. Redline leaves worktrees and shared build caches alone. [See what qualifies for cleanup](https://github.com/mericksters13/agent-redline-ios/blob/main/docs/SIMULATOR-RUNS.md#optional-cleanup).
+**Track agent sessions.** Select **Connect** in guided setup or **Connections**. Review the hooks in Codex, then start a new chat. Redline shows the edits the agent reports. You can enable [temporary cleanup for supported commands](docs/SIMULATOR-RUNS.md#track-sessions-and-temporary-files) separately.
+
+**Build cleanup is optional.** All automatic cleanup switches start off. Use **Cleanup** to remove a finished run’s private build, clean when free space runs low, or remove unchanged files the agent registered in its Scratch folder. Redline leaves worktrees and shared build caches alone. [See what qualifies for cleanup](https://github.com/mericksters13/agent-redline-ios/blob/main/docs/SIMULATOR-RUNS.md#optional-cleanup).
 
 ## Try the demo
 
@@ -295,7 +297,7 @@ Redline starts in the background at login or when an agent needs it.
 
 - **Runs** shows active and waiting jobs. **Simulators** lists the simulators Redline manages.
 - **Reports** lists the 30 newest reports with their screenshots, notes and destinations. Click one to review it or open its chat. **Open inbox** opens the folder in Finder.
-- **Connections** shows paired iPhones, running simulators with watched builds, Tailscale setup and agent delivery checks. If a device or agent needs attention, its row explains what to do.
+- **Connections** shows recent agent sessions, paired iPhones, running simulators with watched builds, Tailscale setup and agent delivery checks. If a device or agent needs attention, its row explains what to do.
 - **Agent workflow** has a prompt to copy and instructions for manual setup.
 - **Limits** and **Cleanup** control new runs and optional file removal.
 

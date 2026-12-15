@@ -79,6 +79,7 @@ struct SimulatorRun: Codable, Equatable, Identifiable {
     var removedBuild = false
     var keepBuild = false
     var scratch: [String: FileStamp] = [:]
+    var trackingSession: UUID?
     var sessionEnded = false
     var waitingUntil: Date?
     var worker: Int32?
@@ -92,6 +93,7 @@ struct RunLimits: Codable, Equatable {
     var cleanReleased = false
     var cleanLowDisk = false
     var cleanScratch = false
+    var routeTemporary: Bool?
 }
 
 struct RunLedger: Codable, Equatable {

@@ -4,7 +4,7 @@ import Foundation
 
 extension RunStore {
     func cancel(_ id: UUID) throws -> SimulatorRun {
-        try change { ledger in
+        let cancelled = try change { ledger in
             let i = try ledger.index(id)
             guard ledger.runs[i].phase == .queued else { throw RunProblem("Only a queued request can be cancelled.") }
             ledger.runs[i].phase = .cancelled
@@ -12,6 +12,8 @@ extension RunStore {
             ledger.runs[i].reason = nil
             return ledger.runs[i]
         }
+        if let owner = cancelled.trackingSession { try? resumeCleanup(for: owner) }
+        return cancelled
     }
 
     /// Retry a queued request without starting another worker for the same key.
@@ -35,7 +37,14 @@ extension RunStore {
             let (run, devices) = try change { ledger -> (SimulatorRun, [ManagedSimulator]?) in
                 let held = ledger.runs.contains { $0.request.key == job.key && $0.phase != .queued }
                 let pressure = ledger.limits.pauseReason(free: disk, cpu: cpu, memory: memory)
-                let next = try ledger.claim(job, pressure: pressure)
+                let fresh = !ledger.runs.contains { $0.request.key == job.key }
+                var next = try ledger.claim(job, pressure: pressure)
+                if fresh, let log = try? activeSessions(), let owner = log.current(ProcessInfo.processInfo.environment),
+                    !log.sessions[owner].pending.isEmpty
+                {
+                    next.trackingSession = log.sessions[owner].id
+                    ledger.runs[try ledger.index(next.id)] = next
+                }
                 if next.phase == .queued {
                     let i = try ledger.index(next.id)
                     ledger.runs[i].waitingUntil = ContinuousClock.now < deadline ? .now.addingTimeInterval(6) : nil
@@ -134,7 +143,7 @@ extension RunStore {
             }
         }
         let stamp = problem == nil ? try? FileStamp.output(build(id)) : nil
-        let shouldRemove = try change { ledger in
+        let (shouldRemove, owner) = try change { ledger -> (Bool, UUID?) in
             let i = try ledger.index(id)
             guard try ledger.reservation(id, phase: .resetting).map(\.id) == devices.map(\.id)
             else { throw RunProblem("The reset no longer owns the reservation.") }
@@ -142,14 +151,19 @@ extension RunStore {
             if let problem {
                 ledger.runs[i].phase = .isolated
                 ledger.runs[i].reason = problem
-                return false
+                return (false, nil)
             }
             ledger.runs[i].phase = ledger.runs[i].buildError == nil ? .finished : .failed
             ledger.runs[i].released = .now
             ledger.runs[i].build = stamp
-            return ledger.limits.cleanReleased && !ledger.runs[i].keepBuild && stamp != nil
+            return (
+                ledger.limits.cleanReleased && !ledger.runs[i].keepBuild && stamp != nil, ledger.runs[i].trackingSession
+            )
         }
         unlink(path)
+        if let owner {
+            try? resumeCleanup(for: owner)
+        }
         if shouldRemove { try? removeBuild(id, trigger: .release) }
         let ledger = try read()
         return ledger.runs[try ledger.index(id)]

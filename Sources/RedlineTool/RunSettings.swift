@@ -93,6 +93,13 @@ struct RunSettings: View {
                     RunDetail("When a session ends", "Remove only unchanged temporary files the agent registered.")
                 }
             }.toggleStyle(.switch).runGroup()
+            TemporaryRouting(
+                enabled: Binding(
+                    get: { limits.routeTemporary == true },
+                    set: { limits.routeTemporary = $0 }
+                )
+            ).padding(.top, 10)
+            SessionHistory(model: model)
             Text("Redline leaves worktrees, shared caches, pinned builds and saved reports alone.")
                 .foregroundStyle(.secondary).padding(.top, 15)
             HStack {

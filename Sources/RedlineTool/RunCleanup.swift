@@ -29,6 +29,40 @@ struct FileStamp: Codable, Equatable {
         fraction = info.st_ctimespec.tv_nsec
     }
 
+    /// Recheck identity relative to an open folder and never recursively remove a replacement.
+    func removeIfUnchanged(_ url: URL) -> Bool {
+        guard !isDirectory else { return false }
+        let path = url.deletingLastPathComponent().path(percentEncoded: false)
+        let directory = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard directory >= 0 else { return false }
+        defer { close(directory) }
+        let name = url.lastPathComponent
+        var info = stat()
+        guard fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) == 0,
+            info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
+            info.st_dev == device, info.st_ino == inode,
+            info.st_ctimespec.tv_sec == changed, info.st_ctimespec.tv_nsec == fraction
+        else { return false }
+        #if compiler(>=6.4)
+        if #available(macOS 27, *) {
+            return unlinkat(directory, name, AT_NODELETEBUSY | AT_UNIQUE) == 0
+        }
+        #endif
+        // Older systems can check current readers but cannot combine that check with unlink.
+        var reader: pid_t = 0
+        guard
+            proc_listpidspath(
+                UInt32(PROC_ALL_PIDS),
+                0,
+                url.path(percentEncoded: false),
+                0,
+                &reader,
+                Int32(MemoryLayout<pid_t>.size)
+            ) == 0, (try? FileStamp(url)) == self
+        else { return false }
+        return unlinkat(directory, name, 0) == 0
+    }
+
     /// Xcode creates links within its products.
     ///
     /// Record their metadata without following them.
@@ -100,14 +134,18 @@ extension RunStore {
             for i in indices {
                 ledger.runs[i].sessionEnded = true
                 guard ledger.limits.cleanScratch else { continue }
-                let run = ledger.runs[i]
-                for (name, stamp) in run.scratch {
-                    guard let url = try? temporary(run.id, name), (try? FileStamp(url)) == stamp else { continue }
-                    try FileManager.default.removeItem(at: url)
-                    ledger.runs[i].scratch[name] = nil
-                }
+                _ = cleanTrackedFiles(&ledger.runs[i])
             }
         }
+    }
+
+    func cleanTrackedFiles(_ run: inout SimulatorRun) -> Int {
+        let count = run.scratch.count
+        for (name, stamp) in run.scratch {
+            guard let url = try? temporary(run.id, name), stamp.removeIfUnchanged(url) else { continue }
+            run.scratch[name] = nil
+        }
+        return count - run.scratch.count
     }
 
     enum Cleanup {

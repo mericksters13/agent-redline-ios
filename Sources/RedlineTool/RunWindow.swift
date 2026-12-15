@@ -40,7 +40,26 @@ final class RunModel {
 
     let store: RunStore
     var ledger = RunLedger()
+    var sessionLog = SessionLog()
+    var missingHooks = Set<Agent>()
+    var sessionExecutable = Bundle.main.executablePath ?? CommandLine.arguments[0]
+
+    func track(_ agent: Agent, enabled: Bool) {
+        let command = enabled ? sessionExecutable : nil
+        error = nil
+        perform { store in
+            try store.setTracking(agent, executable: command, file: AgentSettings.fileURL(for: agent))
+        }
+    }
+    func setRouting(_ enabled: Bool) {
+        error = nil
+        perform { store in
+            try store.change { $0.limits.routeTemporary = enabled }
+        }
+    }
+
     var page = Page.runs
+    var dashboardVisible = true
     var checkedWelcome = false
     var showingSetup = false
 
@@ -54,7 +73,6 @@ final class RunModel {
             } catch { self.error = error.localizedDescription }
             checkedWelcome = true
         }
-        await observe()
     }
 
     @concurrent private static func firstVisit(_ store: RunStore) async throws -> (RunLedger, Bool) {
@@ -98,17 +116,31 @@ final class RunModel {
 
     func refresh() async {
         do {
-            let snapshot = try await Self.load(store)
+            let includeSessions = showingSetup || page == .connections || page == .cleanup
+            let snapshot = try await Self.load(store, includeSessions: includeSessions)
             if ledger != snapshot.0 { ledger = snapshot.0 }
             if let previousTicks { cpu = RunStore.cpuPercent(since: previousTicks) }
             previousTicks = RunStore.ticks()
             free = snapshot.1
             memoryWarning = snapshot.2
+            if let sessions = snapshot.3 {
+                if sessionLog != sessions { sessionLog = sessions }
+                if missingHooks != snapshot.4 { missingHooks = snapshot.4 }
+            }
         } catch { self.error = error.localizedDescription }
     }
 
-    @concurrent private static func load(_ store: RunStore) async throws -> (RunLedger, Int?, Bool) {
-        (try store.read(), store.freeGB(), store.memoryWarning)
+    @concurrent private static func load(_ store: RunStore, includeSessions: Bool) async throws -> (
+        RunLedger, Int?, Bool, SessionLog?, Set<Agent>
+    ) {
+        if !includeSessions { return (try store.read(), store.freeGB(), store.memoryWarning, nil, []) }
+        let sessions = try store.sessions()
+        let missing = Agent.allCases.filter { agent in
+            guard let link = sessions.links[agent.rawValue] else { return false }
+            return !link.installed(agent, in: AgentSettings.fileURL(for: agent))
+                || !FileManager.default.isExecutableFile(atPath: link.executable)
+        }
+        return (try store.read(), store.freeGB(), store.memoryWarning, sessions, Set(missing))
     }
 
     func catalog() async {
