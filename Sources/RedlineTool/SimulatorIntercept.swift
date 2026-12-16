@@ -121,15 +121,27 @@ extension RunStore {
         if case .requireOwned = intent {
             throw RunProblem("Redline blocked access to a simulator outside this session.")
         }
-        if let reason = ledger.limits.pauseReason(free: free, cpu: cpu, memory: memory) {
-            throw RunProblem(reason)
-        }
-        guard let device = candidates.first(where: { ledger.occupant($0.id) == nil }) else {
-            throw RunProblem(
-                "No matching Redline simulator is free. Check Simulators. Personal devices stay untouched."
-            )
+        guard let device = candidates.first(where: { ledger.occupant($0.id) == nil }) ?? candidates.first else {
+            throw RunProblem("No matching Redline simulator. Check Simulators. Personal devices stay untouched.")
         }
         guard !device.profile.isWatch else { throw RunProblem("A watch requires a paired run.") }
+        let pinned = target == device.name || target.flatMap { UUID(uuidString: $0) } == device.id
+        let preferred = pinned ? device.id : nil
+        if let waiting = ledger.runs.first(where: {
+            $0.waitingForBoot && $0.trackingSession == owner.id && $0.request.profile == device.profile
+                && $0.requestedDevice == preferred
+        }) {
+            return (waiting, device, false)
+        }
+        // Never queue an initial request with unknown health, low disk or a memory warning.
+        // CPU spikes are transient. A full pool reports the occupied slots first.
+        let pressure = ledger.limits.pauseReason(free: free, cpu: cpu, memory: memory)
+        if let pressure {
+            guard let free, !ledger.limits.belowMinimum(free), !memory, cpu != nil else {
+                throw RunProblem(pressure)
+            }
+        }
+        let full = ledger.simulatorCount >= ledger.limits.parallel
         let request = RunRequest(
             key: UUID().uuidString,
             session: String(owner.id.uuidString.prefix(8)),
@@ -139,18 +151,22 @@ extension RunStore {
             scheme: "Simulator",
             profile: device.profile
         )
-        var run = try ledger.claim(request, pressure: nil, preferredDevice: device.id)
-        guard run.phase == .building, run.device == device.id else {
-            throw RunProblem(run.reason ?? "No simulator slot is available.")
-        }
+        var run = try ledger.claim(request, pressure: full ? nil : pressure, preferredDevice: device.id)
         run.trackingSession = owner.id
         run.sessionBoot = true
+        run.requestedDevice = preferred
         ledger.runs[try ledger.index(run.id)] = run
-        return (run, device, true)
+        return (run, device, run.phase == .building)
     }
 
-    func reserveSimulator(_ intent: SimulatorIntent, event: SessionEvent, agent: Agent, link: UUID) throws -> UUID {
-        let xcode = RunXcode(store: self)
+    enum SimulatorStart {
+        case ready(UUID)
+        case waiting(SimulatorRun)
+    }
+
+    func reserveSimulator(_ intent: SimulatorIntent, event: SessionEvent, agent: Agent, link: UUID) throws
+        -> SimulatorStart
+    {
         // Passive controls cannot allocate a slot and do not need a CPU sample.
         let cpu: Int?
         if case .requireOwned = intent { cpu = nil } else { cpu = Self.cpuLoad() }
@@ -166,20 +182,50 @@ extension RunStore {
                 memory: memoryWarning
             )
         }
+        if run.waitingForBoot { return .waiting(run) }
+        return try completeBoot(run, device: device, start: start, cpu: cpu)
+    }
+
+    func completeBoot(_ run: SimulatorRun, device: ManagedSimulator, start: Bool, cpu: Int?) throws -> SimulatorStart {
+        let xcode = RunXcode(store: self)
         do {
             if start {
-                try prepare(run.id)
                 let before = try xcode.inventory()
                 try before.checkPairs([device], expected: nil)
                 guard try before.ready(device) else { throw RunProblem("The simulator changed outside Redline.") }
-                try change { ledger in
+                let ready = try change { ledger in
+                    let i = try ledger.index(run.id)
                     guard try ledger.reservation(run.id, phase: .building) == [device],
-                        try simulatorOwner(event, agent: agent, link: link).id == run.trackingSession
+                        ledger.runs[i].worker == getpid()
                     else { throw RunProblem("The simulator reservation changed.") }
-                    if let reason = ledger.limits.pauseReason(free: freeGB(), cpu: cpu, memory: memoryWarning) {
-                        throw RunProblem(reason)
+                    guard try activeSessions().ownsBoot(run) else {
+                        ledger.runs[i].phase = .cancelled
+                        ledger.runs[i].device = nil
+                        ledger.runs[i].worker = nil
+                        return false
                     }
+                    let reason =
+                        ledger.simulatorCount > ledger.limits.parallel
+                        ? "Waiting for simulator capacity."
+                        : ledger.limits.pauseReason(free: freeGB(), cpu: cpu, memory: memoryWarning)
+                    if let reason {
+                        ledger.runs[i].phase = .queued
+                        ledger.runs[i].reason = reason
+                        ledger.runs[i].device = nil
+                        ledger.runs[i].worker = nil
+                        return false
+                    }
+                    return true
                 }
+                guard ready else {
+                    let state = try read()
+                    if try state.runs[state.index(run.id)].phase == .cancelled {
+                        if let owner = run.trackingSession { try? resumeCleanup(for: owner) }
+                        throw RunProblem("The session ended before the simulator could start.")
+                    }
+                    return .waiting(try state.runs[state.index(run.id)])
+                }
+                try prepare(run.id)
                 try xcode.simctl(["boot", device.id.uuidString])
             }
             let state = try xcode.inventory()
@@ -191,13 +237,13 @@ extension RunStore {
             return try change { ledger in
                 let i = try ledger.index(run.id)
                 guard try ledger.reservation(run.id, phase: start ? .building : .running).contains(device),
-                    try simulatorOwner(event, agent: agent, link: link).id == run.trackingSession
+                    try activeSessions().ownsBoot(run)
                 else { throw RunProblem("Redline no longer owns this request.") }
                 if start {
                     ledger.runs[i].phase = .running
                     ledger.runs[i].worker = nil
                 }
-                return device.id
+                return .ready(device.id)
             }
         } catch {
             if start {
@@ -234,10 +280,10 @@ extension RunStore {
     }
 
     func simulatorReply(_ intent: SimulatorIntent, event: SessionEvent, agent: Agent, link: UUID) throws -> Data {
-        let id: UUID
+        let reserved: SimulatorStart
         do {
             guard intent != .block else { throw RunProblem("Unsupported simulator start.") }
-            id = try reserveSimulator(intent, event: event, agent: agent, link: link)
+            reserved = try reserveSimulator(intent, event: event, agent: agent, link: link)
         } catch {
             let message = (error as? RunProblem)?.message ?? "Cannot verify the simulator reservation."
             // A later control request (for example a screenshot) must not replace
@@ -253,12 +299,21 @@ extension RunStore {
         }
         if case .requireOwned = intent { return Data() }
         recordSimulatorBlock(nil, event: event, link: link)
-        // The hook has already performed the boot. Forwarding the original command could
-        // open another device or require an additional approval for a redundant launch.
-        return try Self.stopOriginal(
-            "Redline started the simulator for this session. Device \(id.uuidString) is booted and reserved. "
-                + "Redline suppressed the original tool call. No second launch is needed."
-        )
+        switch reserved {
+        case .waiting(let run):
+            let reason = run.reason ?? "Waiting for a simulator."
+            return try Self.stopOriginal(
+                "Redline queued this simulator start. \(reason) Run \(run.id.uuidString). "
+                    + "Keep the chat and Redline open. Redline starts the device automatically when a slot is free and the Mac meets the limits. "
+                    + "Check redline sim status. No retry is needed."
+            )
+        case .ready(let id):
+            // Forwarding the original command could launch a second device.
+            return try Self.stopOriginal(
+                "Redline started the simulator for this session. Device \(id.uuidString) is booted and reserved. "
+                    + "Redline suppressed the original tool call. No second launch is needed."
+            )
+        }
     }
 
     func canReleaseBoot(_ run: SimulatorRun, log: SessionLog) -> Bool {

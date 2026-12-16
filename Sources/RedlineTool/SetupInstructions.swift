@@ -14,7 +14,7 @@ struct SetupInstructions: View {
 
         Use Redline for simulator work in this project. Check redline sim catalog and redline sim status first. Reuse matching managed simulators. Ask before creating a simulator, changing limits or using another tool.
 
-        Use redline sim run with a unique request ID and a session name. Request all devices together. If queued, wait with the same request. Use only the devices returned for a running job. Leave personal simulators alone.
+        Use redline sim run with a unique request ID and a session name. Request one device or a pair per run. Use separate runs for three or more devices. If queued, wait with the same request. Use only the devices returned for a running job. Leave personal simulators alone.
 
         Finish each run with redline sim finish and check the reset result. Report any failures. End the session with redline sim end after all its jobs finish.
         """

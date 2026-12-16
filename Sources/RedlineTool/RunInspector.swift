@@ -124,6 +124,10 @@ struct RunInspector: View {
                     Text(
                         "Resolve the issue and check that Xcode has stopped using these devices before retrying the reset."
                     )
+                } else if run.waitingForBoot {
+                    Text(
+                        "Redline will start this simulator automatically when a slot is free and your Mac meets the limits. Keep the session open."
+                    )
                 } else if (run.waitingUntil ?? .distantPast) > .now {
                     Text("The agent is waiting for a slot.")
                 } else {

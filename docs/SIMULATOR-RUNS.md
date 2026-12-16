@@ -73,9 +73,18 @@ An agent can require another review after a hook changes.
   If it can start the device, it reserves it and boots it through Xcode. The agent sees a denial
   for the duplicate launch with the reserved device ID. This boots the device in the background.
   It does not attach the original controller, show a window or guarantee screenshots.
-- If blocked, check **Recent sessions** for the reason. There is no background retry.
-  Check **Runs** for the reservation. The running Mac app checks for normal session ends
-  once a minute and resets devices that it started this way. Interrupted sessions need review.
+- If the slots are full, the requested device is busy or CPU use reaches the limit,
+  Redline saves a supported start in **Runs > Waiting**. The hook stops the original launch and
+  returns the reason and run ID. Repeating the same request does not add another entry.
+  Keep the chat and Redline open. The app rechecks the queue after a reset and retries while
+  resource limits prevent a start. A queued request holds no device. An explicit device ID stays pinned.
+- With two slots and three separate iPhone requests, the third waits until a slot is free.
+  If the same session holds both slots, finish one run when its work is done. The third can start
+  after the reset succeeds and the Mac meets the limits. Redline never ends a running job to make room.
+  **Cancel request**, ending the session or disconnecting the agent cancels pending starts.
+- An initial low disk reading, memory warning or unknown capacity blocks the request.
+  Check **Recent sessions** for the reason. The app checks for normal session ends once a minute
+  and resets devices that it started this way. Interrupted runs need review.
   Existing build runs still use **Finish run**.
 
 Redline blocks recognized compound boot commands and simulator creation requests.
@@ -145,7 +154,7 @@ private DerivedData, Scratch and any archived reports. The folder exists only af
 
 | Phase | Agent action |
 |---|---|
-| `queued` | Repeat the same command to try again, or cancel the request. |
+| `queued` | Redline retries intercepted starts. For CLI builds, retry the same command, use `--wait` or cancel. |
 | `building` | A worker already owns this request. Read status. |
 | `running` | The app launched. Use only the returned device. |
 | `resetting` | Wait for report backup and reset. |
@@ -186,7 +195,7 @@ Existing report delivery from physical devices continues separately.
 
 Add `--companion-type` and `--companion-runtime` to the run command.
 Create both simulators first. If the agent cannot reserve both, neither becomes busy.
-A pair uses two simulator slots and one build. A second run can use two other slots if the
+A run supports one device or a pair. Use separate runs for three or more devices. A pair uses two simulator slots and one build. A second run can use two other slots if the
 limit allows it. A single iPhone Duo uses one slot.
 
 | Requested devices | Scheme and behavior |

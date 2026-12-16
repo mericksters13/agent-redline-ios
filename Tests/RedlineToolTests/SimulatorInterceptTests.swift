@@ -76,14 +76,153 @@ struct SimulatorInterceptTests {
         }
     }
 
+    @Test func thirdStartQueuesEvenWhenCPUIsBusy() throws {
+        var second = phone
+        second.id = UUID()
+        var third = phone
+        third.id = UUID()
+        var ledger = RunLedger(devices: [phone, second, third])
+        for (index, device) in [phone, second].enumerated() {
+            _ = try claim(.boot(device.id.uuidString), &ledger)
+            ledger.runs[index].phase = .running
+        }
+        let request = try claim(.attach(third.id.uuidString), &ledger, cpu: 99)
+        #expect(request.phase == .queued)
+        #expect(request.reason == "Waiting for simulator capacity.")
+        #expect(request.device == nil && request.worker == nil)
+        #expect(request.trackingSession == owner.id && request.sessionBoot == true)
+        #expect(try claim(.boot(third.id.uuidString), &ledger).id == request.id)
+        #expect(ledger.runs.count == 3 && ledger.simulatorCount == 2)
+        let log = SessionLog(
+            links: ["claude": SessionLink(id: owner.link, executable: "/usr/bin/true")],
+            sessions: [owner]
+        )
+        ledger.runs[0].phase = .resetting
+        #expect(try ledger.nextBoot(log: log, free: 100, cpu: 0, memory: false) == nil)
+        ledger.runs[0].phase = .finished
+        #expect(try ledger.nextBoot(log: log, free: 100, cpu: 85, memory: false) == nil)
+        #expect(ledger.runs[2].reason == "CPU use reached the 85% limit.")
+        #expect(try ledger.nextBoot(log: log, free: 100, cpu: 0, memory: true) == nil)
+        #expect(try ledger.nextBoot(log: log, free: 10, cpu: 0, memory: false) == nil)
+        let resultClaim = try ledger.nextBoot(log: log, free: 100, cpu: 10, memory: false)
+        let result = try #require(resultClaim)
+        #expect(result.0.id == request.id && result.1.id == third.id)
+        #expect(result.0.phase == .building && result.0.reason == nil)
+        #expect(ledger.simulatorCount == 2 && ledger.runs[1].phase == .running)
+        #expect(try ledger.nextBoot(log: log, free: 100, cpu: 10, memory: false) == nil)
+    }
+
+    private func waitingSession() throws -> SimulatorRun {
+        var second = phone
+        second.id = UUID()
+        return try store.changeSessions { log, ledger in
+            log.links["claude"] = SessionLink(id: owner.link, executable: "/usr/bin/true")
+            log.sessions = [owner]
+            ledger.limits.parallel = 1
+            ledger.devices = [phone, second]
+            _ = try claim(.boot(phone.id.uuidString), &ledger)
+            ledger.runs[0].phase = .running
+            return try claim(.boot(second.id.uuidString), &ledger)
+        }
+    }
+
+    @Test(arguments: ["end", "disconnect", "cancel", "interrupt"]) func waitingCannotOutliveItsOwner(_ how: String)
+        throws
+    {
+        let request = try waitingSession()
+        switch how {
+        case "cancel": _ = try store.cancel(request.id)
+        case "disconnect":
+            try store.setTracking(.claude, executable: nil, file: root.url.appending(component: "settings.json"))
+        default:
+            try store.receive(
+                SessionEvent(
+                    sessionID: owner.key,
+                    hookEventName: "SessionEnd",
+                    reason: how == "interrupt" ? "interrupt" : "exit"
+                ),
+                agent: .claude,
+                connection: owner.link
+            )
+        }
+        var ledger = try store.read()
+        #expect(ledger.runs[1].phase == .cancelled && ledger.runs[0].phase == .running)
+        ledger.runs[0].phase = .finished
+        #expect(try ledger.nextBoot(log: store.activeSessions(), free: 100, cpu: 0, memory: false) == nil)
+    }
+
+    @Test func olderWaiterGetsFirstFreeSlotAcrossModels() throws {
+        let waiting = try waitingSession()
+        var ledger = try store.read()
+        let pad = ManagedSimulator(
+            id: UUID(),
+            name: "Redline " + UUID().uuidString,
+            profile: .init(type: "iPad-Pro", runtime: phone.profile.runtime)
+        )
+        ledger.devices.append(pad)
+        ledger.runs[0].phase = .finished
+        let later = try claim(.boot(pad.id.uuidString), &ledger)
+        #expect(later.waitingForBoot)
+        let log = try store.activeSessions()
+        let firstClaim = try ledger.nextBoot(log: log, free: 100, cpu: 0, memory: false)
+        let first = try #require(firstClaim)
+        #expect(first.0.id == waiting.id)
+        ledger.runs[1].phase = .finished
+        let nextClaim = try ledger.nextBoot(log: log, free: 100, cpu: 0, memory: false)
+        let next = try #require(nextClaim)
+        #expect(next.0.id == later.id && next.1.id == pad.id)
+    }
+
+    @Test func missingDeviceOrStaleOwnerCancelsAfterRestart() throws {
+        _ = try waitingSession()
+        for missing in [true, false] {
+            var ledger = try store.read()
+            var log = try store.activeSessions()
+            ledger.runs[0].phase = .finished
+            if missing { ledger.devices.removeLast() } else { log.links.removeAll() }
+            #expect(try ledger.nextBoot(log: log, free: 100, cpu: 10, memory: false) == nil)
+            #expect(ledger.runs[1].phase == .cancelled)
+        }
+    }
+
+    @Test func queueReplyDoesNotReportTheSimulatorAsStarted() throws {
+        let waiting = try waitingSession()
+        let target = try #require(waiting.requestedDevice)
+        let event = SessionEvent(
+            sessionID: owner.key,
+            hookEventName: "PreToolUse",
+            toolName: SimulatorIntent.control,
+            toolInput: .init(action: "attach", device: target.uuidString)
+        )
+        let raw = try store.simulatorReply(.attach(target.uuidString), event: event, agent: .claude, link: owner.link)
+        let data = try #require(JSONSerialization.jsonObject(with: raw) as? [String: [String: String]])
+        #expect(data["hookSpecificOutput"]?["permissionDecision"] == "deny")
+        #expect(data["hookSpecificOutput"]?["permissionDecisionReason"]?.contains("queued") == true)
+        #expect(try store.read().runs.count == 2)
+        #expect(try store.activeSessions().sessions[0].simulatorBlock == nil)
+    }
+
     @Test func pressureAndUnknownCapacityDenyBeforeClaim() {
         var ledger = RunLedger(devices: [phone])
         #expect(throws: RunProblem.self) { try claim(.attach(nil), &ledger, free: 19) }
         #expect(throws: RunProblem.self) { try claim(.attach(nil), &ledger, free: nil) }
-        #expect(throws: RunProblem.self) { try claim(.attach(nil), &ledger, cpu: 85) }
+        #expect(throws: RunProblem.self) { try claim(.attach(nil), &ledger, free: 19, cpu: 85) }
         #expect(throws: RunProblem.self) { try claim(.attach(nil), &ledger, cpu: nil) }
         #expect(throws: RunProblem.self) { try claim(.attach(nil), &ledger, memory: true) }
         #expect(ledger.runs.isEmpty)
+    }
+
+    @Test func cpuPressureAloneWaitsAndResumesWithoutASecondRequest() throws {
+        var ledger = RunLedger(devices: [phone])
+        let log = SessionLog(
+            links: ["claude": SessionLink(id: owner.link, executable: "/usr/bin/true")],
+            sessions: [owner]
+        )
+        let pending = try claim(.attach(nil), &ledger, cpu: 85)
+        #expect(pending.waitingForBoot && pending.reason == "CPU use reached the 85% limit.")
+        #expect(ledger.simulatorCount == 0)
+        let admitted = try ledger.nextBoot(log: log, free: 100, cpu: 84, memory: false)
+        #expect(admitted?.0.id == pending.id && admitted?.1.id == phone.id)
     }
 
     @Test func onlyTheOwnerCanReuseTheReservation() throws {
@@ -97,9 +236,10 @@ struct SimulatorInterceptTests {
         let again = try claim(.attach(nil), &ledger, free: 0)
         #expect(again.id == run.id)
         #expect(try claim(.requireOwned(phone.id.uuidString), &ledger).id == run.id)
-        #expect(throws: RunProblem.self) { try claim(.attach(nil), &ledger, as: second) }
+        let waiting = try claim(.attach(nil), &ledger, as: second)
+        #expect(waiting.waitingForBoot && waiting.device == nil && waiting.trackingSession == second.id)
         #expect(throws: RunProblem.self) { try claim(.requireOwned(phone.id.uuidString), &ledger, as: second) }
-        #expect(ledger.runs.count == 1)
+        #expect(ledger.runs.count == 2 && ledger.simulatorCount == 1)
     }
 
     @Test func explicitTargetNeverFallsBackOrAdoptsAPersonalDevice() throws {

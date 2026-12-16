@@ -233,6 +233,7 @@ extension RunStore {
                 session.ended = true
                 session.interrupted =
                     !session.pending.isEmpty || ["error", "crash", "interrupt"].contains(event.reason ?? "")
+                runs.cancelBoots(for: session.id)
                 if !session.interrupted {
                     session.scratchOnLowDisk = runs.limits.cleanScratch
                     session.commandsOnLowDisk = runs.limits.routeTemporary == true
@@ -240,6 +241,7 @@ extension RunStore {
                 }
             default: return
             }
+            if session.interrupted { runs.cancelBoots(for: session.id) }
             log.sessions[index] = session
         }
         return replacement

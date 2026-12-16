@@ -20,6 +20,7 @@ extension RunStore {
     func request(_ job: RunRequest, wait: TimeInterval) throws -> SimulatorRun {
         let xcode = RunXcode(store: self)
         if let old = try read().runs.first(where: { $0.request.key == job.key }) {
+            guard old.sessionBoot != true else { throw RunProblem("Redline manages this simulator start.") }
             guard old.request == job else { throw RunProblem("That request ID already has a different job.") }
             if old.phase != .queued { return old }
         }
@@ -35,6 +36,9 @@ extension RunStore {
             let disk = freeGB()
             let memory = memoryWarning
             let (run, devices) = try change { ledger -> (SimulatorRun, [ManagedSimulator]?) in
+                guard !ledger.runs.contains(where: { $0.request.key == job.key && $0.sessionBoot == true }) else {
+                    throw RunProblem("Redline manages this simulator start.")
+                }
                 let held = ledger.runs.contains { $0.request.key == job.key && $0.phase != .queued }
                 let pressure = ledger.limits.pauseReason(free: disk, cpu: cpu, memory: memory)
                 let fresh = !ledger.runs.contains { $0.request.key == job.key }

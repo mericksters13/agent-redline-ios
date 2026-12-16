@@ -136,7 +136,7 @@ struct SessionLink: Codable, Equatable {
 
 extension RunStore {
     func setTracking(_ agent: Agent, executable: String?, file: URL) throws {
-        try changeSessions { state, _ in
+        try changeSessions { state, ledger in
             let old = state.links[agent.rawValue]
             if old == nil && executable == nil { return }
             let link = executable.map { location in
@@ -153,6 +153,7 @@ extension RunStore {
             where state.sessions[i].link == old?.id
                 && (!state.sessions[i].ended || state.sessions[i].waitingForRelease == true)
             {
+                ledger.cancelBoots(for: state.sessions[i].id)
                 state.sessions[i].interrupted = true
                 state.sessions[i].waitingForRelease = false
             }
