@@ -19,7 +19,7 @@ struct RunInspector: View {
                     Button(actionTitle) { confirming = run.phase }.runButton()
                 default: EmptyView()
                 }
-            }.padding(.horizontal, 23).frame(minHeight: 56)
+            }.runPanelBar(horizontalInset: 23)
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -47,7 +47,7 @@ struct RunInspector: View {
             }
             if run.device != nil || run.phase == .queued {
                 Divider()
-                footer.padding(.horizontal, 23).frame(minHeight: 70)
+                footer.runPanelBar(horizontalInset: 23)
             }
         }
         .alert(

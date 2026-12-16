@@ -61,7 +61,7 @@ struct RunList: View {
                     Spacer(minLength: 4)
                     Text("Agent workflow").fontWeight(.medium).fixedSize()
                     RunIcon.chevron.foregroundStyle(.secondary)
-                }.padding(.horizontal, 22).frame(minHeight: 56).contentShape(.rect)
+                }.runPanelBar(horizontalInset: 22).contentShape(.rect)
             }.buttonStyle(.plain)
         }
     }

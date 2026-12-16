@@ -39,6 +39,10 @@ extension View {
         }
     }
 
+    func runPanelBar(horizontalInset: CGFloat) -> some View {
+        padding(.horizontal, horizontalInset).frame(minHeight: 56)
+    }
+
     func runSurface(radius: CGFloat = 11) -> some View {
         background(.background, in: .rect(cornerRadius: radius))
             .overlay { RoundedRectangle(cornerRadius: radius).strokeBorder(.primary.opacity(0.1)) }

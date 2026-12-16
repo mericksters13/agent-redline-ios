@@ -145,7 +145,7 @@ struct RunDashboard: View {
                 }.runButton()
             }
         }
-        .padding(.horizontal, 22).frame(minHeight: 56)
+        .runPanelBar(horizontalInset: 22)
     }
 }
 #endif
