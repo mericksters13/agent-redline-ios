@@ -3,7 +3,7 @@ import SwiftUI
 
 struct RunSettings: View {
     let model: RunModel
-    private var motion = RunMotion()
+    var motion = RunMotion()
     @State private var limits = RunLimits()
     @State private var draft = RunLimitDraft(RunLimits())
     @State private var remove: SimulatorRun?

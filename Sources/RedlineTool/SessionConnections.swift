@@ -3,7 +3,7 @@ import SwiftUI
 
 struct SessionConnections: View {
     let model: RunModel
-    private var motion = RunMotion()
+    var motion = RunMotion()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -87,7 +87,7 @@ struct TemporaryRouting: View {
 
 struct SessionHistory: View {
     let model: RunModel
-    private var motion = RunMotion()
+    var motion = RunMotion()
 
     var body: some View {
         if !model.sessionLog.sessions.isEmpty {

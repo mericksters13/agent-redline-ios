@@ -13,7 +13,7 @@ struct RedlineWordmark: View {
 
 struct RunSidebar: View {
     let model: RunModel
-    private var motion = RunMotion()
+    var motion = RunMotion()
     @State private var hovered: RunModel.Page?
 
     var body: some View {

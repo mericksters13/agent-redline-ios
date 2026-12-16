@@ -18,7 +18,7 @@ struct GuidedSetup: View {
     }
 
     let model: RunModel
-    private var motion = RunMotion()
+    var motion = RunMotion()
     @State private var step = Step.welcome
     @State private var manual = false
     @State private var busy = false

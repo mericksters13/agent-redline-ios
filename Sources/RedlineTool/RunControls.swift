@@ -14,7 +14,7 @@ struct RunMotion: DynamicProperty {
 
 /// Animate only the incoming content so two pages never share the same space.
 struct RunPageEntrance: ViewModifier {
-    private var motion = RunMotion()
+    var motion = RunMotion()
     @State private var settled = false
 
     func body(content: Content) -> some View {
@@ -63,7 +63,7 @@ extension View {
 struct RunRowButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     @State private var hovering = false
-    private var motion = RunMotion()
+    var motion = RunMotion()
 
     func makeBody(configuration: Configuration) -> some View {
         let pressed = enabled && configuration.isPressed
@@ -94,7 +94,7 @@ struct RunValueStyle: LabeledContentStyle {
 
 private struct RunButtonStyle: ButtonStyle {
     let primary: Bool
-    private var motion = RunMotion()
+    var motion = RunMotion()
     @State private var hovering = false
     @Environment(\.isEnabled) private var enabled
     @Environment(\.colorScheme) private var scheme

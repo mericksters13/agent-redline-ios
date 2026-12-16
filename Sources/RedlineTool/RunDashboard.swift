@@ -4,7 +4,7 @@ import SwiftUI
 struct RunDashboard: View {
     let model: RunModel
     let connections: HubWindowModel
-    private var motion = RunMotion()
+    var motion = RunMotion()
     @State private var highlighted = Set<UUID>()
 
     var body: some View {
