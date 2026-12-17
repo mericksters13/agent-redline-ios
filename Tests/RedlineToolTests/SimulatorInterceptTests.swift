@@ -304,13 +304,16 @@ struct SimulatorInterceptTests {
         try store.setTracking(agent, executable: "/usr/bin/true", file: settings)
         let link = try #require(store.sessions().links[agent.rawValue])
         let current = try String(contentsOf: settings, encoding: .utf8)
-        let old = current.replacing("|" + SimulatorIntent.tools, with: "").replacing(
-            "|" + XcodeDefaults.tools.joined(separator: "|"),
-            with: ""
-        ).replacing(
-            #""timeout" : 45"#,
-            with: #""timeout" : 5"#
-        )
+        var hooks = [String: Any]()
+        for name in SessionLink.originalEvents {
+            var group = SessionLink.group(name, command: link.command(agent))
+            if name == "PreToolUse" || name == "PostToolUse" {
+                group["matcher"] = SessionLink.baseMatcher
+                group["hooks"] = SessionLink.group("PostToolUse", command: link.command(agent))["hooks"]
+            }
+            hooks[name] = [group]
+        }
+        let old = String(decoding: try JSONSerialization.data(withJSONObject: ["hooks": hooks]), as: UTF8.self)
         try Data(old.utf8).write(to: settings)
         #expect(!link.installed(agent, in: settings))
         try link.upgradeSimulatorMatcher(agent, file: settings)

@@ -107,6 +107,15 @@ struct RunInspector: View {
                 Spacer()
                 Text(run.deviceIDs.count == 1 ? "1 simulator" : "2 simulators")
             }.font(.subheadline).foregroundStyle(.secondary).padding(.top, 14)
+            if run.sessionBoot == true, run.bootedAt != nil {
+                Text(
+                    "After 30 minutes without chat or tool activity, Redline checks for unfinished work before erasing this simulator."
+                )
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 10)
+            }
         } else if let saved = run.archivedReports, run.released != nil {
             VStack(alignment: .leading, spacing: 13) {
                 Text("Reset complete").font(.headline)

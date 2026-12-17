@@ -82,6 +82,7 @@ struct SimulatorRun: Codable, Equatable, Identifiable {
     var scratch: [String: FileStamp] = [:]
     var trackingSession: UUID?
     var sessionBoot: Bool?
+    var bootedAt: TimeInterval?
     var requestedDevice: UUID?
 
     var waitingForBoot: Bool { sessionBoot == true && phase == .queued }

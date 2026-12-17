@@ -35,12 +35,11 @@ struct ConnectorTests {
 
     @Test func reportDeliveryCannotVerifySessionHooks() throws {
         let link = SessionLink(executable: "/usr/bin/true")
-        var hooks = SessionLink.events.map { name -> [String: Any] in
-            var row: [String: Any] = [
+        var hooks = SessionLink.installedEvents(.codex).map { name -> [String: Any] in
+            let row: [String: Any] = [
                 "source": "user", "enabled": true, "command": link.command(.codex),
                 "eventName": name.prefix(1).lowercased() + name.dropFirst(), "trustStatus": "trusted",
             ]
-            row["matcher"] = SessionLink.matcher(name)
             return row
         }
         #expect(CodexHookCheck.trust(hooks, link: link) == nil)
@@ -108,7 +107,7 @@ struct ConnectorTests {
         #expect(try selected("two") == nil)
         let log = try store.activeSessions()
         let link = try #require(log.links["codex"])
-        #expect(ConnectionHealth.activity(link) == .waiting(["SessionEnd"]))
+        #expect(ConnectionHealth.activity(link) == .waiting(["UserPromptSubmit", "Stop", "SessionEnd"]))
         #expect(!String(decoding: try JSONEncoder().encode(log), as: UTF8.self).contains("PRIVATE"))
         try tool("PreToolUse", "b", second)
         #expect(try selected() == nil)
@@ -147,7 +146,7 @@ struct ConnectorTests {
         #expect(log.sessions.first?.ended == false)
         try store.receive(SessionEvent(sessionID: "one", hookEventName: "Stop"), agent: .claude, connection: id)
         #expect(try store.activeSessions().links["claude"]?.lastFailure == nil)
-        #expect(SessionLink.installedEvents(.codex) == SessionLink.events)
+        #expect(SessionLink.installedEvents(.codex).contains("SubagentStart"))
     }
 
     @Test func invalidSettingsAndMissingProgramsAreNotHealthy() throws {
@@ -155,7 +154,10 @@ struct ConnectorTests {
         #expect(ConnectionHealth.installation(link, agent: .codex, file: file) == .missingExecutable)
         let path = URL(filePath: "/usr/bin/true")
         let valid = SessionLink(executable: path.path)
-        #expect(ConnectionHealth.installation(valid, agent: .codex, file: file) == .repair(SessionLink.events))
+        #expect(
+            ConnectionHealth.installation(valid, agent: .codex, file: file)
+                == .repair(SessionLink.installedEvents(.codex))
+        )
         #expect(CodexHookCheck.trust([], link: valid) == .unavailable)
     }
 
@@ -164,7 +166,7 @@ struct ConnectorTests {
         for agent in Agent.allCases {
             let link = SessionLink(executable: "/usr/bin/true")
             var hooks = [String: Any]()
-            for event in SessionLink.events {
+            for event in SessionLink.originalEvents {
                 var group = SessionLink.group(event, command: link.command(agent))
                 if event == "PreToolUse" {
                     group["matcher"] = "^(Bash|Write|Edit|MultiEdit|apply_patch|" + SimulatorIntent.previousTools + ")$"

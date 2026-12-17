@@ -17,6 +17,13 @@ enum ReportWindows {
     /// only refreshes a window that was open then; a second click waits for the same read.
     private static var loading: [URL: Bool] = [:]
 
+    static func closeRemoved(_ folders: Set<URL>) {
+        for folder in folders {
+            loading[folder] = nil
+            windows[folder]?.window.close()
+        }
+    }
+
     /// Opens the report or brings its existing window forward.
     ///
     /// An open window reads the report again, since it may have gone to a chat since it opened. The
@@ -27,7 +34,7 @@ enum ReportWindows {
         guard loading.updateValue(windows[folder] != nil, forKey: folder) == nil else { return }
         Task {
             let contents = await ReportViewer.load(folder)
-            let isRefresh = loading.removeValue(forKey: folder) == true
+            guard let isRefresh = loading.removeValue(forKey: folder) else { return }
             guard !isRefresh || windows[folder] != nil else { return }
             present(report, contents)
         }

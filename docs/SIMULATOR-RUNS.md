@@ -39,19 +39,19 @@ is 75% below eight cores and 85% otherwise. A paired run needs at least two slot
 ## Track sessions and temporary files
 
 Choose **Connect** for Codex or Claude Code during guided setup or in **Connections**.
-Redline adds four session hooks to the agent's default user settings. Claude Code also reports when a turn succeeds or fails.
+Redline adds session, prompt, tool, turn and subagent hooks to the agent's default user settings.
 Redline keeps other hooks and settings.
 Report delivery and session tracking are separate. Connecting does not require project instructions or a launcher.
 
 ![Guided setup shows the Codex review step and the Claude Code connection button.](images/redline-session-setup.png)
 
-1. For [Codex](https://learn.chatgpt.com/docs/hooks), open `/hooks` in the Codex CLI. Review the four **Redline session tracking** commands.
+1. For [Codex](https://learn.chatgpt.com/docs/hooks), open `/hooks` in the Codex CLI. Review the **Redline session tracking** commands.
    Trust each one only after checking the command. A changed command or matcher needs a new review.
    For [Claude Code](https://code.claude.com/docs/en/hooks), start a new chat in a trusted project.
    Custom agent profiles can use different settings files. Redline only changes the default files.
 2. Start a new chat, run a shell command and end the session. Select **Check again** in Connections.
    **Review required** lists Codex hooks that need your approval. **Repair** restores missing Redline hooks.
-   **Awaiting activity** shows the events Redline still needs to see. **Hooks verified** means all four events
+   **Awaiting activity** shows the events Redline still needs to see. **Hooks verified** means the six events shown
    have reached this connection, possibly across several chats. Individual projects and profiles can differ.
    **Request failed** shows the last error category Claude Code sent. A successful turn clears that warning.
    The check does not send a test message or verify your subscription.
@@ -96,6 +96,23 @@ An agent can require another review after a hook changes.
   and resets devices that it started this way. Interrupted runs need review.
   Existing build runs still use **Finish run**.
 
+### Idle simulators
+
+Redline checks simulator starts from connected chats once a minute. After a completed turn, it can
+reset a managed simulator if both the session and the device have been idle for at least 30 minutes.
+A prompt, reply, observed tool call, command, or subagent event restarts the timer for the whole chat.
+A queued simulator gets a full interval from boot. The agent never has to send a keepalive.
+
+An open turn, pending tool, unfinished subagent or reported background task holds the reservation.
+Claude Code reports its background tasks when a turn or subagent stops. If that information is missing,
+Redline keeps the device. Codex tracks supported commands through their completion events.
+An unobserved detached process or a tool that bypasses hooks can escape tracking.
+Use **Finish run** after checking any work Redline could not verify.
+
+The reset rechecks ownership under the reservation lock. It saves reports and drafts, then erases
+the simulator's apps and data. Disk thresholds do not delay this reset. The chat stays open.
+Its temporary files still need a normal session end. Manual builds and personal devices are excluded.
+
 Redline blocks recognized compound boot commands and simulator creation requests.
 Subsequent simulator controls need a reservation in the same session. For supported XcodeBuildMCP
 install, open, build-and-run, test and launch calls, Redline checks the explicit ID or the confirmed profile ID.
@@ -104,7 +121,7 @@ another application or a client that skips the hook. This is not a system-wide b
 
 ### What Redline can see
 
-The hooks run on session start, before and after supported tools, and on session end.
+The hooks also report prompts, turn completion, interrupted work and subagent starts and stops.
 Redline stores session, simulator and tool identifiers, the project folder name, reported edit paths and file metadata locally.
 For Claude Code, it keeps a failure category without the error text. Codex trust comes from its local `hooks/list` check.
 It does not store prompts, command text, tool output or file contents in the session log.
@@ -295,8 +312,15 @@ its devices. Select a device in **Simulators** to open the run that holds it. **
   A missing or changed device cannot start a run. A worker that disappears during build or reset
   leaves the device isolated and its build pinned. If the Mac cannot save the final reset status,
   free disk space and open **Runs** again. Check the reservation before retrying the reset.
-  A disappeared agent with a running app still
-  holds its reservation. Check it before you finish it. No inactivity timer erases a device.
+  Interrupted runs keep their reservations for review. Check them before choosing **Finish run**.
+
+## Clear screenshot reports
+
+In **Reports**, use the trash button beside a delivered report, or choose **Clear reports**.
+The menu includes delivered reports older than 7 or 30 days and all delivered reports, including
+those beyond the 30 most recent rows. Age starts when Redline received the report.
+Confirm the count to move those local report folders, screenshots and notes to macOS Trash.
+Pending deliveries, new arrivals, chats and simulator backups stay in place. Emptying Trash frees the disk space.
 
 ## Optional cleanup
 

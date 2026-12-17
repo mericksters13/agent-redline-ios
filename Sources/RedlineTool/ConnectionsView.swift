@@ -64,28 +64,96 @@ struct ConnectionsView: View {
 struct ReportInbox: View {
     let model: HubWindowModel
 
+    @State private var selection: [Inbox.Removal] = []
+    @State private var confirming = false
+
     var body: some View {
-        if model.reports.isEmpty {
-            ContentUnavailableView {
-                Label("No reports yet", systemImage: "tray")
-            } description: {
-                Text("Send a report from a connected iPhone or simulator to see it here.")
+        Group {
+            if model.reports.isEmpty {
+                ContentUnavailableView {
+                    Label("No reports yet", systemImage: "tray")
+                } description: {
+                    Text("Send a report from a connected iPhone or simulator to see it here.")
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                list
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
+        }
+        .disabled(model.updatingReports)
+        .alert(
+            selection.count == 1 ? "Move this report to Trash?" : "Move \(selection.count) reports to Trash?",
+            isPresented: $confirming
+        ) {
+            Button("Move to Trash", role: .destructive) {
+                model.trashReports(selection)
+                selection = []
+            }
+            Button("Cancel", role: .cancel) { selection = [] }
+        } message: {
+            Text(
+                "This moves the local reports, screenshots and notes to Trash. Chats and pending reports stay in place."
+            )
+        }
+        .alert(
+            "Reports",
+            isPresented: Binding(
+                get: { model.removalMessage != nil },
+                set: { if !$0 { model.removalMessage = nil } }
+            )
+        ) {
+            Button("OK") { model.removalMessage = nil }
+        } message: {
+            Text(model.removalMessage ?? "")
+        }
+    }
+
+    private var list: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                HStack {
                     Text("Recent reports").font(.title.weight(.semibold))
-                    Text("Open a report to review its screenshots, notes and destination.")
-                        .foregroundStyle(.secondary).padding(.top, 7).padding(.bottom, 24)
-                    VStack(spacing: 0) {
-                        ForEach(model.reports) { report in
-                            if model.reports.first?.id != report.id { Divider() }
+                    Spacer()
+                    if model.updatingReports { ProgressView().controlSize(.small) }
+                    Menu("Clear reports") {
+                        Button("Delivered reports older than 7 days…") { prepare(days: 7) }
+                        Button("Delivered reports older than 30 days…") { prepare(days: 30) }
+                        Divider()
+                        Button("All delivered reports…") { prepare() }
+                    }.fixedSize()
+                }
+                Text("Open a report to review its screenshots, notes and destination.")
+                    .foregroundStyle(.secondary).padding(.top, 7).padding(.bottom, 24)
+                VStack(spacing: 0) {
+                    ForEach(model.reports) { report in
+                        if model.reports.first?.id != report.id { Divider() }
+                        HStack(spacing: 12) {
                             ReportRowView(report: report)
+                            if report.isWaiting {
+                                Color.clear.frame(width: 26, height: 30).accessibilityHidden(true)
+                            } else {
+                                Button {
+                                    prepare(row: report)
+                                } label: {
+                                    Image(systemName: "trash").frame(width: 26, height: 30)
+                                }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(.secondary)
+                                .help("Move this report to Trash")
+                                .accessibilityLabel("Move report from \(report.device) to Trash")
+                            }
                         }
-                    }.runGroup()
-                }.runColumn()
-            }
+                    }
+                }.runGroup()
+            }.runColumn()
+        }
+    }
+
+    private func prepare(row: HubWindowModel.ReportRow? = nil, days: Int? = nil) {
+        Task {
+            let cutoff = days.map { Date.now.addingTimeInterval(-TimeInterval($0) * 86400) }
+            selection = await model.prepareRemoval(row: row, before: cutoff)
+            confirming = !selection.isEmpty
         }
     }
 }

@@ -133,8 +133,6 @@ if arguments.first == "session-hook" {
         if !reply.isEmpty { FileHandle.standardOutput.write(reply + Data("\n".utf8)) }
         exit(0)
     }
-    // Simulator hooks only subscribe to PreToolUse. Passive operations have no matching PostToolUse.
-    if event.toolName == SimulatorIntent.control { exit(0) }
     do {
         if let command = try RunStore(paths).receive(event, agent: agent, connection: link) {
             let response = try SessionEvent.reply(command, input: input, agent: agent)

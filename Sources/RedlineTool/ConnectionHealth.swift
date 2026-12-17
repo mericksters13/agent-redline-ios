@@ -76,7 +76,9 @@ enum ConnectionHealth: Equatable {
         case .inactive(let names):
             return "Enable \(names.joined(separator: ", ")) in Codex /hooks. Then start a new chat."
         case .review(let names):
-            let which = names.count == 4 ? "all four Redline hooks" : "Redline’s " + names.joined(separator: ", ")
+            let which =
+                names.count == SessionLink.installedEvents(.codex).count
+                ? "all Redline session hooks" : "Redline’s " + names.joined(separator: ", ")
             return "Open /hooks in the Codex CLI. Review and trust \(which), then start a new chat."
         case .waiting(let names):
             let start =
@@ -86,7 +88,7 @@ enum ConnectionHealth: Equatable {
             return
                 "Waiting for \(names.joined(separator: ", ")). Run a shell command in a new chat, then close the session."
         case .ready:
-            return "Redline received all four session and tool events."
+            return "Redline received prompts, replies, tool calls and session events."
         }
     }
 
@@ -106,8 +108,8 @@ enum ConnectionHealth: Equatable {
                 let items = entry["hooks"] as? [[String: Any]] ?? []
                 return items.filter { $0["command"] as? String == link.command(agent) }.map { item in
                     item["type"] as? String == "command" && item["async"] as? Bool != true
-                        && entry["matcher"] as? String == SessionLink.matcher(event)
-                        && item["timeout"] as? Int == (event == "PreToolUse" ? 45 : (event == "SessionEnd" ? 3 : 5))
+                        && entry["matcher"] == nil
+                        && item["timeout"] as? Int == SessionLink.timeout(event)
                 }
             }
             return owned != [true]

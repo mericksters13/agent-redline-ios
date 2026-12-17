@@ -117,6 +117,7 @@ extension RunStore {
         phase: SimulatorRun.Phase,
         failed: String? = nil,
         automatic: Bool = false,
+        idleAt: Date? = nil,
         reset: ([ManagedSimulator], UUID) throws -> Void
     ) throws -> SimulatorRun {
         // Hold a separate lock until the final ledger write succeeds. If that write fails,
@@ -127,7 +128,7 @@ extension RunStore {
         let devices = try change { ledger in
             let i = try ledger.index(id)
             let owned = try ledger.reservation(id, phase: phase)
-            if automatic, try !canReleaseBoot(ledger.runs[i], log: activeSessions()) {
+            if automatic, try !canReleaseBoot(ledger.runs[i], log: activeSessions(), idleAt: idleAt) {
                 throw RunProblem("This session has not released its simulator.")
             }
             descriptor = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0o600)

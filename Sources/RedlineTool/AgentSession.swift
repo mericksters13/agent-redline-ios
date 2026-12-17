@@ -24,6 +24,7 @@ struct AgentSession: Codable, Equatable, Identifiable {
     let agent: String
     let key: String
     let project: String
+    var activity: SimulatorActivity?
     var pending = Set<String>()
     var files: [String] = []
     var scratch: [String: FileStamp] = [:]
@@ -70,6 +71,9 @@ struct SessionEvent: Decodable {
         case hookEventName = "hook_event_name"
         case toolName = "tool_name"
         case agentID = "agent_id"
+        case turnID = "turn_id"
+        case backgroundTasks = "background_tasks"
+        case response = "tool_response"
         case toolInput = "tool_input"
     }
 
@@ -83,6 +87,26 @@ struct SessionEvent: Decodable {
     var reason: String?
     var error: String?
     var agentID: String?
+    var turnID: String?
+    // Decode only the presence of work. Descriptions and commands stay out of the ledger.
+    struct BackgroundTask: Decodable {}
+    var backgroundTasks: [BackgroundTask]?
+    struct Response: Decodable {
+        var launched = false
+        enum Keys: String, CodingKey {
+            case session = "session_id"
+            case backgroundTaskId, status
+        }
+        init(from decoder: Decoder) throws {
+            guard let values = try? decoder.container(keyedBy: Keys.self) else { return }
+            launched =
+                (try? values.decode(String.self, forKey: .status)) == "async_launched"
+                || (try? values.decode(String.self, forKey: .backgroundTaskId)) != nil
+                || (try? values.decode(Int.self, forKey: .session)) != nil
+                || (try? values.decode(String.self, forKey: .session)) != nil
+        }
+    }
+    var response: Response?
 
     var edits: [String] {
         guard let cwd, cwd.hasPrefix("/") else { return [] }
@@ -170,7 +194,7 @@ extension RunStore {
     }
 
     @discardableResult
-    func receive(_ event: SessionEvent, agent: Agent, connection: UUID) throws -> String? {
+    func receive(_ event: SessionEvent, agent: Agent, connection: UUID, now: Date = .now) throws -> String? {
         var replacement: String?
         guard SessionLink.installedEvents(agent).contains(event.hookEventName),
             !event.sessionID.isEmpty, event.sessionID.utf8.count <= 256
@@ -183,6 +207,7 @@ extension RunStore {
             if event.hookEventName == "SessionStart" {
                 guard event.agentID == nil, let cwd = event.cwd, cwd.hasPrefix("/") else { return }
                 if let index {
+                    log.sessions[index].observe(event, agent: agent, now: now)
                     log.sessions[index].xcodeCall = nil
                     log.sessions[index].xcodeDevice = nil
                     return
@@ -203,6 +228,10 @@ extension RunStore {
                 return
             }
             guard let index else { return }
+            log.sessions[index].observe(event, agent: agent, now: now)
+            if event.agentID == nil, SessionLink.events.contains(event.hookEventName) {
+                log.links[agent.rawValue]?.record(event.hookEventName)
+            }
             if agent == .claude, event.agentID == nil {
                 if event.hookEventName == "StopFailure" {
                     log.links[agent.rawValue]?.lastFailure = ClaudeFailure(error: event.error)
@@ -215,8 +244,11 @@ extension RunStore {
             }
             var session = log.sessions[index]
             switch event.hookEventName {
-            case "PreToolUse", "PostToolUse":
-                guard let id = event.toolUseID, !id.isEmpty, id.utf8.count <= 256 else { return }
+            case "PreToolUse", "PostToolUse", "PostToolUseFailure":
+                guard let id = event.toolUseID, !id.isEmpty, id.utf8.count <= 256 else {
+                    log.sessions[index].activity?.uncertain = true
+                    return
+                }
                 if event.hookEventName == "PreToolUse" {
                     guard !session.pending.contains(id), session.temporary?[id] == nil else { return }
                     if session.pending.count >= 512 {
@@ -243,7 +275,10 @@ extension RunStore {
                     if event.toolName == "apply_patch", let parent = event.parentToolUseID {
                         session.pending.remove(parent)
                     }
-                    for file in event.edits where session.files.count < 50 && !session.files.contains(file) {
+                    for file in event.edits
+                    where event.hookEventName == "PostToolUse" && session.files.count < 50
+                        && !session.files.contains(file)
+                    {
                         session.files.append(file)
                     }
                 }
@@ -251,7 +286,8 @@ extension RunStore {
                 guard event.agentID == nil else { return }
                 session.ended = true
                 session.interrupted =
-                    !session.pending.isEmpty || ["error", "crash", "interrupt"].contains(event.reason ?? "")
+                    !session.pending.isEmpty || session.activity?.busy == true || session.xcodeCall != nil
+                    || ["error", "crash", "interrupt"].contains(event.reason ?? "")
                 runs.cancelBoots(for: session.id)
                 if !session.interrupted {
                     session.scratchOnLowDisk = runs.limits.cleanScratch
@@ -260,7 +296,6 @@ extension RunStore {
                 }
             default: return
             }
-            if event.agentID == nil { log.links[agent.rawValue]?.record(event.hookEventName) }
             if session.interrupted { runs.cancelBoots(for: session.id) }
             log.sessions[index] = session
         }

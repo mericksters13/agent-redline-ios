@@ -21,14 +21,16 @@ struct SessionLink: Codable, Equatable {
         received?.insert(name)
     }
 
-    static let events = ["SessionStart", "PreToolUse", "PostToolUse", "SessionEnd"]
+    static let events = ["SessionStart", "PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop", "SessionEnd"]
+    static let originalEvents = ["SessionStart", "PreToolUse", "PostToolUse", "SessionEnd"]
 
     static func installedEvents(_ agent: Agent) -> [String] {
-        agent == .claude ? events + ["StopFailure", "Stop"] : events
+        events + ["SubagentStart", "SubagentStop", "Interrupt"]
+            + (agent == .claude ? ["StopFailure", "PostToolUseFailure"] : [])
     }
 
     static let baseMatcher = "^(Bash|Write|Edit|MultiEdit|apply_patch)$"
-    static func matcher(_ event: String) -> String? {
+    private static func oldMatcher(_ event: String) -> String? {
         if event == "PreToolUse" { return "^(Bash|Write|Edit|MultiEdit|apply_patch|\(SimulatorIntent.tools))$" }
         if event == "PostToolUse" {
             return "^(Bash|Write|Edit|MultiEdit|apply_patch|\(XcodeDefaults.tools.joined(separator: "|")))$"
@@ -49,7 +51,7 @@ struct SessionLink: Codable, Equatable {
             guard source["disableAllHooks"] as? Bool != true,
                 var events = source["hooks"] as? [String: Any]
             else { return source }
-            for event in Self.events {
+            for event in Self.originalEvents {
                 guard var entries = events[event] as? [[String: Any]] else { return source }
                 let own = entries.indices.filter { i in
                     let items = entries[i]["hooks"] as? [[String: Any]] ?? []
@@ -59,6 +61,12 @@ struct SessionLink: Codable, Equatable {
                 let current = Self.group(event, command: command(agent))
                 if NSDictionary(dictionary: current).isEqual(to: entries[i]) { continue }
                 var previous = current
+                previous["matcher"] = Self.oldMatcher(event)
+                if NSDictionary(dictionary: previous).isEqual(to: entries[i]) {
+                    entries[i] = current
+                    events[event] = entries
+                    continue
+                }
                 if event == "PreToolUse" {
                     previous["matcher"] = Self.baseMatcher.replacing(
                         ")$",
@@ -75,17 +83,19 @@ struct SessionLink: Codable, Equatable {
                 entries[i] = Self.group(event, command: command(agent))
                 events[event] = entries
             }
-            if agent == .claude {
-                for name in ["StopFailure", "Stop"] {
-                    var groups = events[name] as? [[String: Any]] ?? []
-                    guard events[name] == nil || events[name] is [[String: Any]] else { return source }
-                    let command = command(agent)
-                    let exists = groups.contains { entry in
-                        let items = entry["hooks"] as? [[String: Any]] ?? []
-                        return items.contains { $0["command"] as? String == command }
-                    }
-                    if !exists { groups.append(Self.group(name, command: command)) }
+            for name in Self.installedEvents(agent) where !Self.originalEvents.contains(name) {
+                var groups = events[name] as? [[String: Any]] ?? []
+                guard events[name] == nil || events[name] is [[String: Any]] else { return source }
+                let own = groups.filter { entry in
+                    let items = entry["hooks"] as? [[String: Any]] ?? []
+                    return items.contains { $0["command"] as? String == command(agent) }
+                }
+                let group = Self.group(name, command: command(agent))
+                if own.isEmpty {
+                    groups.append(group)
                     events[name] = groups
+                } else if own.count != 1 || !NSDictionary(dictionary: group).isEqual(to: own[0]) {
+                    return source
                 }
             }
             var result = source
@@ -94,18 +104,24 @@ struct SessionLink: Codable, Equatable {
         }
     }
 
+    static func timeout(_ event: String) -> Int {
+        switch event {
+        case "PreToolUse": 45
+        case "SessionEnd", "Interrupt": 3
+        default: 5
+        }
+    }
+
     static func group(_ event: String, command: String) -> [String: Any] {
-        var group: [String: Any] = [
+        return [
             "hooks": [
                 [
                     "type": "command", "command": command,
-                    "timeout": event == "PreToolUse" ? 45 : (event == "SessionEnd" ? 3 : 5),
+                    "timeout": timeout(event),
                     "statusMessage": "Redline session tracking",
                 ]
             ]
         ]
-        group["matcher"] = matcher(event)
-        return group
     }
 
     static func update(_ agent: Agent, file: URL, old: SessionLink?, new: SessionLink?) throws {

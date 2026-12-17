@@ -53,6 +53,7 @@ extension RunStore {
                 })
             else { return }
             var session = log.sessions[index]
+            session.observe(event, agent: agent)
             session.xcodeDevice = nil
             defer { log.sessions[index] = session }
             guard event.agentID == nil, let id = event.toolUseID, !id.isEmpty, id.utf8.count <= 256
@@ -65,6 +66,8 @@ extension RunStore {
             switch event.hookEventName {
             case "PreToolUse":
                 session.xcodeCall = session.xcodeCall == nil ? token : nil
+            case "PostToolUseFailure":
+                if session.xcodeCall == token { session.xcodeCall = nil }
             case "PostToolUse":
                 if session.xcodeCall == token { session.xcodeDevice = device }
                 session.xcodeCall = nil

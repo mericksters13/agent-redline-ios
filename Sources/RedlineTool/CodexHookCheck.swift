@@ -43,11 +43,11 @@ enum CodexHookCheck {
     static func trust(_ hooks: [[String: Any]], link: SessionLink) -> ConnectionHealth? {
         var disabled = [String]()
         var review = [String]()
-        for name in SessionLink.events {
+        for name in SessionLink.installedEvents(.codex) {
             let matching = hooks.filter {
                 ($0["eventName"] as? String)?.lowercased() == name.lowercased()
                     && $0["command"] as? String == link.command(.codex)
-                    && $0["matcher"] as? String == SessionLink.matcher(name)
+                    && ($0["matcher"] as? String ?? "").isEmpty
                     && $0["source"] as? String == "user"
             }
             guard matching.count == 1, let hook = matching.first else { return .unavailable }

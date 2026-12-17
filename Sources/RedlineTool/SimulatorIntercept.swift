@@ -254,6 +254,7 @@ extension RunStore {
                     try activeSessions().ownsBoot(run)
                 else { throw RunProblem("Redline no longer owns this request.") }
                 if start {
+                    ledger.runs[i].bootedAt = Date.now.timeIntervalSince1970
                     ledger.runs[i].phase = .running
                     ledger.runs[i].worker = nil
                 }
@@ -297,6 +298,15 @@ extension RunStore {
     func simulatorReply(_ intent: SimulatorIntent, event: SessionEvent, agent: Agent, link: UUID) throws -> Data {
         let reserved: SimulatorStart
         do {
+            // A suppressed start has no PostToolUse. Record it before taking a CPU sample.
+            try changeSessions { log, _ in
+                guard
+                    let i = log.sessions.firstIndex(where: {
+                        $0.link == link && $0.key == event.sessionID && !$0.ended && !$0.interrupted
+                    })
+                else { return }
+                log.sessions[i].observe(event, agent: agent)
+            }
             guard intent != .block else { throw RunProblem("Unsupported simulator start.") }
             reserved = try reserveSimulator(intent, event: event, agent: agent, link: link)
         } catch {
@@ -333,7 +343,11 @@ extension RunStore {
             }
             return try Self.stopOriginal("Redline stopped the simulator request. " + message)
         }
-        if case .requireOwned = intent { return Data() }
+        if case .requireOwned = intent {
+            // Allowed actions such as test_sim keep their pending call until completion.
+            try receive(event, agent: agent, connection: link)
+            return Data()
+        }
         recordSimulatorBlock(nil, event: event, link: link)
         switch reserved {
         case .waiting(let run):
@@ -352,31 +366,56 @@ extension RunStore {
         }
     }
 
-    func canReleaseBoot(_ run: SimulatorRun, log: SessionLog) -> Bool {
+    func canReleaseBoot(_ run: SimulatorRun, log: SessionLog, idleAt: Date? = nil) -> Bool {
         guard run.sessionBoot == true, run.phase == .running,
             let owner = log.sessions.first(where: { $0.id == run.trackingSession }),
-            owner.ended, !owner.interrupted, owner.pending.isEmpty, owner.waitingForRelease == true,
+            log.sessions.count(where: { $0.id == owner.id }) == 1,
+            !owner.interrupted, owner.pending.isEmpty, owner.xcodeCall == nil, owner.activity?.busy != true,
             log.links[owner.agent]?.id == owner.link,
             !log.sessions.contains(where: {
-                $0.link == owner.link && $0.key == owner.key && !$0.ended && !$0.interrupted
+                $0.id != owner.id && $0.link == owner.link && $0.key == owner.key && !$0.ended && !$0.interrupted
             })
         else { return false }
-        return true
+        if owner.ended { return owner.waitingForRelease == true }
+        guard let idleAt else { return false }
+        return owner.idleForReset(run, now: idleAt)
     }
 
-    /// Only a normal session end releases these reservations.
+    /// Check trust outside the pool lock and only for expired reservations.
     ///
-    /// Existing app runs still use Finish run.
-    func finishSessionBoots() throws {
-        let ids = try change { ledger in
-            guard ledger.runs.contains(where: { $0.sessionBoot == true && $0.phase == .running }) else {
-                return [UUID]()
-            }
+    /// Release rechecks ownership, outstanding work and the cutoff under the lock.
+    func finishSessionBoots(
+        now: Date = .now,
+        connected: (Agent, SessionLink) -> Bool = { agent, link in
+            link.installed(agent, in: AgentSettings.fileURL(for: agent))
+                && (agent != .codex || CodexHookCheck.check(link) == nil)
+        },
+        reset: (([ManagedSimulator], UUID) throws -> Void)? = nil
+    ) throws {
+        let candidates = try change { ledger -> [(UUID, Agent, SessionLink, Bool)] in
+            guard ledger.runs.contains(where: { $0.sessionBoot == true && $0.phase == .running }) else { return [] }
             let log = try activeSessions()
-            return ledger.runs.filter { canReleaseBoot($0, log: log) }.map(\.id)
+            return ledger.runs.compactMap { run in
+                guard canReleaseBoot(run, log: log, idleAt: now),
+                    let owner = log.sessions.first(where: { $0.id == run.trackingSession }),
+                    let agent = Agent(rawValue: owner.agent), let link = log.links[owner.agent]
+                else { return nil }
+                return (run.id, agent, link, !owner.ended)
+            }
         }
-        for id in ids {
-            _ = try? release(id, phase: .running, automatic: true, reset: RunXcode(store: self).reset)
+        var checks = [UUID: Bool]()
+        for (id, agent, link, idle) in candidates {
+            if idle {
+                if checks[link.id] == nil { checks[link.id] = connected(agent, link) }
+                guard checks[link.id] == true else { continue }
+            }
+            _ = try? release(
+                id,
+                phase: .running,
+                automatic: true,
+                idleAt: idle ? now : nil,
+                reset: reset ?? RunXcode(store: self).reset
+            )
         }
     }
 }
