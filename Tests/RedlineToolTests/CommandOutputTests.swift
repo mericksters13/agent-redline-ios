@@ -26,12 +26,18 @@ struct CommandOutputTests {
     }
 
     @Test func aChildIgnoringTerminationIsKilledWithinTheTimeoutGracePeriod() async {
-        let started = ContinuousClock.now
-        let output = await offPool {
-            CommandOutput.run(URL(filePath: "/bin/sh"), ["-c", "trap '' TERM; while :; do :; done"], timeout: 0.1)
+        // Keep time waiting for a test worker outside the command's timeout.
+        let (output, elapsed) = await offPool {
+            let started = ContinuousClock.now
+            let result = CommandOutput.run(
+                URL(filePath: "/bin/sh"),
+                ["-c", "trap '' TERM; while :; do :; done"],
+                timeout: 0.1
+            )
+            return (result, ContinuousClock.now - started)
         }
         #expect(output == nil)
-        #expect(ContinuousClock.now - started < .seconds(3))
+        #expect(elapsed < .seconds(3))
     }
 }
 #endif
