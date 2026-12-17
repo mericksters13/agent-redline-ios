@@ -66,7 +66,45 @@ final class RunModel {
     let store: RunStore
     var ledger = RunLedger()
     var sessionLog = SessionLog()
-    var missingHooks = Set<Agent>()
+    var hookIssues: [Agent: ConnectionHealth] = [:]
+    var codexIssue: ConnectionHealth? = .checking
+    var checkingTrust = false
+    private var checkedLink: UUID?
+    private var checkedConfig: [Date?]?
+
+    func health(_ agent: Agent) -> ConnectionHealth {
+        guard let link = sessionLog.links[agent.rawValue] else { return .disconnected }
+        if let issue = hookIssues[agent] { return issue }
+        if agent == .codex {
+            if checkingTrust || checkedLink != link.id { return .checking }
+            if let codexIssue { return codexIssue }
+        }
+        return .activity(link)
+    }
+
+    func checkConnections() async {
+        checkedLink = nil
+        await refresh()
+    }
+
+    private func checkTrust(_ date: [Date?]) async {
+        guard let link = sessionLog.links[Agent.codex.rawValue], hookIssues[.codex] == nil else {
+            checkedLink = nil
+            return
+        }
+        guard !checkingTrust, checkedLink != link.id || checkedConfig != date else { return }
+        checkingTrust = true
+        defer { checkingTrust = false }
+        let issue = await Self.trust(link)
+        guard !Task.isCancelled, sessionLog.links[Agent.codex.rawValue]?.id == link.id else { return }
+        checkedLink = link.id
+        checkedConfig = date
+        codexIssue = issue
+    }
+
+    @concurrent private static func trust(_ link: SessionLink) async -> ConnectionHealth? {
+        CodexHookCheck.check(link)
+    }
     var sessionExecutable = Bundle.main.executablePath ?? CommandLine.arguments[0]
 
     func track(_ agent: Agent, enabled: Bool) {
@@ -150,22 +188,29 @@ final class RunModel {
             memoryWarning = snapshot.2
             if let sessions = snapshot.3 {
                 if sessionLog != sessions { sessionLog = sessions }
-                if missingHooks != snapshot.4 { missingHooks = snapshot.4 }
+                if hookIssues != snapshot.4 { hookIssues = snapshot.4 }
+                if dashboardVisible && (showingSetup || page == .connections) {
+                    await checkTrust(snapshot.5)
+                }
             }
         } catch { self.error = error.localizedDescription }
     }
 
     @concurrent private static func load(_ store: RunStore, includeSessions: Bool) async throws -> (
-        RunLedger, Int?, Bool, SessionLog?, Set<Agent>
+        RunLedger, Int?, Bool, SessionLog?, [Agent: ConnectionHealth], [Date?]
     ) {
-        if !includeSessions { return (try store.read(), store.freeGB(), store.memoryWarning, nil, []) }
+        if !includeSessions { return (try store.read(), store.freeGB(), store.memoryWarning, nil, [:], []) }
         let sessions = try store.sessions()
-        let missing = Agent.allCases.filter { agent in
-            guard let link = sessions.links[agent.rawValue] else { return false }
-            return !link.installed(agent, in: AgentSettings.fileURL(for: agent))
-                || !FileManager.default.isExecutableFile(atPath: link.executable)
+        var issues: [Agent: ConnectionHealth] = [:]
+        for agent in Agent.allCases {
+            guard let link = sessions.links[agent.rawValue] else { continue }
+            issues[agent] = ConnectionHealth.installation(link, agent: agent, file: AgentSettings.fileURL(for: agent))
         }
-        return (try store.read(), store.freeGB(), store.memoryWarning, sessions, Set(missing))
+        let config = AgentSettings.homeDirectory().appending(path: ".codex/config.toml")
+        let date = [config, AgentSettings.fileURL(for: .codex)].map {
+            try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        }
+        return (try store.read(), store.freeGB(), store.memoryWarning, sessions, issues, date)
     }
 
     func catalog() async {

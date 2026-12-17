@@ -305,6 +305,9 @@ struct SimulatorInterceptTests {
         let link = try #require(store.sessions().links[agent.rawValue])
         let current = try String(contentsOf: settings, encoding: .utf8)
         let old = current.replacing("|" + SimulatorIntent.tools, with: "").replacing(
+            "|" + XcodeDefaults.tools.joined(separator: "|"),
+            with: ""
+        ).replacing(
             #""timeout" : 45"#,
             with: #""timeout" : 5"#
         )

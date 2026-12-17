@@ -7,7 +7,7 @@ import Foundation
 /// Never adopt an external simulator.
 enum SimulatorIntent: Equatable {
     case attach(String?)
-    case boot(String)
+    case boot(String?)
     case requireOwned(String?)
     case block
 
@@ -16,7 +16,8 @@ enum SimulatorIntent: Equatable {
     static let xcodeStarts = [
         "boot_sim", "open_sim", "build_run_sim", "test_sim", "launch_app_sim", "launch_app_logs_sim",
     ]
-    static let tools = ([control] + xcodeStarts.map { xcode + $0 }).joined(separator: "|")
+    static let previousTools = ([control] + xcodeStarts.map { xcode + $0 }).joined(separator: "|")
+    static let tools = ([previousTools, xcode + "install_app_sim"] + XcodeDefaults.tools).joined(separator: "|")
 
     static func parse(_ event: SessionEvent) -> Self? {
         guard event.hookEventName == "PreToolUse", let tool = event.toolName else { return nil }
@@ -28,9 +29,10 @@ enum SimulatorIntent: Equatable {
             default: return .requireOwned(event.toolInput?.device)
             }
         }
-        if tool.hasPrefix(xcode), xcodeStarts.contains(String(tool.dropFirst(xcode.count))) {
-            // Never substitute a different device for an opaque server-side default.
-            if tool == xcode + "boot_sim", let id = event.toolInput?.simulatorId { return .boot(id) }
+        if tool.hasPrefix(xcode),
+            xcodeStarts.contains(String(tool.dropFirst(xcode.count))) || tool == xcode + "install_app_sim"
+        {
+            if tool == xcode + "boot_sim" { return .boot(event.toolInput?.simulatorId) }
             return .requireOwned(event.toolInput?.simulatorId)
         }
         guard tool == "Bash", let command = event.toolInput?.command else { return nil }
@@ -101,7 +103,11 @@ extension RunStore {
         switch intent {
         case .block: throw RunProblem("Redline blocked a simulator command it cannot safely route.")
         case .attach(let device): target = device
-        case .boot(let device): target = device
+        case .boot(let device):
+            guard let device else {
+                throw RunProblem("Run session_show_defaults to confirm the active simulator, then retry boot_sim.")
+            }
+            target = device
         case .requireOwned(let device):
             guard let device, UUID(uuidString: device) != nil else {
                 throw RunProblem("Redline blocked a simulator tool with no explicit reserved device.")
@@ -172,8 +178,16 @@ extension RunStore {
         if case .requireOwned = intent { cpu = nil } else { cpu = Self.cpuLoad() }
         let (run, device, start) = try change { ledger in
             let owner = try simulatorOwner(event, agent: agent, link: link)
+            let resolved: SimulatorIntent
+            switch intent {
+            case .boot(nil):
+                resolved = .boot(owner.xcodeDevice?.uuidString)
+            case .requireOwned(nil) where event.toolName?.hasPrefix(SimulatorIntent.xcode) == true:
+                resolved = .requireOwned(owner.xcodeDevice?.uuidString)
+            default: resolved = intent
+            }
             return try claimSimulator(
-                intent,
+                resolved,
                 owner: owner,
                 agent: agent,
                 ledger: &ledger,
@@ -267,6 +281,7 @@ extension RunStore {
                     $0.link == link && $0.key == event.sessionID && !$0.ended && !$0.interrupted
                 })
             else { return }
+            log.links[log.sessions[i].agent]?.record("PreToolUse")
             log.sessions[i].simulatorBlock = reason
         }
     }
@@ -285,11 +300,32 @@ extension RunStore {
             guard intent != .block else { throw RunProblem("Unsupported simulator start.") }
             reserved = try reserveSimulator(intent, event: event, agent: agent, link: link)
         } catch {
-            let message = (error as? RunProblem)?.message ?? "Cannot verify the simulator reservation."
+            var message = (error as? RunProblem)?.message ?? "Cannot verify the simulator reservation."
+            let summary = message
+            if event.toolName == SimulatorIntent.xcode + "boot_sim",
+                message.hasPrefix("No matching Redline simulator")
+                    || message == "The simulator changed outside Redline.",
+                let ledger = try? read(), let inventory = try? RunXcode(store: self).inventory()
+            {
+                let choices = ledger.devices.filter { device in
+                    guard !device.profile.isWatch, ledger.occupant(device.id) == nil,
+                        (try? inventory.ready(device)) == true
+                    else { return false }
+                    do {
+                        try inventory.checkPairs([device], expected: nil)
+                        return true
+                    } catch { return false }
+                }.prefix(12).map { $0.profile.label + " " + $0.id.uuidString }
+                if !choices.isEmpty {
+                    message +=
+                        " Use session_set_defaults with a matching managed simulatorId, verify with session_show_defaults, then retry boot_sim. Available models: "
+                        + choices.joined(separator: ", ")
+                }
+            }
             // A later control request (for example a screenshot) must not replace
             // the reason a launch was denied, or mark a successful boot as blocked.
             switch intent {
-            case .attach, .boot, .block: recordSimulatorBlock(message, event: event, link: link)
+            case .attach, .boot, .block: recordSimulatorBlock(summary, event: event, link: link)
             case .requireOwned:
                 if event.toolName != SimulatorIntent.control {
                     recordSimulatorBlock(message, event: event, link: link)

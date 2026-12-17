@@ -262,19 +262,21 @@ struct GuidedSetup: View {
 
     @ViewBuilder private var sessionChecks: some View {
         ForEach(Agent.allCases, id: \.rawValue) { agent in
-            if let link = model.sessionLog.links[agent.rawValue] {
-                let ready = link.verified && !model.missingHooks.contains(agent)
+            if model.sessionLog.links[agent.rawValue] != nil {
+                let health = model.health(agent)
                 Divider()
-                result(
-                    "\(agent.name) hooks",
-                    ready ? "Connected" : "Waiting for a session. Review Connections.",
-                    passed: ready ? true : nil
-                )
+                result("\(agent.name) hooks", health.guidance(agent), passed: health == .ready ? true : nil)
             }
         }
     }
 
-    private var verified: Bool { checked != nil && agents?.contains(where: { $0.health == .working }) == true }
+    private var hooksReady: Bool {
+        Agent.allCases.allSatisfy { model.sessionLog.links[$0.rawValue] == nil || model.health($0) == .ready }
+    }
+
+    private var verified: Bool {
+        hooksReady && checked != nil && agents?.contains(where: { $0.health == .working }) == true
+    }
 
     static func resultTitle(agents: [HubWindowModel.AgentRow]?, reserved: Bool) -> String {
         guard let agents else { return "Check your setup" }
@@ -285,7 +287,8 @@ struct GuidedSetup: View {
 
     @ViewBuilder private var verification: some View {
         heading(
-            Self.resultTitle(agents: agents, reserved: checked != nil),
+            agents != nil && !hooksReady
+                ? "Setup needs attention" : Self.resultTitle(agents: agents, reserved: checked != nil),
             "Check local agent access and reserve one simulator briefly. This sends no message and does not build or erase anything."
         )
         VStack(spacing: 0) {

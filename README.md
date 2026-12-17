@@ -83,7 +83,7 @@ On a new Mac, choose **Use an agent** or **Set up manually**. If Redline already
   </picture>
 </p>
 
-**Track agent sessions.** Select **Connect** in guided setup or **Connections**. Review the hooks in Codex, then start a new chat. Redline shows the edits the agent reports. You can enable [temporary cleanup for supported commands](docs/SIMULATOR-RUNS.md#track-sessions-and-temporary-files) below your minimum free space. Choose **Cleanup > Clean up now** to clear eligible temporary files from ended sessions earlier.
+**Track agent sessions.** Select **Connect** in guided setup or **Connections**. Review Redline’s hooks in the Codex CLI with `/hooks`, then start a new chat. Connections shows missing permissions, hook activity and what to check next. Redline shows the edits the agent reports. You can enable [temporary cleanup for supported commands](docs/SIMULATOR-RUNS.md#track-sessions-and-temporary-files) below your minimum free space. Choose **Cleanup > Clean up now** to clear eligible temporary files from ended sessions earlier.
 
 **Build cleanup is optional.** All automatic cleanup switches start off. Use **Cleanup** to remove a finished run’s private build, clean when free space runs low, or remove unchanged files the agent registered in its Scratch folder. Redline leaves worktrees and shared build caches alone. [See what qualifies for cleanup](https://github.com/mericksters13/agent-redline-ios/blob/main/docs/SIMULATOR-RUNS.md#optional-cleanup).
 

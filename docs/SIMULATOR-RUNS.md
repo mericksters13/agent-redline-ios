@@ -39,17 +39,22 @@ is 75% below eight cores and 85% otherwise. A paired run needs at least two slot
 ## Track sessions and temporary files
 
 Choose **Connect** for Codex or Claude Code during guided setup or in **Connections**.
-Redline installs four local hooks in the agent's default user settings. It keeps other hooks and settings.
+Redline adds four session hooks to the agent's default user settings. Claude Code also reports when a turn succeeds or fails.
+Redline keeps other hooks and settings.
 Report delivery and session tracking are separate. Connecting does not require project instructions or a launcher.
 
 ![Guided setup shows the Codex review step and the Claude Code connection button.](images/redline-session-setup.png)
 
-1. For [Codex](https://learn.chatgpt.com/docs/hooks), open `/hooks` in Codex and review all four Redline session hooks.
+1. For [Codex](https://learn.chatgpt.com/docs/hooks), open `/hooks` in the Codex CLI. Review the four **Redline session tracking** commands.
+   Trust each one only after checking the command. A changed command or matcher needs a new review.
    For [Claude Code](https://code.claude.com/docs/en/hooks), start a new chat in a trusted project.
    Custom agent profiles can use different settings files. Redline only changes the default files.
-2. Start a new session. **Connected** means Redline received a session start.
-   It cannot confirm the other hooks have permission until the agent sends those events.
-   If a hook is missing, use **Repair** and repeat the trust check.
+2. Start a new chat, run a shell command and end the session. Select **Check again** in Connections.
+   **Review required** lists Codex hooks that need your approval. **Repair** restores missing Redline hooks.
+   **Awaiting activity** shows the events Redline still needs to see. **Hooks verified** means all four events
+   have reached this connection, possibly across several chats. Individual projects and profiles can differ.
+   **Request failed** shows the last error category Claude Code sent. A successful turn clears that warning.
+   The check does not send a test message or verify your subscription.
 3. To manage temporary files, turn on **Clean up temporary files from commands**.
    The switch saves immediately in setup and **Connections**. Under **Cleanup**, choose **Save settings**.
 4. Check **Recent sessions** in **Connections** or **Cleanup**.
@@ -67,8 +72,12 @@ An agent can require another review after a hook changes.
 
 - For Claude Code's iOS Simulator `control` tool with action `attach`, or a direct
   `open -a Simulator`, Redline uses a managed iPhone by default. An explicit device must match.
-- For a simple `xcrun simctl boot <device>` or XcodeBuildMCP `boot_sim` with a simulator ID,
-  Redline looks up that device in the pool. It never takes over a personal simulator.
+- For a simple `xcrun simctl boot <device>`, Redline looks up the requested device in the pool.
+- XcodeBuildMCP often sends `boot_sim` with empty arguments. Redline uses the simulator ID returned by
+  `session_set_defaults`, `session_use_defaults_profile` or `session_show_defaults` in that chat.
+  Changing or clearing the profile invalidates the last ID. If the server does not confirm the new ID,
+  call `session_show_defaults` again. Redline blocks unknown devices and can suggest available managed devices.
+  The agent must select a matching device. Redline never takes over a personal simulator.
 - Redline checks the active session, disk, CPU, memory warnings, queue and simulator slots.
   If it can start the device, it reserves it and boots it through Xcode. The agent sees a denial
   for the duplicate launch with the reserved device ID. This boots the device in the background.
@@ -88,15 +97,16 @@ An agent can require another review after a hook changes.
   Existing build runs still use **Finish run**.
 
 Redline blocks recognized compound boot commands and simulator creation requests.
-It requires an explicit reserved device ID for subsequent simulator controls and for the
-XcodeBuildMCP open, build-and-run, test and launch tools it recognizes.
+Subsequent simulator controls need a reservation in the same session. For supported XcodeBuildMCP
+install, open, build-and-run, test and launch calls, Redline checks the explicit ID or the confirmed profile ID.
 The hooks cannot control a command hidden inside a script, an unrecognized tool,
 another application or a client that skips the hook. This is not a system-wide block.
 
 ### What Redline can see
 
 The hooks run on session start, before and after supported tools, and on session end.
-Redline stores session and tool identifiers, the project folder name, reported edit paths and file metadata locally.
+Redline stores session, simulator and tool identifiers, the project folder name, reported edit paths and file metadata locally.
+For Claude Code, it keeps a failure category without the error text. Codex trust comes from its local `hooks/list` check.
 It does not store prompts, command text, tool output or file contents in the session log.
 The dashboard shows up to ten sessions and 50 paths per session. Shell commands can write files without reporting an edit.
 Redline never uses an edit path as permission to delete the file.

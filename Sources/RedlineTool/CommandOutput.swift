@@ -16,7 +16,10 @@ enum CommandOutput {
         _ arguments: [String],
         timeout: TimeInterval = 10,
         environment: [String: String]? = nil,
-        maximumBytes: Int = 65_536
+        maximumBytes: Int = 65_536,
+        input: Data? = nil,
+        directory: URL? = nil,
+        complete: ((Data) -> Bool)? = nil
     ) -> String? {
         let process = Process()
         process.executableURL = executable
@@ -27,13 +30,21 @@ enum CommandOutput {
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
+        let request = input.map { _ in Pipe() }
+        if let request { process.standardInput = request } else { process.standardInput = FileHandle.nullDevice }
+        if let directory { process.currentDirectoryURL = directory }
+        defer { try? request?.fileHandleForWriting.close() }
         let exited = DispatchSemaphore(value: 0)
         process.terminationHandler = { _ in exited.signal() }
         let descriptor = pipe.fileHandleForReading.fileDescriptor
         guard fcntl(descriptor, F_SETFL, O_NONBLOCK) == 0 else { return nil }
         defer { try? pipe.fileHandleForReading.close() }
         do {
+            if let request {
+                // Bound requests to one pipe write before launching the reader.
+                guard let input, input.count <= PIPE_BUF else { return nil }
+                try request.fileHandleForWriting.write(contentsOf: input)
+            }
             try process.run()
         } catch {
             return nil
@@ -51,8 +62,14 @@ enum CommandOutput {
             }
         }
         let deadline = ContinuousClock.now + .milliseconds(Int(max(timeout, 0) * 1000))
+        var finished = false
         while true {
+            let count = output.count
             drain()
+            if !finished, count != output.count, complete?(output) == true {
+                try? request?.fileHandleForWriting.close()
+                finished = true
+            }
             if exited.wait(timeout: .now() + 0.01) == .success { break }
             if ContinuousClock.now >= deadline {
                 process.terminate()

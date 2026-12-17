@@ -89,7 +89,7 @@ import Testing
     try await frames(10)
     model.track(.claude, enabled: true)
     try await frames(12)
-    try #require(model.sessionLog.links.count == 2 && model.missingHooks.isEmpty)
+    try #require(model.sessionLog.links.count == 2 && model.hookIssues.isEmpty)
     model.page = .cleanup
     try await frames(8)
     var limits = model.ledger.limits

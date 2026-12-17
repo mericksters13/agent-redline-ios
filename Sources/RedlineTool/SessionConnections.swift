@@ -7,9 +7,14 @@ struct SessionConnections: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Connect your agents").font(.headline)
+            HStack {
+                Text("Agent connections").font(.headline)
+                Spacer()
+                Button("Check again") { Task { await model.checkConnections() } }
+                    .runButton().disabled(model.checkingTrust || model.busy)
+            }
             Text(
-                "Connect to track sessions and edited paths. Redline checks your limits before supported simulator starts. Add a device in Simulators first."
+                "Hooks track sessions and check simulator starts. Redline checks report delivery separately below."
             )
             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             VStack(spacing: 0) {
@@ -31,38 +36,57 @@ struct SessionConnections: View {
 
     private func row(_ agent: Agent) -> some View {
         let link = model.sessionLog.links[agent.rawValue]
-        let repair = model.missingHooks.contains(agent)
-        let connected = link?.verified == true && !repair
-        return HStack(spacing: 12) {
-            Image(systemName: "terminal").font(.title3).foregroundStyle(.secondary)
-            RunDetail(agent.name, status(agent, link, repair))
-                .transaction { $0.animation = nil }
-            if connected {
-                Label("Connected", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                    .transition(motion.reveal)
+        let health = model.health(agent)
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 10) {
+                Text(agent.name).font(.system(size: 14, weight: .semibold))
+                status(health)
+                Spacer()
+                if link == nil || health.needsRepair {
+                    Button(link == nil ? "Connect" : "Repair") { model.track(agent, enabled: true) }
+                        .runButton(primary: true)
+                }
+                if link != nil {
+                    Button("Disconnect") { model.track(agent, enabled: false) }.runButton()
+                }
             }
-            if link == nil || repair {
-                Button(repair ? "Repair" : "Connect") { model.track(agent, enabled: true) }
-                    .runButton(primary: true)
+            Text(health.guidance(agent)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if case .waiting(let missing) = health {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 14) { hookProgress(missing) }
+                    VStack(alignment: .leading, spacing: 5) { hookProgress(missing) }
+                }
+                .font(.subheadline)
             }
-            if link != nil {
-                Button("Disconnect") { model.track(agent, enabled: false) }.runButton()
+            if link != nil && model.ledger.devices.isEmpty {
+                Text("Add a device in Simulators to enable managed runs.").foregroundStyle(.secondary)
             }
         }
-        .animation(motion.change, value: connected)
+        .padding(.vertical, 14)
+        .animation(motion.change, value: health)
         .disabled(model.busy)
     }
 
-    private func status(_ agent: Agent, _ link: SessionLink?, _ repair: Bool) -> String {
-        if repair { return "A hook is missing or disabled. Repair the connection and check the agent settings." }
-        guard let link else {
-            return agent == .codex
-                ? "Review the hooks in Codex after connecting." : "Connect, then start a new chat in a trusted project."
+    @ViewBuilder private func hookProgress(_ missing: [String]) -> some View {
+        ForEach(SessionLink.events, id: \.self) { name in
+            let received = !missing.contains(name)
+            Label(name, systemImage: received ? "checkmark.circle.fill" : "circle")
+                .foregroundStyle(received ? Color.green : Color.secondary)
+                .fixedSize()
+                .accessibilityValue(received ? "Received" : "Waiting")
         }
-        if link.verified { return "Redline received a session from this agent." }
-        return agent == .codex
-            ? "Review Redline’s hooks in Codex using /hooks. Then start a new chat."
-            : "Start a new chat in a trusted Claude Code project."
+    }
+
+    @ViewBuilder private func status(_ health: ConnectionHealth) -> some View {
+        switch health {
+        case .ready:
+            Label(health.title, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+        case .checking, .disconnected, .waiting:
+            Text(health.title).foregroundStyle(.secondary)
+        default:
+            Label(health.title, systemImage: "exclamationmark.circle").foregroundStyle(.orange)
+        }
     }
 }
 

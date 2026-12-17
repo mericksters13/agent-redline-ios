@@ -113,6 +113,15 @@ if arguments.first == "session-hook" {
         }
         exit(0)
     }
+    if let tool = event.toolName, XcodeDefaults.tools.contains(tool) {
+        do {
+            try RunStore(paths).recordDefaults(event, input: input, agent: agent, link: link)
+        } catch {
+            printError("Redline could not verify the simulator selection.")
+            exit(2)
+        }
+        exit(0)
+    }
     if let intent = SimulatorIntent.parse(event) {
         // Return a blocking result before the agent times out on a stalled Xcode call.
         DispatchQueue.global().asyncAfter(deadline: .now() + 35) {

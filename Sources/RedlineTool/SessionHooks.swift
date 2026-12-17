@@ -9,79 +9,103 @@ struct SessionLink: Codable, Equatable {
     var id = UUID()
     let executable: String
     var verified = false
+    var received: Set<String>?
+    var lastFailure: ClaudeFailure?
 
     func command(_ agent: Agent) -> String {
         "'\(executable.replacing("'", with: "'\\''"))' session-hook \(agent.rawValue) \(id.uuidString)"
     }
 
+    mutating func record(_ name: String) {
+        if received == nil { received = [] }
+        received?.insert(name)
+    }
+
     static let events = ["SessionStart", "PreToolUse", "PostToolUse", "SessionEnd"]
 
-    private static func matcher(_ event: String) -> String? {
+    static func installedEvents(_ agent: Agent) -> [String] {
+        agent == .claude ? events + ["StopFailure", "Stop"] : events
+    }
+
+    static let baseMatcher = "^(Bash|Write|Edit|MultiEdit|apply_patch)$"
+    static func matcher(_ event: String) -> String? {
         if event == "PreToolUse" { return "^(Bash|Write|Edit|MultiEdit|apply_patch|\(SimulatorIntent.tools))$" }
-        return event == "PostToolUse" ? "^(Bash|Write|Edit|MultiEdit|apply_patch)$" : nil
+        if event == "PostToolUse" {
+            return "^(Bash|Write|Edit|MultiEdit|apply_patch|\(XcodeDefaults.tools.joined(separator: "|")))$"
+        }
+        return nil
     }
 
     func installed(_ agent: Agent, in file: URL) -> Bool {
-        guard let data = try? StoredFile.read(file),
-            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-            json["disableAllHooks"] as? Bool != true,
-            let hooks = json["hooks"] as? [String: Any]
-        else { return false }
-        return Self.events.allSatisfy { event in
-            let entries = hooks[event] as? [[String: Any]] ?? []
-            return entries.contains { entry in
-                guard entry["matcher"] as? String == Self.matcher(event), let items = entry["hooks"] as? [[String: Any]]
-                else { return false }
-                return items.contains {
-                    $0["type"] as? String == "command" && $0["command"] as? String == command(agent)
-                }
-            }
-        }
+        ConnectionHealth.installation(self, agent: agent, file: file) == nil
     }
 
-    /// Upgrade only the original, standalone PreToolUse group.
-    ///
-    /// Keep the connection and
-    /// other settings, including the agent's own trust decisions, unchanged.
+    /// Upgrade intact Redline groups only.
     func upgradeSimulatorMatcher(_ agent: Agent, file: URL) throws {
         guard !installed(agent, in: file),
             (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) == nil
         else { return }
         try AgentSettings.update(file) { source in
             guard source["disableAllHooks"] as? Bool != true,
-                var events = source["hooks"] as? [String: Any],
-                var groups = events["PreToolUse"] as? [[String: Any]]
+                var events = source["hooks"] as? [String: Any]
             else { return source }
-            var index: Int?
             for event in Self.events {
-                guard let entries = events[event] as? [[String: Any]] else { return source }
-                let owned = entries.indices.filter { i in
+                guard var entries = events[event] as? [[String: Any]] else { return source }
+                let own = entries.indices.filter { i in
                     let items = entries[i]["hooks"] as? [[String: Any]] ?? []
                     return items.contains { $0["command"] as? String == command(agent) }
                 }
-                guard owned.count == 1, let i = owned.first else { return source }
-                var expected: [String: Any] = [
-                    "hooks": [
-                        [
-                            "type": "command", "command": command(agent),
-                            "timeout": event == "SessionEnd" ? 3 : 5,
-                            "statusMessage": "Redline session tracking",
-                        ]
-                    ]
-                ]
-                expected["matcher"] = Self.matcher(event == "PreToolUse" ? "PostToolUse" : event)
-                guard NSDictionary(dictionary: expected).isEqual(to: entries[i]) else { return source }
-                if event == "PreToolUse" { index = i }
+                guard own.count == 1, let i = own.first else { return source }
+                let current = Self.group(event, command: command(agent))
+                if NSDictionary(dictionary: current).isEqual(to: entries[i]) { continue }
+                var previous = current
+                if event == "PreToolUse" {
+                    previous["matcher"] = Self.baseMatcher.replacing(
+                        ")$",
+                        with: "|" + SimulatorIntent.previousTools + ")$"
+                    )
+                    if !NSDictionary(dictionary: previous).isEqual(to: entries[i]) {
+                        previous["matcher"] = Self.baseMatcher
+                        previous["hooks"] = Self.group("PostToolUse", command: command(agent))["hooks"]
+                    }
+                } else if event == "PostToolUse" {
+                    previous["matcher"] = Self.baseMatcher
+                }
+                guard NSDictionary(dictionary: previous).isEqual(to: entries[i]) else { return source }
+                entries[i] = Self.group(event, command: command(agent))
+                events[event] = entries
             }
-            guard let index, var items = groups[index]["hooks"] as? [[String: Any]] else { return source }
-            items[0]["timeout"] = 45
-            groups[index]["matcher"] = Self.matcher("PreToolUse")
-            groups[index]["hooks"] = items
-            events["PreToolUse"] = groups
+            if agent == .claude {
+                for name in ["StopFailure", "Stop"] {
+                    var groups = events[name] as? [[String: Any]] ?? []
+                    guard events[name] == nil || events[name] is [[String: Any]] else { return source }
+                    let command = command(agent)
+                    let exists = groups.contains { entry in
+                        let items = entry["hooks"] as? [[String: Any]] ?? []
+                        return items.contains { $0["command"] as? String == command }
+                    }
+                    if !exists { groups.append(Self.group(name, command: command)) }
+                    events[name] = groups
+                }
+            }
             var result = source
             result["hooks"] = events
             return result
         }
+    }
+
+    static func group(_ event: String, command: String) -> [String: Any] {
+        var group: [String: Any] = [
+            "hooks": [
+                [
+                    "type": "command", "command": command,
+                    "timeout": event == "PreToolUse" ? 45 : (event == "SessionEnd" ? 3 : 5),
+                    "statusMessage": "Redline session tracking",
+                ]
+            ]
+        ]
+        group["matcher"] = matcher(event)
+        return group
     }
 
     static func update(_ agent: Agent, file: URL, old: SessionLink?, new: SessionLink?) throws {
@@ -96,7 +120,7 @@ struct SessionLink: Codable, Equatable {
             guard var events = (source["hooks"] ?? [String: Any]()) as? [String: Any] else {
                 throw RunProblem("Cannot read \(agent.name) hooks. The settings did not change.")
             }
-            for event in Self.events {
+            for event in Self.installedEvents(agent) {
                 guard var groups = (events[event] ?? []) as? [[String: Any]] else {
                     throw RunProblem("Cannot read \(agent.name) \(event) hooks. The settings did not change.")
                 }
@@ -114,17 +138,7 @@ struct SessionLink: Codable, Equatable {
                     }
                 }
                 if let new {
-                    var group: [String: Any] = [
-                        "hooks": [
-                            [
-                                "type": "command", "command": new.command(agent),
-                                "timeout": event == "PreToolUse" ? 45 : (event == "SessionEnd" ? 3 : 5),
-                                "statusMessage": "Redline session tracking",
-                            ]
-                        ]
-                    ]
-                    group["matcher"] = matcher(event)
-                    groups.append(group)
+                    groups.append(group(event, command: new.command(agent)))
                 }
                 events[event] = groups.isEmpty ? nil : groups
             }

@@ -33,6 +33,8 @@ struct AgentSession: Codable, Equatable, Identifiable {
     var scratchOnLowDisk: Bool?
     var commandsOnLowDisk: Bool?
     var simulatorBlock: String?
+    var xcodeDevice: UUID?
+    var xcodeCall: String?
     var removed = 0
 
     var temporaryCount: Int { temporary?.values.reduce(0) { $0 + $1.files.count } ?? 0 }
@@ -61,7 +63,7 @@ struct SessionEvent: Decodable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case cwd, reason
+        case cwd, reason, error
         case parentToolUseID = "parent_tool_use_id"
         case sessionID = "session_id"
         case toolUseID = "tool_use_id"
@@ -79,6 +81,7 @@ struct SessionEvent: Decodable {
     var parentToolUseID: String?
     var toolInput: Input?
     var reason: String?
+    var error: String?
     var agentID: String?
 
     var edits: [String] {
@@ -169,7 +172,7 @@ extension RunStore {
     @discardableResult
     func receive(_ event: SessionEvent, agent: Agent, connection: UUID) throws -> String? {
         var replacement: String?
-        guard SessionLink.events.contains(event.hookEventName),
+        guard SessionLink.installedEvents(agent).contains(event.hookEventName),
             !event.sessionID.isEmpty, event.sessionID.utf8.count <= 256
         else { return nil }
         try changeSessions { log, runs in
@@ -178,10 +181,16 @@ extension RunStore {
                 $0.link == connection && $0.key == event.sessionID && !$0.ended && !$0.interrupted
             }
             if event.hookEventName == "SessionStart" {
-                guard index == nil, event.agentID == nil, let cwd = event.cwd, cwd.hasPrefix("/") else { return }
+                guard event.agentID == nil, let cwd = event.cwd, cwd.hasPrefix("/") else { return }
+                if let index {
+                    log.sessions[index].xcodeCall = nil
+                    log.sessions[index].xcodeDevice = nil
+                    return
+                }
                 try archiveFinished(&log)
                 guard log.sessions.count < 100 else { return }
                 log.links[agent.rawValue]?.verified = true
+                log.links[agent.rawValue]?.record(event.hookEventName)
                 log.sessions.insert(
                     AgentSession(
                         link: connection,
@@ -194,6 +203,16 @@ extension RunStore {
                 return
             }
             guard let index else { return }
+            if agent == .claude, event.agentID == nil {
+                if event.hookEventName == "StopFailure" {
+                    log.links[agent.rawValue]?.lastFailure = ClaudeFailure(error: event.error)
+                    return
+                }
+                if event.hookEventName == "Stop" {
+                    log.links[agent.rawValue]?.lastFailure = nil
+                    return
+                }
+            }
             var session = log.sessions[index]
             switch event.hookEventName {
             case "PreToolUse", "PostToolUse":
@@ -241,6 +260,7 @@ extension RunStore {
                 }
             default: return
             }
+            if event.agentID == nil { log.links[agent.rawValue]?.record(event.hookEventName) }
             if session.interrupted { runs.cancelBoots(for: session.id) }
             log.sessions[index] = session
         }
