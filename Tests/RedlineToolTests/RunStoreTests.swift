@@ -201,6 +201,23 @@ struct RunStoreTests {
         #expect(try !store.read().runs[0].removedBuild)
     }
 
+    @Test func registeredScratchWaitsForLowSpaceAfterSessionEnd() throws {
+        let run = try running()
+        let file = store.scratch(run.id).appending(component: "temporary")
+        try Data([1]).write(to: file)
+        try store.track(run.id, name: "temporary")
+        try store.change {
+            $0.limits.cleanScratch = true
+            $0.limits.minimumGB = 0
+        }
+        _ = try store.release(run.id, phase: .running) { _, _ in }
+        try store.end("session")
+        #expect(try Data(contentsOf: file) == Data([1]))
+        try store.change { $0.limits.minimumGB = Int.max }
+        try store.relieveDisk()
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
     @Test func endOnlyRemovesExplicitUnchangedFilesAfterTheLastRun() throws {
         let first = try running()
         let second = try running("two")
@@ -216,7 +233,10 @@ struct RunStoreTests {
             at: folder.appending(path: "link"),
             withDestinationURL: temporary.url
         )
-        try store.change { $0.limits.cleanScratch = true }
+        try store.change {
+            $0.limits.cleanScratch = true
+            $0.limits.minimumGB = Int.max
+        }
         _ = try store.release(first.id, phase: .running) { _, _ in }
         #expect(throws: RunProblem.self) { try store.end("session") }
         _ = try store.release(second.id, phase: .running) { _, _ in }

@@ -29,7 +29,7 @@ let usage = """
       redline setup [--no-input]
           Checks that the claude command is installed and new enough, running claude update in
           this terminal when needed, and adds the Codex hook that hands reports to a chat when
-          nothing else can. Claude Code needs no hooks, and Cursor's from an earlier setup are
+          nothing else can. Claude Code needs no report hooks. Cursor hooks from earlier setups are
           removed. Other hooks stay as they are. Asks once whether Claude Code may run redline
           update without asking. With --no-input, or with no terminal, it only prints what you
           need to run.
@@ -47,6 +47,9 @@ let usage = """
           Chats start it when it isn't running.
       redline app [--app <bundle ID> ...]
           Open the Redline desktop app to manage simulator runs, devices and reports.
+      redline scratch <filename> < input
+          Write a new temporary file for a connected session that supplies its session ID.
+          Enable cleanup in the Mac app to remove unchanged files when the session ends.
       redline sim help
           Manage local simulators and agent runs.
       redline status
@@ -94,6 +97,70 @@ let paths = HubPaths.standard
 // Opened as an app bundle, it's the Mac app.
 if Bundle.main.bundleURL.pathExtension == "app", arguments.first?.hasPrefix("-") ?? true {
     arguments.insert("app", at: 0)
+}
+
+if arguments.first == "session-hook" {
+    let input = FileHandle.standardInput.readDataToEndOfFile()
+    guard arguments.count == 3, let agent = Agent(rawValue: arguments[1]), let link = UUID(uuidString: arguments[2])
+    else { exit(0) }
+    guard let event = try? JSONDecoder().decode(SessionEvent.self, from: input) else {
+        if let json = try? JSONSerialization.jsonObject(with: input) as? [String: Any],
+            json["hook_event_name"] as? String == "PreToolUse", let name = json["tool_name"] as? String,
+            name == SimulatorIntent.control || name.hasPrefix(SimulatorIntent.xcode) || name == "Bash"
+        {
+            printError("Redline cannot verify this simulator request.")
+            exit(2)
+        }
+        exit(0)
+    }
+    if let tool = event.toolName, XcodeDefaults.tools.contains(tool) {
+        do {
+            try RunStore(paths).recordDefaults(event, input: input, agent: agent, link: link)
+        } catch {
+            printError("Redline could not verify the simulator selection.")
+            exit(2)
+        }
+        exit(0)
+    }
+    if let intent = SimulatorIntent.parse(event) {
+        // Return a blocking result before the agent times out on a stalled Xcode call.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 35) {
+            printError("Redline timed out while checking the simulator. Check the reservation.")
+            exit(2)
+        }
+        guard let reply = try? RunStore(paths).simulatorReply(intent, event: event, agent: agent, link: link)
+        else { exit(2) }
+        if !reply.isEmpty { FileHandle.standardOutput.write(reply + Data("\n".utf8)) }
+        exit(0)
+    }
+    do {
+        if let command = try RunStore(paths).receive(event, agent: agent, connection: link) {
+            let response = try SessionEvent.reply(command, input: input, agent: agent)
+            try FileHandle.standardOutput.write(contentsOf: response + Data("\n".utf8))
+        }
+    } catch {
+        printError("Redline could not record this session event.")
+    }
+    exit(0)
+}
+
+if arguments.first == "scratch" {
+    guard arguments.count == 2 else {
+        printError("Usage: redline scratch <filename> < input")
+        exit(64)
+    }
+    do {
+        let file = try RunStore(paths).saveScratch(
+            arguments[1],
+            data: FileHandle.standardInput.readDataToEndOfFile(),
+            environment: ProcessInfo.processInfo.environment
+        )
+        print(file.path(percentEncoded: false))
+        exit(0)
+    } catch {
+        printError(error.localizedDescription)
+        exit(1)
+    }
 }
 
 if arguments.first == "sim" {
@@ -382,6 +449,14 @@ case "setup", "remove":
         failed = true
     }
     for agent in Agent.allCases {
+        if !adding {
+            do {
+                try RunStore(paths).setTracking(agent, executable: nil, file: AgentSettings.fileURL(for: agent))
+            } catch {
+                failed = true
+                printError("Could not disconnect \(agent.name). \(error.localizedDescription)")
+            }
+        }
         // The hub offers Codex chats whenever it finds the codex command, so its hook goes in
         // even before Codex has made its settings folder.
         let codexInstalled = adding && agent == .codex && AgentCommand.locate(.codex) != nil

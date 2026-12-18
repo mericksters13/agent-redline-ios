@@ -1,0 +1,225 @@
+#if os(macOS)
+import Foundation
+import Testing
+@testable import RedlineTool
+
+struct IdleSimulatorTests {
+    private let folder = TemporaryFolder("IdleSimulator")
+    private var store: RunStore { RunStore(HubPaths(root: folder.url)) }
+    private let start = Date(timeIntervalSince1970: 1_800_000_000)
+    private let link = SessionLink(executable: "/usr/bin/true")
+
+    private func event(
+        _ name: String,
+        at seconds: TimeInterval,
+        agent: Agent = .codex,
+        call: String? = nil,
+        child: String? = nil,
+        tasks: Int? = nil,
+        turn: String? = nil,
+        command: String? = nil
+    ) throws {
+        let body = SessionEvent(
+            sessionID: "chat",
+            hookEventName: name,
+            cwd: folder.url.path,
+            toolName: call == nil ? nil : "Bash",
+            toolUseID: call,
+            toolInput: command.map { .init(command: $0) },
+            agentID: child,
+            turnID: turn,
+            backgroundTasks: tasks.map { Array(repeating: SessionEvent.BackgroundTask(), count: $0) }
+        )
+        try store.receive(body, agent: agent, connection: link.id, now: start.addingTimeInterval(seconds))
+    }
+
+    private func boot(_ agent: Agent = .codex, devices: Int = 1) throws {
+        try store.changeSessions { log, _ in log.links[agent.rawValue] = link }
+        try event("SessionStart", at: 0, agent: agent)
+        try event("UserPromptSubmit", at: 0, agent: agent)
+        try store.changeSessions { log, ledger in
+            let owner = try #require(log.sessions.first)
+            for _ in 0..<devices {
+                let phone = ManagedSimulator(
+                    id: UUID(),
+                    name: "Redline " + UUID().uuidString,
+                    profile: .init(type: "iPhone-16", runtime: "iOS-18-0")
+                )
+                ledger.devices.append(phone)
+                let run = try store.claimSimulator(
+                    .boot(phone.id.uuidString),
+                    owner: owner,
+                    agent: agent,
+                    ledger: &ledger,
+                    free: 90,
+                    cpu: 0,
+                    memory: false
+                ).0
+                let i = try ledger.index(run.id)
+                ledger.runs[i].phase = .running
+                ledger.runs[i].worker = nil
+                ledger.runs[i].bootedAt = start.timeIntervalSince1970
+            }
+        }
+        try event("Stop", at: 0, agent: agent, tasks: 0)
+    }
+
+    private func sweep(_ seconds: TimeInterval, connected: Bool = true) throws -> Int {
+        var count = 0
+        try store.finishSessionBoots(
+            now: start.addingTimeInterval(seconds),
+            connected: { _, _ in connected },
+            reset: { _, _ in count += 1 }
+        )
+        return count
+    }
+
+    @Test(arguments: Agent.allCases)
+    func idleResetsOnlyTheBootsAndKeepsTheChatOpen(_ agent: Agent) throws {
+        try boot(agent, devices: 2)
+        #expect(try sweep(1799) == 0)
+        #expect(try sweep(1800, connected: false) == 0)
+        #expect(try sweep(1800) == 2)
+        #expect(try sweep(3600) == 0)
+        let owner = try #require(store.activeSessions().sessions.first)
+        #expect(!owner.ended && !owner.interrupted)
+        let ledger = try store.read()
+        #expect(ledger.simulatorCount == 0)
+        #expect(ledger.runs.allSatisfy { $0.phase == .finished && !$0.sessionEnded })
+        try event("UserPromptSubmit", at: 3601, agent: agent)
+        #expect(try store.activeSessions().sessions.first?.id == owner.id)
+    }
+
+    @Test func lateActivityBetweenScanAndResetRetainsTheReservation() throws {
+        try boot()
+        try store.finishSessionBoots(
+            now: start.addingTimeInterval(1800),
+            connected: { _, _ in
+                do { try event("UserPromptSubmit", at: 1800, turn: "new") } catch { Issue.record(error) }
+                return true
+            },
+            reset: { _, _ in Issue.record("A new turn owns this reservation.") }
+        )
+        try event("Stop", at: 1850, turn: "old")
+        #expect(try sweep(5000) == 0)
+        try event("Stop", at: 5050, turn: "new")
+        #expect(try sweep(6849) == 0)
+        #expect(try sweep(6850) == 1)
+    }
+
+    @Test func subagentsAndToolsHoldUntilTheFinalCompletion() throws {
+        try boot()
+        try event("SubagentStart", at: 150, child: "one")
+        try event("SubagentStart", at: 170, child: "two")
+        try event("SubagentStop", at: 200, child: "one")
+        #expect(try sweep(3000) == 0)
+        try event("PreToolUse", at: 3001, call: "slow", child: "two")
+        try event("SubagentStop", at: 3100, child: "two")
+        #expect(try sweep(6000) == 0)
+        try event("PostToolUse", at: 6010, call: "slow", child: "two")
+        #expect(try sweep(7809) == 0)
+        #expect(try sweep(7810) == 1)
+    }
+
+    @Test func claudeRequiresAConfirmedEmptyTaskSnapshot() throws {
+        try boot(.claude)
+        try event("Stop", at: 100, agent: .claude, tasks: 1)
+        #expect(try sweep(2100) == 0)
+        try event("Stop", at: 2200, agent: .claude)
+        #expect(try sweep(4200) == 0)
+        try event("Stop", at: 4300, agent: .claude, tasks: 0)
+        #expect(try sweep(6100) == 1)
+    }
+
+    @Test func aBackgroundShellOrInterruptionCannotAuthorizeReset() throws {
+        try boot()
+        try event("PreToolUse", at: 1, call: "build", command: "sleep 7200 &")
+        try event("PostToolUse", at: 2, call: "build")
+        #expect(try sweep(3600) == 0)
+        try event("SessionEnd", at: 3601)
+        #expect(try sweep(7200) == 0)
+        #expect(try store.activeSessions().sessions.first?.interrupted == true)
+    }
+
+    @Test func queuedBootGetsAFullIntervalAndOldReservationsStayProtected() throws {
+        try boot()
+        try store.change { $0.runs[0].bootedAt = nil }
+        #expect(try sweep(3000) == 0)
+        try store.change { $0.runs[0].bootedAt = start.timeIntervalSince1970 + 3000 }
+        #expect(try sweep(4799) == 0)
+        try store.change { $0.runs[0].sessionBoot = nil }
+        #expect(try sweep(4800) == 0)
+    }
+
+    @Test func aFailedResetIsIsolatedAfterOneRetry() throws {
+        try boot()
+        var attempts = 0
+        try store.finishSessionBoots(
+            now: start.addingTimeInterval(1800),
+            connected: { _, _ in true },
+            reset: { _, _ in
+                attempts += 1
+                throw RunProblem("Test reset failed.")
+            }
+        )
+        #expect(attempts == 2)
+        #expect(try store.read().runs.first?.phase == .isolated)
+        #expect(try sweep(4800) == 0)
+    }
+
+    @Test func idleReleaseCannotEndTheSessionOrRemoveItsFiles() throws {
+        try boot()
+        try store.change {
+            $0.limits.cleanScratch = true
+            $0.limits.minimumGB = Int.max
+        }
+        try event("PreToolUse", at: 1, call: "tool")
+        let file = try store.saveScratch("note", data: Data([1]), environment: ["CODEX_THREAD_ID": "chat"])
+        try event("PostToolUse", at: 10, call: "tool")
+        #expect(try sweep(1809) == 0)
+        #expect(try sweep(1810) == 1)
+        try store.relieveDisk()
+        #expect(FileManager.default.fileExists(atPath: file.path))
+        try event("SessionEnd", at: 2000)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
+    @Test func interruptedTurnCannotBeReleasedByALateStop() throws {
+        try boot()
+        try event("UserPromptSubmit", at: 10, turn: "old")
+        try event("Interrupt", at: 20, turn: "old")
+        try event("Stop", at: 25, turn: "old")
+        #expect(try sweep(2000) == 0)
+        try event("UserPromptSubmit", at: 2500, turn: "fresh")
+        try event("Stop", at: 2550, turn: "fresh")
+        #expect(try sweep(4350) == 1)
+    }
+
+    @Test func aReturnedCommandWithAContinuingTerminalBlocksRelease() throws {
+        try boot()
+        try event("PreToolUse", at: 10, call: "call")
+        let body =
+            #"{"session_id":"chat","hook_event_name":"PostToolUse","tool_name":"Bash","tool_use_id":"call","tool_response":{"session_id":42,"output":"PRIVATE"}}"#
+        let event = try JSONDecoder().decode(SessionEvent.self, from: Data(body.utf8))
+        try store.receive(event, agent: .codex, connection: link.id, now: start.addingTimeInterval(15))
+        #expect(try sweep(7200) == 0)
+        let log = try store.activeSessions()
+        #expect(log.sessions[0].pending.isEmpty)
+        #expect(!String(decoding: try JSONEncoder().encode(log), as: UTF8.self).contains("PRIVATE"))
+    }
+
+    @Test func subagentSnapshotDoesNotStoreCommandText() throws {
+        try boot(.claude)
+        try event("SubagentStart", at: 5, agent: .claude, child: "child")
+        let payload =
+            #"{"session_id":"chat","hook_event_name":"SubagentStop","agent_id":"child","last_assistant_message":"PRIVATE","background_tasks":[{"id":"t","type":"shell","command":"PRIVATE"}]}"#
+        let update = try JSONDecoder().decode(SessionEvent.self, from: Data(payload.utf8))
+        try store.receive(update, agent: .claude, connection: link.id, now: start.addingTimeInterval(15))
+        #expect(try sweep(3600) == 0)
+        let log = try store.activeSessions()
+        #expect(!String(decoding: try JSONEncoder().encode(log), as: UTF8.self).contains("PRIVATE"))
+        try event("Stop", at: 4000, agent: .claude, tasks: 0)
+        #expect(try sweep(5800) == 1)
+    }
+}
+#endif

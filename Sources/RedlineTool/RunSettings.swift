@@ -3,18 +3,35 @@ import SwiftUI
 
 struct RunSettings: View {
     let model: RunModel
+    var motion = RunMotion()
     @State private var limits = RunLimits()
+    @State private var draft = RunLimitDraft(RunLimits())
     @State private var remove: SimulatorRun?
+    @State private var saved = false
+
+    private var proposed: RunLimits? {
+        model.page == .limits ? draft.applying(to: limits) : limits
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    Text(model.page == .limits ? "Limits for new runs" : "Automatic cleanup")
+                    Text(model.page == .limits ? "Limits for new runs" : "Cleanup")
                         .font(.title.weight(.semibold))
                     Spacer()
-                    Button("Save settings") { model.update(limits) }
-                        .runButton(primary: true).disabled(limits == model.ledger.limits)
+                    HStack(spacing: 12) {
+                        if saved {
+                            Label("Saved", systemImage: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                                .transition(motion.reveal)
+                        }
+                        Button("Save settings") {
+                            if let proposed { model.update(proposed) { saved = true } }
+                        }
+                        .runButton(primary: true).disabled(proposed == nil || proposed == model.ledger.limits)
+                    }
+                    .animation(motion.change, value: saved)
                 }
                 Text(
                     model.page == .limits
@@ -37,7 +54,16 @@ struct RunSettings: View {
                 if model.page == .limits { thresholds } else { cleanup }
             }.runColumn()
         }
-        .onChange(of: model.ledger.limits, initial: true) { _, new in limits = new }
+        .onChange(of: model.ledger.limits, initial: true) { _, new in
+            limits = new
+            draft = RunLimitDraft(new)
+        }
+        .onChange(of: proposed) { saved = false }
+        .task(id: saved) {
+            guard saved else { return }
+            do { try await Task.sleep(for: .seconds(1.6)) } catch { return }
+            saved = false
+        }
         .alert(
             "Remove this build?",
             isPresented: Binding(get: { remove != nil }, set: { if !$0 { remove = nil } }),
@@ -55,7 +81,7 @@ struct RunSettings: View {
     private var thresholds: some View {
         Group {
             Text("Before a run starts").font(.headline).padding(.bottom, 10)
-            RunLimitFields(limits: $limits)
+            RunLimitFields(draft: $draft)
             Text("Redline starts one build at a time. It also waits when macOS reports memory pressure.")
                 .foregroundStyle(.secondary).padding(.top, 16)
             Text("Disk space").font(.headline).padding(.top, 28).padding(.bottom, 10)
@@ -75,6 +101,39 @@ struct RunSettings: View {
         }
     }
 
+    private var sessionCleanup: some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 10) {
+                    Text("Session files").font(.system(size: 14, weight: .medium))
+                    if let count = model.lastCleanupCount {
+                        HStack(spacing: 5) {
+                            if count > 0 {
+                                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                                    .accessibilityHidden(true)
+                                Text(count == 1 ? "Removed 1 temporary file." : "Removed \(count) temporary files.")
+                            } else {
+                                Text("No temporary files could be removed.")
+                            }
+                        }
+                        .foregroundStyle(.secondary)
+                        // Replace the previous confirmation when the count changes.
+                        .id(count)
+                        .transition(motion.reveal)
+                    }
+                }
+                .animation(motion.change, value: model.lastCleanupCount)
+                Text(
+                    "Remove unchanged temporary files from ended sessions now, regardless of the disk limit or automatic settings."
+                )
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
+            .padding(.vertical, 4)
+            Button("Clean up now") { model.cleanUpNow() }.runButton()
+        }.runGroup()
+    }
+
     private var cleanup: some View {
         Group {
             VStack(spacing: 0) {
@@ -90,9 +149,21 @@ struct RunSettings: View {
                 }
                 Divider()
                 Toggle(isOn: $limits.cleanScratch) {
-                    RunDetail("When a session ends", "Remove only unchanged temporary files the agent registered.")
+                    RunDetail(
+                        "Registered temporary files",
+                        "Remove unchanged files from ended sessions below \(limits.minimumGB) GB free."
+                    )
                 }
             }.toggleStyle(.switch).runGroup()
+            TemporaryRouting(
+                minimumGB: limits.minimumGB,
+                enabled: Binding(
+                    get: { limits.routeTemporary == true },
+                    set: { limits.routeTemporary = $0 }
+                )
+            ).padding(.top, 10)
+            sessionCleanup.padding(.top, 10)
+            SessionHistory(model: model)
             Text("Redline leaves worktrees, shared caches, pinned builds and saved reports alone.")
                 .foregroundStyle(.secondary).padding(.top, 15)
             HStack {
@@ -137,34 +208,27 @@ struct RunSettings: View {
 }
 
 struct RunLimitFields: View {
-    @Binding var limits: RunLimits
+    @Binding var draft: RunLimitDraft
+    @FocusState private var focused: String?
 
     var body: some View {
         VStack(spacing: 0) {
-            limit(
-                "Simulator limit",
-                "An iPhone and a Watch use two slots.",
-                RunIcon.phoneDetail,
-                $limits.parallel,
-                1...4
-            )
+            limit("Simulator limit", "An iPhone and a Watch use two slots.", RunIcon.phoneDetail, $draft.parallel)
             Divider()
             limit(
                 "Minimum free space",
                 "Wait when free space falls below this amount.",
                 RunIcon.diskDetail,
-                $limits.minimumGB,
-                1...1000,
-                suffix: " GB"
+                $draft.minimumGB,
+                unit: "GB"
             )
             Divider()
             limit(
                 "CPU limit",
                 "Check CPU use for one second before starting.",
                 RunIcon.cpu,
-                $limits.cpuPercent,
-                10...100,
-                suffix: "%",
+                $draft.cpuPercent,
+                unit: "%",
                 step: 5
             )
         }.runGroup()
@@ -174,18 +238,49 @@ struct RunLimitFields: View {
         _ title: String,
         _ description: String,
         _ icon: Image,
-        _ value: Binding<Int>,
-        _ range: ClosedRange<Int>,
-        suffix: String = "",
+        _ entry: Binding<RunLimitDraft.Entry>,
+        unit: String = "",
         step: Int = 1
     ) -> some View {
-        HStack(spacing: 12) {
+        let range = entry.wrappedValue.range
+        let value = entry.wrappedValue.value
+        let hint = "Enter a whole number from \(range.lowerBound) to \(range.upperBound)."
+        return HStack(spacing: 12) {
             icon.foregroundStyle(.secondary)
-            RunDetail(title, description)
-            Text("\(value.wrappedValue)\(suffix)").monospacedDigit()
-                .frame(width: 89, height: 30).runSurface(radius: 6)
-            Stepper(title, value: value, in: range, step: step).labelsHidden()
-                .accessibilityValue("\(value.wrappedValue)\(suffix)")
+            RunDetail(title, value == nil ? hint : description)
+            HStack(spacing: 4) {
+                TextField(title, text: entry.text, prompt: Text(""))
+                    .textFieldStyle(.plain)
+                    .monospacedDigit()
+                    .multilineTextAlignment(.center)
+                    .focused($focused, equals: title)
+                    .onSubmit { focused = nil }
+                    .accessibilityLabel(unit.isEmpty ? title : "\(title) (\(unit))")
+                    .accessibilityHint(hint)
+                if !unit.isEmpty {
+                    Text(unit).foregroundStyle(.secondary).accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, 9)
+            .frame(width: 89, height: 30)
+            .runSurface(radius: 6)
+            .overlay {
+                if value == nil || focused == title {
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(value == nil ? Color.red : Color.primary, lineWidth: 1.5)
+                        .allowsHitTesting(false)
+                }
+            }
+            .contentShape(.rect)
+            .onTapGesture { focused = title }
+            Stepper(
+                title,
+                onIncrement: value == range.upperBound ? nil : { entry.wrappedValue.adjust(by: step) },
+                onDecrement: value == range.lowerBound ? nil : { entry.wrappedValue.adjust(by: -step) }
+            )
+            .labelsHidden()
+            .disabled(value == nil)
+            .accessibilityValue("\(entry.wrappedValue.text) \(unit)")
         }
     }
 }

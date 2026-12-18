@@ -1,6 +1,7 @@
 #if os(macOS)
 import Darwin
 import Foundation
+import notify
 
 struct RunProblem: LocalizedError {
     let message: String
@@ -79,7 +80,14 @@ struct SimulatorRun: Codable, Equatable, Identifiable {
     var removedBuild = false
     var keepBuild = false
     var scratch: [String: FileStamp] = [:]
+    var trackingSession: UUID?
+    var sessionBoot: Bool?
+    var bootedAt: TimeInterval?
+    var requestedDevice: UUID?
+
+    var waitingForBoot: Bool { sessionBoot == true && phase == .queued }
     var sessionEnded = false
+    var scratchOnLowDisk: Bool?
     var waitingUntil: Date?
     var worker: Int32?
 }
@@ -92,6 +100,12 @@ struct RunLimits: Codable, Equatable {
     var cleanReleased = false
     var cleanLowDisk = false
     var cleanScratch = false
+    var routeTemporary: Bool?
+
+    func belowMinimum(_ free: Int?) -> Bool {
+        guard let free else { return false }
+        return free < minimumGB
+    }
 }
 
 struct RunLedger: Codable, Equatable {
@@ -126,12 +140,13 @@ struct RunLedger: Codable, Equatable {
     }
 
     /// Either return the complete set or hold nothing, even if both profiles are identical.
-    private func available(_ profiles: [SimulatorProfile]) -> [ManagedSimulator]? {
+    private func available(_ profiles: [SimulatorProfile], preferredDevice: UUID? = nil) -> [ManagedSimulator]? {
         var selected: [ManagedSimulator] = []
         for profile in profiles {
             guard
                 let free = devices.first(where: { device in
-                    device.profile == profile && occupant(device.id) == nil && !selected.contains { $0.id == device.id }
+                    (preferredDevice == nil || preferredDevice == device.id) && device.profile == profile
+                        && occupant(device.id) == nil && !selected.contains { $0.id == device.id }
                 })
             else { return nil }
             selected.append(free)
@@ -144,10 +159,12 @@ struct RunLedger: Codable, Equatable {
         return i
     }
 
-    /// Only a caller actively waiting in the queue has priority.
+    /// The app waits for intercepted starts.
     ///
-    /// A departed agent cannot block later requests.
-    mutating func claim(_ request: RunRequest, pressure: String?, now: Date = .now) throws -> SimulatorRun {
+    /// CLI requests have priority only while a caller waits.
+    mutating func claim(_ request: RunRequest, pressure: String?, now: Date = .now, preferredDevice: UUID? = nil) throws
+        -> SimulatorRun
+    {
         try request.validateCombination()
         if let existing = runs.first(where: { $0.request.key == request.key }) {
             guard existing.request == request else { throw RunProblem("That request ID already has a different job.") }
@@ -170,13 +187,13 @@ struct RunLedger: Codable, Equatable {
         } else if runs.contains(where: { $0.phase == .building }) {
             runs[i].reason = "Another build is in progress."
         } else if runs[..<i].contains(where: {
-            $0.phase == .queued && ($0.waitingUntil ?? .distantPast) > now
-                && !Set($0.request.profiles).isDisjoint(with: needed)
+            $0.phase == .queued && ($0.waitingForBoot || ($0.waitingUntil ?? .distantPast) > now)
+                && ($0.waitingForBoot || !Set($0.request.profiles).isDisjoint(with: needed))
                 && $0.request.profiles.count + simulatorCount <= limits.parallel
-                && available($0.request.profiles) != nil
+                && available($0.request.profiles, preferredDevice: $0.requestedDevice) != nil
         }) {
-            runs[i].reason = "An earlier request is waiting for this model."
-        } else if let free = available(needed) {
+            runs[i].reason = "An earlier request is waiting for a slot."
+        } else if let free = available(needed, preferredDevice: preferredDevice) {
             runs[i].phase = .building
             runs[i].worker = getpid()
             runs[i].device = free.first?.id
@@ -262,6 +279,12 @@ struct RunStore: Sendable {
         let result = try edit(&ledger)
         if ledger != old {
             try HubPaths.encoder.encode(ledger).write(to: file, options: .atomic)
+            if ledger.runs.contains(where: \.waitingForBoot),
+                old.limits != ledger.limits || old.devices != ledger.devices
+                    || old.runs.map(\.phase) != ledger.runs.map(\.phase)
+            {
+                notify_post(RunMonitor.bootQueueChanged)
+            }
         }
         return result
     }

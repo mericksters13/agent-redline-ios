@@ -169,7 +169,7 @@ enum AgentSettings {
     /// A change that leaves the settings as they were writes nothing, not even the copy, so the
     /// file keeps its own formatting and a missing one stays missing. A file that exists but can't be read throws, so it's never
     /// written over as if it were empty.
-    static func update(_ file: URL, applying change: (_ settings: [String: Any]) -> [String: Any]) throws {
+    static func update(_ file: URL, applying change: (_ settings: [String: Any]) throws -> [String: Any]) throws {
         let files = FileManager.default
         var current: [String: Any] = [:]
         let data = try StoredFile.read(file)
@@ -179,7 +179,7 @@ enum AgentSettings {
             }
             current = object
         }
-        let changed = change(current)
+        let changed = try change(current)
         if NSDictionary(dictionary: changed).isEqual(to: current) { return }
         try files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         if let data {
@@ -190,6 +190,9 @@ enum AgentSettings {
             withJSONObject: changed,
             options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         )
+        guard try StoredFile.read(file) == data else {
+            throw RunProblem("The agent changed its settings. Try again.")
+        }
         try output.write(to: file, options: .atomic)
     }
 }

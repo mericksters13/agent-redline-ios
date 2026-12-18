@@ -8,7 +8,7 @@ struct RunWorkflow: View {
     static let prompt = """
         Set up Redline for this project. Check Xcode with redline sim catalog. Use redline sim status to find managed simulators. Reuse matching Redline devices. Ask before creating missing ones or editing files or settings.
 
-        Leave personal simulators alone. Reserve all required devices together, including a paired Watch if needed. Use redline sim run and wait if busy. When done, use redline sim finish for each run. Verify each reset before ending the session with redline sim end.
+        Leave personal simulators alone. Request one device or a pair per run. Request an iPhone and its Watch together. Use separate runs for three or more devices. Use redline sim run and wait if busy. When done, use redline sim finish for each run. Verify each reset before ending the session with redline sim end.
         """
 
     var body: some View {
@@ -34,7 +34,10 @@ struct RunWorkflow: View {
                     } label: {
                         HStack(spacing: 14) {
                             RunIcon.layersDetail
-                            RunDetail("Simulator access", "Only requests sent through Redline enter its queue.")
+                            RunDetail(
+                                "Simulator access",
+                                "Connected agents can queue supported simulator starts automatically."
+                            )
                             RunIcon.disclosure
                         }.contentShape(.rect)
                     }

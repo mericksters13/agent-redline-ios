@@ -14,6 +14,31 @@ final class RunModel {
         case limits = "Limits"
         case cleanup = "Cleanup"
         var id: String { rawValue }
+        func changedStatuses(from old: RunLedger, to new: RunLedger) -> Set<UUID> {
+            switch self {
+            case .runs:
+                var previous: [UUID: SimulatorRun.Phase] = [:]
+                for run in old.runs { previous[run.id] = run.phase }
+                return Set(
+                    new.runs.compactMap { run in
+                        guard let phase = previous[run.id], phase != run.phase else { return nil }
+                        return run.id
+                    }
+                )
+            case .simulators:
+                let known = Set(old.devices.map(\.id))
+                return Set(
+                    new.devices.compactMap { device in
+                        guard known.contains(device.id),
+                            old.occupant(device.id)?.phase != new.occupant(device.id)?.phase
+                        else { return nil }
+                        return device.id
+                    }
+                )
+            default: return []
+            }
+        }
+
         @MainActor var icon: Image {
             switch self {
             case .runs: RunIcon.layers
@@ -40,7 +65,64 @@ final class RunModel {
 
     let store: RunStore
     var ledger = RunLedger()
+    var sessionLog = SessionLog()
+    var hookIssues: [Agent: ConnectionHealth] = [:]
+    var codexIssue: ConnectionHealth? = .checking
+    var checkingTrust = false
+    private var checkedLink: UUID?
+    private var checkedConfig: [Date?]?
+
+    func health(_ agent: Agent) -> ConnectionHealth {
+        guard let link = sessionLog.links[agent.rawValue] else { return .disconnected }
+        if let issue = hookIssues[agent] { return issue }
+        if agent == .codex {
+            if checkingTrust || checkedLink != link.id { return .checking }
+            if let codexIssue { return codexIssue }
+        }
+        return .activity(link)
+    }
+
+    func checkConnections() async {
+        checkedLink = nil
+        await refresh()
+    }
+
+    private func checkTrust(_ date: [Date?]) async {
+        guard let link = sessionLog.links[Agent.codex.rawValue], hookIssues[.codex] == nil else {
+            checkedLink = nil
+            return
+        }
+        guard !checkingTrust, checkedLink != link.id || checkedConfig != date else { return }
+        checkingTrust = true
+        defer { checkingTrust = false }
+        let issue = await Self.trust(link)
+        guard !Task.isCancelled, sessionLog.links[Agent.codex.rawValue]?.id == link.id else { return }
+        checkedLink = link.id
+        checkedConfig = date
+        codexIssue = issue
+    }
+
+    @concurrent private static func trust(_ link: SessionLink) async -> ConnectionHealth? {
+        CodexHookCheck.check(link)
+    }
+    var sessionExecutable = Bundle.main.executablePath ?? CommandLine.arguments[0]
+
+    func track(_ agent: Agent, enabled: Bool) {
+        let command = enabled ? sessionExecutable : nil
+        error = nil
+        perform { store in
+            try store.setTracking(agent, executable: command, file: AgentSettings.fileURL(for: agent))
+        }
+    }
+    func setRouting(_ enabled: Bool) {
+        error = nil
+        perform { store in
+            try store.change { $0.limits.routeTemporary = enabled }
+        }
+    }
+
     var page = Page.runs
+    var dashboardVisible = true
     var checkedWelcome = false
     var showingSetup = false
 
@@ -54,7 +136,6 @@ final class RunModel {
             } catch { self.error = error.localizedDescription }
             checkedWelcome = true
         }
-        await observe()
     }
 
     @concurrent private static func firstVisit(_ store: RunStore) async throws -> (RunLedger, Bool) {
@@ -80,7 +161,7 @@ final class RunModel {
             ?? ledger.runs.last
     }
 
-    var belowMinimum: Bool { free.map { $0 < ledger.limits.minimumGB } ?? false }
+    var belowMinimum: Bool { ledger.limits.belowMinimum(free) }
 
     func show(_ run: SimulatorRun) {
         selection = run.id
@@ -90,25 +171,46 @@ final class RunModel {
     init(store: RunStore) { self.store = store }
 
     func observe() async {
-        while !Task.isCancelled {
+        while dashboardVisible && !Task.isCancelled {
             await refresh()
             do { try await Task.sleep(for: .seconds(3)) } catch { return }
         }
     }
 
-    func refresh() async {
+    func refresh(afterCleanup: Bool = false) async {
         do {
-            let snapshot = try await Self.load(store)
+            let includeSessions = afterCleanup || showingSetup || page == .connections || page == .cleanup
+            let snapshot = try await Self.load(store, includeSessions: includeSessions)
             if ledger != snapshot.0 { ledger = snapshot.0 }
             if let previousTicks { cpu = RunStore.cpuPercent(since: previousTicks) }
             previousTicks = RunStore.ticks()
             free = snapshot.1
             memoryWarning = snapshot.2
+            if let sessions = snapshot.3 {
+                if sessionLog != sessions { sessionLog = sessions }
+                if hookIssues != snapshot.4 { hookIssues = snapshot.4 }
+                if dashboardVisible && (showingSetup || page == .connections) {
+                    await checkTrust(snapshot.5)
+                }
+            }
         } catch { self.error = error.localizedDescription }
     }
 
-    @concurrent private static func load(_ store: RunStore) async throws -> (RunLedger, Int?, Bool) {
-        (try store.read(), store.freeGB(), store.memoryWarning)
+    @concurrent private static func load(_ store: RunStore, includeSessions: Bool) async throws -> (
+        RunLedger, Int?, Bool, SessionLog?, [Agent: ConnectionHealth], [Date?]
+    ) {
+        if !includeSessions { return (try store.read(), store.freeGB(), store.memoryWarning, nil, [:], []) }
+        let sessions = try store.sessions()
+        var issues: [Agent: ConnectionHealth] = [:]
+        for agent in Agent.allCases {
+            guard let link = sessions.links[agent.rawValue] else { continue }
+            issues[agent] = ConnectionHealth.installation(link, agent: agent, file: AgentSettings.fileURL(for: agent))
+        }
+        let config = AgentSettings.homeDirectory().appending(path: ".codex/config.toml")
+        let date = [config, AgentSettings.fileURL(for: .codex)].map {
+            try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        }
+        return (try store.read(), store.freeGB(), store.memoryWarning, sessions, issues, date)
     }
 
     func catalog() async {
@@ -133,13 +235,20 @@ final class RunModel {
         }
     }
 
-    func perform(_ action: @escaping @Sendable (RunStore) throws -> Void) {
+    func perform(
+        refreshSessions: Bool = false,
+        onSuccess: @escaping @MainActor () -> Void = {},
+        _ action: @escaping @Sendable (RunStore) throws -> Void
+    ) {
         guard !busy else { return }
         busy = true
         Task {
             defer { busy = false }
-            do { try await Self.apply(action, store: store) } catch { self.error = error.localizedDescription }
-            await refresh()
+            do {
+                try await Self.apply(action, store: store)
+                onSuccess()
+            } catch { self.error = error.localizedDescription }
+            await refresh(afterCleanup: refreshSessions)
         }
     }
 
@@ -147,9 +256,32 @@ final class RunModel {
         try action(store)
     }
 
-    func update(_ limits: RunLimits) {
+    private(set) var lastCleanupCount: Int?
+
+    func cleanUpNow() {
+        guard !busy else { return }
+        busy = true
+        lastCleanupCount = nil
+        error = nil
+        Task {
+            defer { busy = false }
+            do {
+                lastCleanupCount = try await Self.cleanSessionFiles(store)
+            } catch { self.error = error.localizedDescription }
+            await refresh(afterCleanup: true)
+        }
+    }
+
+    @concurrent private static func cleanSessionFiles(_ store: RunStore) async throws -> Int {
+        try store.cleanSessionFiles(manual: true)
+    }
+
+    func update(_ limits: RunLimits, onSaved: @escaping @MainActor () -> Void = {}) {
+        guard !busy else { return }
+        lastCleanupCount = nil
+        error = nil
         let previous = ledger.limits
-        perform { store in
+        perform(refreshSessions: true, onSuccess: onSaved) { store in
             try store.change { ledger in
                 guard ledger.limits == previous else { throw RunProblem("The settings changed. Try again.") }
                 ledger.limits = limits

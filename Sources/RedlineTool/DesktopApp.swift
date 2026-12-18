@@ -67,6 +67,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let dashboard = window ?? makeWindow()
         if dashboard.isMiniaturized { dashboard.deminiaturize(nil) }
         dashboard.makeKeyAndOrderFront(nil)
+        model.dashboardVisible = dashboard.occlusionState.contains(.visible)
         NSApp.activate()
     }
 
@@ -90,7 +91,14 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return window
     }
 
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        guard let window, notification.object as? NSWindow === window else { return }
+        model.dashboardVisible = window.occlusionState.contains(.visible)
+        if !model.dashboardVisible { connections.stopRefreshing() }
+    }
+
     func windowWillClose(_ notification: Notification) {
+        model.dashboardVisible = false
         connections.stopRefreshing()
         window?.contentViewController = nil
         window = nil

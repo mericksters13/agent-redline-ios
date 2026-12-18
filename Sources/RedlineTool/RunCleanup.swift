@@ -29,6 +29,40 @@ struct FileStamp: Codable, Equatable {
         fraction = info.st_ctimespec.tv_nsec
     }
 
+    /// Recheck identity relative to an open folder and never recursively remove a replacement.
+    func removeIfUnchanged(_ url: URL) -> Bool {
+        guard !isDirectory else { return false }
+        let path = url.deletingLastPathComponent().path(percentEncoded: false)
+        let directory = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard directory >= 0 else { return false }
+        defer { close(directory) }
+        let name = url.lastPathComponent
+        var info = stat()
+        guard fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) == 0,
+            info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
+            info.st_dev == device, info.st_ino == inode,
+            info.st_ctimespec.tv_sec == changed, info.st_ctimespec.tv_nsec == fraction
+        else { return false }
+        #if compiler(>=6.4)
+        if #available(macOS 27, *) {
+            return unlinkat(directory, name, AT_NODELETEBUSY | AT_UNIQUE) == 0
+        }
+        #endif
+        // Older systems can check current readers but cannot combine that check with unlink.
+        var reader: pid_t = 0
+        guard
+            proc_listpidspath(
+                UInt32(PROC_ALL_PIDS),
+                0,
+                url.path(percentEncoded: false),
+                0,
+                &reader,
+                Int32(MemoryLayout<pid_t>.size)
+            ) == 0, (try? FileStamp(url)) == self
+        else { return false }
+        return unlinkat(directory, name, 0) == 0
+    }
+
     /// Xcode creates links within its products.
     ///
     /// Record their metadata without following them.
@@ -97,17 +131,31 @@ extension RunStore {
             guard !indices.isEmpty,
                 indices.allSatisfy({ ledger.runs[$0].released != nil || ledger.runs[$0].phase == .cancelled })
             else { throw RunProblem("Finish or cancel all requests for this session first.") }
+            let limits = ledger.limits
             for i in indices {
-                ledger.runs[i].sessionEnded = true
-                guard ledger.limits.cleanScratch else { continue }
-                let run = ledger.runs[i]
-                for (name, stamp) in run.scratch {
-                    guard let url = try? temporary(run.id, name), (try? FileStamp(url)) == stamp else { continue }
-                    try FileManager.default.removeItem(at: url)
-                    ledger.runs[i].scratch[name] = nil
+                // Only the chat's own end event can release files attached to an agent.
+                if ledger.runs[i].trackingSession != nil {
+                    ledger.runs[i].sessionEnded = true
+                    continue
                 }
+                if !ledger.runs[i].sessionEnded {
+                    ledger.runs[i].sessionEnded = true
+                    ledger.runs[i].scratchOnLowDisk = limits.cleanScratch
+                }
+                guard limits.cleanScratch, ledger.runs[i].scratchOnLowDisk == true else { continue }
+                _ = cleanTrackedFiles(&ledger.runs[i]) { limits.belowMinimum(freeGB()) }
             }
         }
+    }
+
+    func cleanTrackedFiles(_ run: inout SimulatorRun, while permitted: () -> Bool) -> Int {
+        let count = run.scratch.count
+        for (name, stamp) in run.scratch {
+            guard permitted() else { break }
+            guard let url = try? temporary(run.id, name), stamp.removeIfUnchanged(url) else { continue }
+            run.scratch[name] = nil
+        }
+        return count - run.scratch.count
     }
 
     enum Cleanup {
@@ -129,7 +177,7 @@ extension RunStore {
             switch trigger {
             case .release: guard ledger.limits.cleanReleased else { return }
             case .lowDisk:
-                guard ledger.limits.cleanLowDisk, let free = freeGB(), free < ledger.limits.minimumGB else { return }
+                guard ledger.limits.cleanLowDisk, ledger.limits.belowMinimum(freeGB()) else { return }
             case .manual: break
             }
             try checkFolder(id)
@@ -154,13 +202,20 @@ extension RunStore {
 
     func relieveDisk() throws {
         let ledger = try read()
-        guard ledger.limits.cleanLowDisk else { return }
+        let limits = ledger.limits
+        guard limits.cleanLowDisk || limits.cleanScratch || limits.routeTemporary == true,
+            limits.belowMinimum(freeGB())
+        else { return }
+        if limits.cleanScratch || limits.routeTemporary == true {
+            try cleanSessionFiles(manual: false)
+        }
+        guard limits.cleanLowDisk else { return }
         let candidates = ledger.runs.filter {
             $0.released != nil && !$0.removedBuild && !$0.keepBuild && $0.build != nil
         }
         .sorted { ($0.released ?? .distantFuture) < ($1.released ?? .distantFuture) }
         for run in candidates {
-            guard let free = freeGB(), free < ledger.limits.minimumGB else { return }
+            guard limits.belowMinimum(freeGB()) else { return }
             // A changed or missing build stays protected. Continue with the next eligible one.
             try? removeBuild(run.id, trigger: .lowDisk)
         }

@@ -18,18 +18,21 @@ struct GuidedSetup: View {
     }
 
     let model: RunModel
+    var motion = RunMotion()
     @State private var step = Step.welcome
     @State private var manual = false
     @State private var busy = false
     @State private var problem: String?
     @State private var original = RunLimits()
-    @State private var limits = RunLimits()
+    @State private var draft = RunLimitDraft(RunLimits())
     @State private var checked: ManagedSimulator?
     @State private var agents: [HubWindowModel.AgentRow]?
     @State private var reservationError: String?
 
     private let cores = ProcessInfo.processInfo.activeProcessorCount
     private let memory = Int(ProcessInfo.processInfo.physicalMemory >> 30)
+
+    private var limits: RunLimits? { draft.applying(to: original) }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -56,6 +59,11 @@ struct GuidedSetup: View {
                                         ? "Use the Redline command in Terminal."
                                         : "Ask your agent to check Xcode and reuse managed simulators."
                                 )
+                                SessionConnections(model: model)
+                                if let error = model.error {
+                                    Text(error).foregroundStyle(.red)
+                                }
+                                Divider()
                                 SetupInstructions(manual: manual)
                             case .limits: thresholds
                             case .simulator: simulator
@@ -65,7 +73,10 @@ struct GuidedSetup: View {
                         .frame(maxWidth: 656, alignment: .leading)
                         .padding(.vertical, 24).padding(.horizontal, 28)
                         .frame(maxWidth: .infinity, minHeight: space.size.height)
-                    }.id(step)
+                    }
+                    // Start each step at the top with its own entrance.
+                    .modifier(RunPageEntrance())
+                    .id(step)
                 }
                 Divider()
                 footer
@@ -75,7 +86,7 @@ struct GuidedSetup: View {
         .background(.primary.opacity(0.04))
         .background(.background)
         .ignoresSafeArea(.container, edges: .top)
-        .disabled(busy)
+        .disabled(busy || model.busy)
         .onChange(of: model.ledger.limits) {
             if step == .verify { invalidateChecks() }
         }
@@ -94,6 +105,7 @@ struct GuidedSetup: View {
                     Group {
                         if past {
                             Image(systemName: "checkmark").foregroundStyle(.green)
+                                .transition(motion.reduced ? .opacity : .scale(scale: 0.7).combined(with: .opacity))
                         } else {
                             Text("\(item.rawValue + 1)")
                         }
@@ -108,6 +120,7 @@ struct GuidedSetup: View {
                 .foregroundStyle(current ? .primary : .secondary)
                 .padding(.horizontal, 10).frame(height: 39)
                 .background(.primary.opacity(current ? 0.065 : 0), in: .rect(cornerRadius: 8))
+                .animation(motion.change, value: step)
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(current ? .isSelected : [])
             }
@@ -163,6 +176,7 @@ struct GuidedSetup: View {
                 .overlay {
                     RoundedRectangle(cornerRadius: 11).strokeBorder(.primary.opacity(manual == value ? 0.75 : 0))
                 }
+                .animation(motion.feedback, value: manual)
                 .contentShape(.rect)
         }.buttonStyle(.plain).accessibilityAddTraits(manual == value ? .isSelected : [])
     }
@@ -185,15 +199,15 @@ struct GuidedSetup: View {
                     .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Use suggested") { limits = suggested }.runButton().disabled(limits == suggested)
+                Button("Use suggested") { draft = RunLimitDraft(suggested) }.runButton().disabled(limits == suggested)
             }
-            RunLimitFields(limits: $limits)
-            if limits.cleanLowDisk {
+            RunLimitFields(draft: $draft)
+            if original.cleanLowDisk {
                 Text("Low disk cleanup is on. Raising the minimum may remove eligible builds.").foregroundStyle(
                     .secondary
                 )
             }
-            if let free = model.free, free < limits.minimumGB {
+            if let free = model.free, let minimum = draft.minimumGB.value, free < minimum {
                 Label("Free space is below your minimum. New runs will wait.", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.orange)
             } else {
@@ -246,7 +260,23 @@ struct GuidedSetup: View {
         }
     }
 
-    private var verified: Bool { checked != nil && agents?.contains(where: { $0.health == .working }) == true }
+    @ViewBuilder private var sessionChecks: some View {
+        ForEach(Agent.allCases, id: \.rawValue) { agent in
+            if model.sessionLog.links[agent.rawValue] != nil {
+                let health = model.health(agent)
+                Divider()
+                result("\(agent.name) hooks", health.guidance(agent), passed: health == .ready ? true : nil)
+            }
+        }
+    }
+
+    private var hooksReady: Bool {
+        Agent.allCases.allSatisfy { model.sessionLog.links[$0.rawValue] == nil || model.health($0) == .ready }
+    }
+
+    private var verified: Bool {
+        hooksReady && checked != nil && agents?.contains(where: { $0.health == .working }) == true
+    }
 
     static func resultTitle(agents: [HubWindowModel.AgentRow]?, reserved: Bool) -> String {
         guard let agents else { return "Check your setup" }
@@ -257,7 +287,8 @@ struct GuidedSetup: View {
 
     @ViewBuilder private var verification: some View {
         heading(
-            Self.resultTitle(agents: agents, reserved: checked != nil),
+            agents != nil && !hooksReady
+                ? "Setup needs attention" : Self.resultTitle(agents: agents, reserved: checked != nil),
             "Check local agent access and reserve one simulator briefly. This sends no message and does not build or erase anything."
         )
         VStack(spacing: 0) {
@@ -282,9 +313,10 @@ struct GuidedSetup: View {
                     .label ?? "Choose a simulator.",
                 passed: checked != nil ? true : (reservationError != nil ? false : nil)
             )
+            sessionChecks
         }.runGroup()
         Text(
-            "One working agent is enough. Only jobs started through Redline enter the queue. These checks do not test project builds or report delivery."
+            "One working agent is enough for simulator runs. Agent access does not verify session hooks or report delivery."
         )
         .foregroundStyle(.secondary)
     }
@@ -337,13 +369,14 @@ struct GuidedSetup: View {
             }
             Button(actionTitle) { advance() }
                 .runButton(primary: true)
+                .disabled(step == .limits && limits == nil)
                 .disabled(step == .simulator && (model.checkingCatalog || model.profile == nil))
         }.padding(.horizontal, 26).padding(.vertical, 17)
     }
 
     private func reviewLimits() {
         original = model.ledger.limits
-        limits = original
+        draft = RunLimitDraft(original)
         step = .limits
     }
 
@@ -386,6 +419,7 @@ struct GuidedSetup: View {
         case .welcome: step = .workflow
         case .workflow: reviewLimits()
         case .limits:
+            guard let limits else { return }
             perform {
                 if limits != original {
                     try await model.store.saveSetupLimits(limits, replacing: original)

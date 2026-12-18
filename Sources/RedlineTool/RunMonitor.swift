@@ -1,11 +1,12 @@
 #if os(macOS)
 import Darwin
 import Foundation
+import notify
 
 extension RunLimits {
     func pauseReason(free: Int?, cpu: Int?, memory: Bool) -> String? {
         guard let free else { return "Cannot check free disk space." }
-        if free < minimumGB { return "Below the \(minimumGB) GB disk minimum." }
+        if belowMinimum(free) { return "Below the \(minimumGB) GB disk minimum." }
         if memory { return "macOS reported memory pressure." }
         guard let cpu else { return "Cannot check CPU use." }
         if cpu >= cpuPercent { return "CPU use reached the \(cpuPercent)% limit." }
@@ -55,6 +56,9 @@ extension RunStore {
 ///
 /// The CLI also checks the disk before admitting work, including when the hub is closed.
 final class RunMonitor {
+    static let bootQueueChanged = "com.agentredline.hub.bootQueueChanged"
+    private var notification: Int32 = -1
+    private let boots: DispatchSourceTimer
     private let timer: DispatchSourceTimer
     private let pressure: DispatchSourceMemoryPressure
 
@@ -62,6 +66,8 @@ final class RunMonitor {
         let queue = DispatchQueue(label: "Redline.runs", qos: .utility)
         let marker = paths.hub.appending(path: "memory-warning")
         timer = DispatchSource.makeTimerSource(queue: queue)
+        let boots = DispatchSource.makeTimerSource(queue: queue)
+        self.boots = boots
         pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: queue)
         pressure.setEventHandler { [weak self] in
             guard let self else { return }
@@ -72,15 +78,51 @@ final class RunMonitor {
             }
         }
         pressure.resume()
+        // Pool changes wake the app across CLI processes. Only retry while a slot is available.
+        boots.setEventHandler { [weak self] in
+            let store = RunStore(paths)
+            guard let self, !self.boots.isCancelled, FileManager.default.fileExists(atPath: store.root.path) else {
+                return
+            }
+            try? store.startWaitingBoot()
+            if let state = try? store.read(), state.runs.contains(where: \.waitingForBoot),
+                state.simulatorCount < state.limits.parallel
+            {
+                self.boots.schedule(deadline: .now() + 10, leeway: .seconds(1))
+            }
+        }
+        notify_register_dispatch(Self.bootQueueChanged, &notification, queue) { _ in
+            boots.schedule(deadline: .now() + .milliseconds(100))
+        }
+        boots.schedule(deadline: .now())
+        boots.resume()
+        queue.async {
+            let store = RunStore(paths)
+            guard FileManager.default.fileExists(atPath: store.root.path) else { return }
+            try? store.changeSessions { log, _ in
+                for agent in Agent.allCases {
+                    try? log.links[agent.rawValue]?.upgradeSimulatorMatcher(
+                        agent,
+                        file: AgentSettings.fileURL(for: agent)
+                    )
+                }
+            }
+        }
         timer.schedule(deadline: .now() + 60, repeating: 60, leeway: .seconds(10))
         timer.setEventHandler {
             let store = RunStore(paths)
-            if FileManager.default.fileExists(atPath: store.root.path) { try? store.relieveDisk() }
+            if FileManager.default.fileExists(atPath: store.root.path) {
+                try? store.finishSessionBoots()
+                boots.schedule(deadline: .now())
+                try? store.relieveDisk()
+            }
         }
         timer.resume()
     }
 
     func stop() {
+        if notification >= 0 { notify_cancel(notification) }
+        boots.cancel()
         pressure.cancel()
         timer.cancel()
     }

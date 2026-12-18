@@ -18,7 +18,7 @@ If you already have managed simulators, runs, custom limits or an inbox with rep
 
 1. Choose **Use an agent** or **Set up manually**. Copy the prompt into a project chat or open the command reference.
    **View instructions** lets you copy optional project rules into AGENTS.md or CLAUDE.md.
-   Redline leaves your files alone. Agents can still use other tools.
+   Choose **Connect** to [track agent sessions](#track-sessions-and-temporary-files). Agents can still use other tools.
 2. Review the current limits. **Use suggested** fills in starting values based on memory, CPU cores and free space.
    Select **Save and continue** to apply edits. Redline keeps your existing cleanup settings.
 3. Select a runtime and model from Xcode. The guide prefers a matching managed device.
@@ -35,6 +35,117 @@ It suggests keeping 20 GB free, or 30 GB when at least 100 GB is free. The sugge
 is 75% below eight cores and 85% otherwise. A paired run needs at least two slots.
 
 ![Choose the simulator limit, minimum free space and CPU limit before starting runs.](images/redline-limits.png)
+
+## Track sessions and temporary files
+
+Choose **Connect** for Codex or Claude Code during guided setup or in **Connections**.
+Redline adds session, prompt, tool, turn and subagent hooks to the agent's default user settings.
+Redline keeps other hooks and settings.
+Report delivery and session tracking are separate. Connecting does not require project instructions or a launcher.
+
+![Guided setup shows the Codex review step and the Claude Code connection button.](images/redline-session-setup.png)
+
+1. For [Codex](https://learn.chatgpt.com/docs/hooks), open `/hooks` in the Codex CLI. Review the **Redline session tracking** commands.
+   Trust each one only after checking the command. A changed command or matcher needs a new review.
+   For [Claude Code](https://code.claude.com/docs/en/hooks), start a new chat in a trusted project.
+   Custom agent profiles can use different settings files. Redline only changes the default files.
+2. Start a new chat, run a shell command and end the session. Select **Check again** in Connections.
+   **Review required** lists Codex hooks that need your approval. **Repair** restores missing Redline hooks.
+   **Awaiting activity** shows the events Redline still needs to see. **Hooks verified** means the six events shown
+   have reached this connection, possibly across several chats. Individual projects and profiles can differ.
+   **Request failed** shows the last error category Claude Code sent. A successful turn clears that warning.
+   The check does not send a test message or verify your subscription.
+3. To manage temporary files, turn on **Clean up temporary files from commands**.
+   The switch saves immediately in setup and **Connections**. Under **Cleanup**, choose **Save settings**.
+4. Check **Recent sessions** in **Connections** or **Cleanup**.
+   Redline shows the session status, edits the agent reported, and counts of tracked and removed files.
+   **Disconnect** removes that connection's hooks and leaves unfinished work in place.
+
+### Simulator starts in connected chats
+
+Create a dedicated iPhone in **Simulators** once. Connect the agent and start a new chat.
+There is no special launch prompt. Redline checks supported starts before the tool runs
+using the [Claude Code](https://code.claude.com/docs/en/hooks#pretooluse) or
+[Codex](https://developers.openai.com/codex/hooks/) hook. It never grants tool permissions.
+On launch the app updates intact older Redline connections. Custom hooks stay unchanged.
+An agent can require another review after a hook changes.
+
+- For Claude Code's iOS Simulator `control` tool with action `attach`, or a direct
+  `open -a Simulator`, Redline uses a managed iPhone by default. An explicit device must match.
+- For a simple `xcrun simctl boot <device>`, Redline looks up the requested device in the pool.
+- XcodeBuildMCP often sends `boot_sim` with empty arguments. Redline uses the simulator ID returned by
+  `session_set_defaults`, `session_use_defaults_profile` or `session_show_defaults` in that chat.
+  Changing or clearing the profile invalidates the last ID. If the server does not confirm the new ID,
+  call `session_show_defaults` again. Redline blocks unknown devices and can suggest available managed devices.
+  The agent must select a matching device. Redline never takes over a personal simulator.
+- Redline checks the active session, disk, CPU, memory warnings, queue and simulator slots.
+  If it can start the device, it reserves it and boots it through Xcode. The agent sees a denial
+  for the duplicate launch with the reserved device ID. This boots the device in the background.
+  It does not attach the original controller, show a window or guarantee screenshots.
+- If the slots are full, the requested device is busy or CPU use reaches the limit,
+  Redline saves a supported start in **Runs > Waiting**. The hook stops the original launch and
+  returns the reason and run ID. Repeating the same request does not add another entry.
+  Keep the chat and Redline open. The app rechecks the queue after a reset and retries while
+  resource limits prevent a start. A queued request holds no device. An explicit device ID stays pinned.
+- With two slots and three separate iPhone requests, the third waits until a slot is free.
+  If the same session holds both slots, finish one run when its work is done. The third can start
+  after the reset succeeds and the Mac meets the limits. Redline never ends a running job to make room.
+  **Cancel request**, ending the session or disconnecting the agent cancels pending starts.
+- An initial low disk reading, memory warning or unknown capacity blocks the request.
+  Check **Recent sessions** for the reason. The app checks for normal session ends once a minute
+  and resets devices that it started this way. Interrupted runs need review.
+  Existing build runs still use **Finish run**.
+
+### Idle simulators
+
+Redline checks simulator starts from connected chats once a minute. After a completed turn, it can
+reset a managed simulator if both the session and the device have been idle for at least 30 minutes.
+A prompt, reply, observed tool call, command, or subagent event restarts the timer for the whole chat.
+A queued simulator gets a full interval from boot. The agent never has to send a keepalive.
+
+An open turn, pending tool, unfinished subagent or reported background task holds the reservation.
+Claude Code reports its background tasks when a turn or subagent stops. If that information is missing,
+Redline keeps the device. Codex tracks supported commands through their completion events.
+An unobserved detached process or a tool that bypasses hooks can escape tracking.
+Use **Finish run** after checking any work Redline could not verify.
+
+The reset rechecks ownership under the reservation lock. It saves reports and drafts, then erases
+the simulator's apps and data. Disk thresholds do not delay this reset. The chat stays open.
+Its temporary files still need a normal session end. Manual builds and personal devices are excluded.
+
+Redline blocks recognized compound boot commands and simulator creation requests.
+Subsequent simulator controls need a reservation in the same session. For supported XcodeBuildMCP
+install, open, build-and-run, test and launch calls, Redline checks the explicit ID or the confirmed profile ID.
+The hooks cannot control a command hidden inside a script, an unrecognized tool,
+another application or a client that skips the hook. This is not a system-wide block.
+
+### What Redline can see
+
+The hooks also report prompts, turn completion, interrupted work and subagent starts and stops.
+Redline stores session, simulator and tool identifiers, the project folder name, reported edit paths and file metadata locally.
+For Claude Code, it keeps a failure category without the error text. Codex trust comes from its local `hooks/list` check.
+It does not store prompts, command text, tool output or file contents in the session log.
+The dashboard shows up to ten sessions and 50 paths per session. Shell commands can write files without reporting an edit.
+Redline never uses an edit path as permission to delete the file.
+
+With temporary cleanup enabled, Redline sets `TMPDIR` to a new private folder for each supported command.
+It keeps the working directory unchanged. This applies to simple foreground invocations of
+`mktemp`, `python3`, `node`, `swift`, `swiftc`, `xcodebuild` and `xcrun` through the agent's Bash tool.
+Compound commands, shell expansion, quoted arguments, explicit `TMPDIR` assignments and background requests are skipped.
+A tool can ignore `TMPDIR`. Explicit output paths, nested folders and files created after the tool returns stay in place.
+Redline limits this feature to 128 calls and 256 tracked files per session. It does not scan the disk for additional files.
+
+After a matched tool call, Redline records regular files directly inside its private folder.
+It waits for the session end and release of all linked simulator reservations before checking them again.
+A quiet chat or a finished answer does not end a session. A missing end event can leave a session open.
+Redline keeps interrupted work, changed files, links and files in use. Older systems check for open handles
+before removal. On macOS 27 with the new SDK the system also checks for busy files at removal.
+A reference saved for future use is invisible to this check. Keep lasting outputs outside the temporary folder.
+
+For a command that supplies a matching session ID, `redline scratch <filename> < input` creates a new registered file.
+**Registered temporary files** controls automatic cleanup for these files and registered simulator scratch files.
+Simulator reservations can link to a chat when the command provides one matching active session ID.
+If the agent omits the ID, use the normal simulator commands below.
 
 ## Connect an agent
 
@@ -70,7 +181,7 @@ private DerivedData, Scratch and any archived reports. The folder exists only af
 
 | Phase | Agent action |
 |---|---|
-| `queued` | Repeat the same command to try again, or cancel the request. |
+| `queued` | Redline retries intercepted starts. For CLI builds, retry the same command, use `--wait` or cancel. |
 | `building` | A worker already owns this request. Read status. |
 | `running` | The app launched. Use only the returned device. |
 | `resetting` | Wait for report backup and reset. |
@@ -111,7 +222,7 @@ Existing report delivery from physical devices continues separately.
 
 Add `--companion-type` and `--companion-runtime` to the run command.
 Create both simulators first. If the agent cannot reserve both, neither becomes busy.
-A pair uses two simulator slots and one build. A second run can use two other slots if the
+A run supports one device or a pair. Use separate runs for three or more devices. A pair uses two simulator slots and one build. A second run can use two other slots if the
 limit allows it. A single iPhone Duo uses one slot.
 
 | Requested devices | Scheme and behavior |
@@ -201,19 +312,44 @@ its devices. Select a device in **Simulators** to open the run that holds it. **
   A missing or changed device cannot start a run. A worker that disappears during build or reset
   leaves the device isolated and its build pinned. If the Mac cannot save the final reset status,
   free disk space and open **Runs** again. Check the reservation before retrying the reset.
-  A disappeared agent with a running app still
-  holds its reservation. Check it before you finish it. No inactivity timer erases a device.
+  Interrupted runs keep their reservations for review. Check them before choosing **Finish run**.
+
+## Clear screenshot reports
+
+In **Reports**, use the trash button beside a delivered report, or choose **Clear reports**.
+The menu includes delivered reports older than 7 or 30 days and all delivered reports, including
+those beyond the 30 most recent rows. Age starts when Redline received the report.
+Confirm the count to move those local report folders, screenshots and notes to macOS Trash.
+Pending deliveries, new arrivals, chats and simulator backups stay in place. Emptying Trash frees the disk space.
 
 ## Optional cleanup
 
-All three switches start off. Choose **Save settings** to apply changes. The disk check also runs
+All cleanup switches start off. Choose **Save settings** to apply changes. The disk check also runs
 when you save. A reset always clears the simulator regardless of those settings.
 
 | Switch | What Redline can remove |
 |---|---|
 | Released builds | Only the private DerivedData for a run after a successful reset. |
 | Low disk space | Oldest eligible released builds, one at a time. Redline checks free space again before each removal, before admission and once a minute while the hub runs. |
-| Temporary files | Only unchanged regular files explicitly registered in Scratch, when the agent ends the session after all its runs have stopped. |
+| Registered temporary files | Unchanged files registered with Redline, when free space falls below the minimum. |
+| Clean up temporary files from commands | Unchanged files from [supported commands](#track-sessions-and-temporary-files) in private temporary folders below the same minimum. |
+
+### Session files
+
+The two temporary file switches use **Limits > Minimum free space** independently of build cleanup.
+Redline waits for the session to end and for its last simulator reservation to finish or cancel.
+An agent hook ends a connected chat. For a standalone simulator run, use `redline sim end`.
+
+With 83 GB free and a 20 GB minimum, Redline keeps the files. It also keeps them at exactly 20 GB
+or when free space is unknown. The next low disk check can clean eligible files even if their
+sessions have left the dashboard. Redline checks at session end, on release, when you save settings,
+before new runs and once a minute while the hub runs. It checks the minimum before each file removal.
+The relevant switch must be on at session end and when cleanup runs.
+
+Choose **Cleanup > Clean up now** to remove eligible temporary files from ended sessions immediately,
+even when automatic cleanup is off. This action applies to all eligible sessions and reports how many
+files Redline removed. It skips open or interrupted sessions, disconnected agents and changed or linked files.
+It leaves builds and simulator data alone.
 
 Pin a build with **Keep build** before finishing. Use **Cleanup** to review retained builds and confirm
 an individual removal. A changed build, a replaced directory, a Git checkout inside the build, or
@@ -221,7 +357,7 @@ an unreadable folder can prevent removal. Redline never sweeps worktrees, shared
 temporary folders. It cannot discover arbitrary files an agent writes elsewhere. Logs, reports and
 unregistered files stay available. If safe cleanup cannot meet the minimum, new runs wait.
 
-![Cleanup shows three switches turned off and one released build available for review.](images/redline-cleanup.png)
+![Cleanup shows four automatic settings and Clean up now for ended sessions.](images/redline-cleanup.png)
 
 ## Verification
 

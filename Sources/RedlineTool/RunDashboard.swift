@@ -4,6 +4,8 @@ import SwiftUI
 struct RunDashboard: View {
     let model: RunModel
     let connections: HubWindowModel
+    var motion = RunMotion()
+    @State private var highlighted = Set<UUID>()
 
     var body: some View {
         Group {
@@ -18,6 +20,17 @@ struct RunDashboard: View {
         .frame(minWidth: 1040, minHeight: 600)
         .tint(.primary)
         .task { await model.startDashboard() }
+        .task(id: model.dashboardVisible && model.checkedWelcome) {
+            if model.dashboardVisible && model.checkedWelcome { await model.observe() }
+        }
+        .task(id: model.page) {
+            if model.dashboardVisible && (model.page == .connections || model.page == .cleanup) {
+                await model.refresh()
+            }
+        }
+        .task(id: model.showingSetup) {
+            if model.dashboardVisible && model.showingSetup { await model.refresh() }
+        }
     }
 
     private var dashboard: some View {
@@ -36,23 +49,17 @@ struct RunDashboard: View {
                         }.padding()
                         Divider()
                     }
-                    Group {
-                        switch model.page {
-                        case .runs: RunList(model: model)
-                        case .simulators: RunSimulators(model: model)
-                        case .reports: ReportInbox(model: connections)
-                        case .connections: ConnectionsView(model: connections)
-                        case .workflow: RunWorkflow(model: model)
-                        case .limits, .cleanup: RunSettings(model: model).id(model.page)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .background(.primary.opacity(model.page == .runs ? 0 : 0.018))
-                    .disabled(model.busy)
+                    // Reset the entrance and local settings only when changing pages.
+                    page
+                        .modifier(RunPageEntrance())
+                        .id(model.page)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .background(.primary.opacity(model.page == .runs ? 0 : 0.018))
+                        .disabled(model.busy)
                 }
                 if model.page == .runs, let run = model.selected {
                     Divider()
-                    RunInspector(model: model, run: run)
+                    RunInspector(model: model, run: run, highlighted: highlighted.contains(run.id))
                         .labeledContentStyle(RunValueStyle())
                         .id(run.id)
                         .frame(width: 439)
@@ -68,9 +75,33 @@ struct RunDashboard: View {
         .background(.background)
         .tint(.primary)
         .ignoresSafeArea(.container, edges: .top)
-        .task(id: model.page) {
-            guard model.page == .connections || model.page == .reports else { return }
+        // Track status across section moves and the change from a button to an unreserved row.
+        .onChange(of: model.ledger) { previous, current in
+            guard model.dashboardVisible else { return }
+            let changes = model.page.changedStatuses(from: previous, to: current)
+            if !changes.isEmpty { highlighted = changes }
+        }
+        .onChange(of: model.dashboardVisible ? model.page : nil) { highlighted.removeAll() }
+        .task(id: highlighted) {
+            guard !highlighted.isEmpty else { return }
+            do { try await Task.sleep(for: .milliseconds(700)) } catch { return }
+            highlighted.removeAll()
+        }
+        .task(id: model.dashboardVisible ? model.page : nil) {
+            guard model.dashboardVisible, model.page == .connections || model.page == .reports else { return }
             await connections.observe(checkConnections: model.page == .connections)
+        }
+    }
+
+    @ViewBuilder
+    private var page: some View {
+        switch model.page {
+        case .runs: RunList(model: model, highlighted: highlighted)
+        case .simulators: RunSimulators(model: model, highlighted: highlighted)
+        case .reports: ReportInbox(model: connections)
+        case .connections: ConnectionsView(model: connections, runs: model)
+        case .workflow: RunWorkflow(model: model)
+        case .limits, .cleanup: RunSettings(model: model)
         }
     }
 
@@ -97,6 +128,7 @@ struct RunDashboard: View {
                     ForEach(0..<limit, id: \.self) { slot in
                         RoundedRectangle(cornerRadius: 2).fill(.primary.opacity(slot < used ? 0.8 : 0.16))
                             .frame(width: 12, height: 5)
+                            .animation(motion.change, value: slot < used)
                     }
                 }
                 .accessibilityHidden(true)
@@ -113,7 +145,7 @@ struct RunDashboard: View {
                 }.runButton()
             }
         }
-        .padding(.horizontal, 22).frame(minHeight: 56)
+        .runPanelBar(horizontalInset: 22)
     }
 }
 #endif
