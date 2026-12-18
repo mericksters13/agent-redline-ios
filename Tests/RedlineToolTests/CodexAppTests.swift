@@ -168,14 +168,20 @@ struct CodexAppTests {
                 Thread.sleep(forTimeInterval: 0.2)
             }
         }
-        let started = Date.now
-        #expect(
-            await offPool {
-                CodexApp.startTurn(thread: "t-1", text: "A report", snapshots: [], socketPath: path, timeout: 1)
-            } == .failed("The Codex app didn't answer")
-        )
-        // Gives up near the 1 s timeout, not the 30 s default; the margin covers a busy CI machine.
-        #expect(Date.now.timeIntervalSince(started) < 5)
+        // Time the operation itself, excluding the wait for a test worker.
+        let (outcome, elapsed) = await offPool {
+            let started = ContinuousClock.now
+            let result = CodexApp.startTurn(
+                thread: "t-1",
+                text: "A report",
+                snapshots: [],
+                socketPath: path,
+                timeout: 1
+            )
+            return (result, ContinuousClock.now - started)
+        }
+        #expect(outcome == .failed("The Codex app didn't answer"))
+        #expect(elapsed < .seconds(5))
     }
 
     @Test func aChatNoWindowHasOpenIsReported() async throws {
@@ -224,10 +230,13 @@ struct CodexAppTests {
 
     @Test func anAppThatTakesTheConnectionButNeverAnswersIsNotAnswering() async throws {
         let app = try fakeApp(hello: nil)
-        let started = Date.now
-        #expect(await offPool { CodexApp.checkHandshake(socketPath: app.path, timeout: 1) } == .notAnswering)
-        // Gives up near the 1 s timeout, not the 30 s default; the margin covers a busy CI machine.
-        #expect(Date.now.timeIntervalSince(started) < 5)
+        let (handshake, elapsed) = await offPool {
+            let started = ContinuousClock.now
+            let result = CodexApp.checkHandshake(socketPath: app.path, timeout: 1)
+            return (result, ContinuousClock.now - started)
+        }
+        #expect(handshake == .notAnswering)
+        #expect(elapsed < .seconds(5))
     }
 
     @Test func anAppThatAnswersWithoutAClientIsNotAnswering() async throws {
