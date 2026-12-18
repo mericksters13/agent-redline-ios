@@ -26,6 +26,10 @@ struct RunSidebar: View {
             item(.reports)
             item(.connections)
             item(.workflow)
+            if model.ledger.setupPending == true {
+                Button("Resume setup") { model.showingSetup = true }
+                    .runButton(primary: true).padding(.leading, 9)
+            }
             section("Settings").padding(.top, 12)
             item(.limits)
             item(.cleanup)

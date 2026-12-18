@@ -9,6 +9,24 @@ struct SessionLink: Codable, Equatable {
     var id = UUID()
     let executable: String
     var verified = false
+    var claudeFolder: String?
+
+    static func isClaudeProfile(_ folder: URL) -> Bool {
+        let directory = try? folder.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        guard directory?.isDirectory == true, directory?.isSymbolicLink != true else { return false }
+        return [".claude.json", "settings.json"].contains { name in
+            let file = folder.appending(path: name)
+            let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            return values?.isRegularFile == true && values?.isSymbolicLink != true
+        }
+    }
+
+    func settingsFile(for agent: Agent) -> URL {
+        if agent == .claude, let claudeFolder {
+            return URL(filePath: claudeFolder, directoryHint: .isDirectory).appending(path: "settings.json")
+        }
+        return AgentSettings.fileURL(for: agent)
+    }
     var received: Set<String>?
     var lastFailure: ClaudeFailure?
 
@@ -45,7 +63,8 @@ struct SessionLink: Codable, Equatable {
     /// Upgrade intact Redline groups only.
     func upgradeSimulatorMatcher(_ agent: Agent, file: URL) throws {
         guard !installed(agent, in: file),
-            (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) == nil
+            (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) == nil,
+            (try? FileManager.default.destinationOfSymbolicLink(atPath: file.deletingLastPathComponent().path)) == nil
         else { return }
         try AgentSettings.update(file) { source in
             guard source["disableAllHooks"] as? Bool != true,
@@ -125,7 +144,9 @@ struct SessionLink: Codable, Equatable {
     }
 
     static func update(_ agent: Agent, file: URL, old: SessionLink?, new: SessionLink?) throws {
-        guard (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) == nil else {
+        guard (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) == nil,
+            (try? FileManager.default.destinationOfSymbolicLink(atPath: file.deletingLastPathComponent().path)) == nil
+        else {
             throw RunProblem("The agent settings file is a symbolic link. Redline left it unchanged.")
         }
         try AgentSettings.update(file) { source in
@@ -165,19 +186,34 @@ struct SessionLink: Codable, Equatable {
 }
 
 extension RunStore {
-    func setTracking(_ agent: Agent, executable: String?, file: URL) throws {
+    func setTracking(_ agent: Agent, executable: String?, file: URL, claudeFolder: String? = nil) throws {
         try changeSessions { state, ledger in
             let old = state.links[agent.rawValue]
             if old == nil && executable == nil { return }
+            if let old, let claudeFolder, old.claudeFolder != claudeFolder {
+                throw RunProblem("Disconnect the current Claude Code profile before choosing another.")
+            }
+            let folder = old?.claudeFolder ?? claudeFolder
+            let target: URL
+            if let folder {
+                let directory = URL(filePath: folder, directoryHint: .isDirectory)
+                guard agent == .claude, folder.hasPrefix("/"),
+                    (try? FileManager.default.destinationOfSymbolicLink(atPath: folder)) == nil,
+                    executable == nil || SessionLink.isClaudeProfile(directory)
+                else { throw RunProblem("Choose an existing Claude Code configuration folder.") }
+                target = directory.appending(path: "settings.json")
+            } else {
+                target = file
+            }
+            if let old, old.executable == executable, old.installed(agent, in: target) { return }
             let link = executable.map { location in
-                if let old, old.executable == location, old.installed(agent, in: file) { return old }
-                return SessionLink(executable: location)
+                // A repair replaces the link so late events cannot verify a different installation.
+                SessionLink(executable: location, claudeFolder: folder)
             }
             if let executable, !FileManager.default.isExecutableFile(atPath: executable) {
                 throw RunProblem("Redline cannot find its executable.")
             }
-            if old == link { return }
-            try SessionLink.update(agent, file: file, old: old, new: link)
+            try SessionLink.update(agent, file: target, old: old, new: link)
             state.links[agent.rawValue] = link
             for i in state.sessions.indices
             where state.sessions[i].link == old?.id

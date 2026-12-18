@@ -12,19 +12,22 @@ The agent still runs its own tools. A project can still download its package dep
 
 The installer starts Redline in the background. Open its window to see **Welcome to Redline**.
 If you already have managed simulators, runs, custom limits or an inbox with reports, Redline opens the dashboard.
-**Skip setup** and **Finish later** both save your choice. Reopen the guide under **Agent workflow > Guided setup**.
+**Finish later** opens the dashboard and leaves setup incomplete. Choose **Resume setup** in the sidebar to return.
+You can also reopen the guide under **Agent workflow > Guided setup**.
 
 ![Welcome to Redline offers agent setup or manual steps.](images/redline-welcome.png)
 
-1. Choose **Use an agent** or **Set up manually**. Copy the prompt into a project chat or open the command reference.
+1. Choose **Use an agent** or **Set up manually**. Both paths include the same permission checks.
+2. Select **Connect** for Codex, Claude Code or both. Complete the [permission checks](#track-sessions-and-temporary-files)
+   for every connected agent. To continue with just one, disconnect the other.
+   Copy the setup prompt into a project chat or open the manual command reference.
    **View instructions** lets you copy optional project rules into AGENTS.md or CLAUDE.md.
-   Choose **Connect** to [track agent sessions](#track-sessions-and-temporary-files). Agents can still use other tools.
-2. Review the current limits. **Use suggested** fills in starting values based on memory, CPU cores and free space.
+3. Review the current limits. **Use suggested** fills in starting values based on memory, CPU cores and free space.
    Select **Save and continue** to apply edits. Redline keeps your existing cleanup settings.
-3. Select a runtime and model from Xcode. The guide prefers a matching managed device.
+4. Select a runtime and model from Xcode. The guide prefers a matching managed device.
    **Create simulator** adds one dedicated simulator. It uses disk space. For a pair, add the second device in **Simulators**.
-4. Choose **Run checks**. Redline checks for a responding Codex app or a ready Claude Code command.
-   One working agent is enough. To retry a failed check, follow the advice and click **Check again**.
+5. Choose **Run checks**. For Codex, Redline checks the app or CLI sign-in. For Claude Code, it checks sign-in for the selected profile.
+   Each must respond. To retry a failed check, follow the advice and click **Check again**.
    The test briefly claims one device under the queue lock, checks its ownership and releases it before unlocking.
    It respects earlier requests and resource limits. It leaves no job, boots no device and erases no data.
    It does not test a build, a specific chat, a Watch pair or report delivery. Use `redline doctor` in the project for report checks.
@@ -38,23 +41,27 @@ is 75% below eight cores and 85% otherwise. A paired run needs at least two slot
 
 ## Track sessions and temporary files
 
-Choose **Connect** for Codex or Claude Code during guided setup or in **Connections**.
-Redline adds session, prompt, tool, turn and subagent hooks to the agent's default user settings.
-Redline keeps other hooks and settings.
-Report delivery and session tracking are separate. Connecting does not require project instructions or a launcher.
+Choose **Connect** in guided setup or **Connections**. Redline adds session hooks to the selected agent’s user settings.
+It keeps other hooks and settings. You grant permissions inside each agent. Redline checks again when you return.
+You can keep using your usual app or terminal. Report delivery has separate settings.
 
-![Guided setup shows the Codex review step and the Claude Code connection button.](images/redline-session-setup.png)
+![Setup waits for Codex review even when Claude Code has passed.](images/redline-session-setup.png)
 
-1. For [Codex](https://learn.chatgpt.com/docs/hooks), open `/hooks` in the Codex CLI. Review the **Redline session tracking** commands.
-   Trust each one only after checking the command. A changed command or matcher needs a new review.
-   For [Claude Code](https://code.claude.com/docs/en/hooks), start a new chat in a trusted project.
-   Custom agent profiles can use different settings files. Redline only changes the default files.
-2. Start a new chat, run a shell command and end the session. Select **Check again** in Connections.
-   **Review required** lists Codex hooks that need your approval. **Repair** restores missing Redline hooks.
-   **Awaiting activity** shows the events Redline still needs to see. **Hooks verified** means the six events shown
-   have reached this connection, possibly across several chats. Individual projects and profiles can differ.
+1. Review permissions in each agent you connect.
+   - In [Codex](https://developers.openai.com/codex/hooks/#review-and-trust-hooks), open **Settings > Hooks** or use
+     `/hooks` in the CLI. Review each **Redline session tracking** command before trusting it. Codex remembers each
+     unchanged approval. A new or changed hook needs review. **Review required** shows which hooks still need attention.
+   - For [Claude Code](https://code.claude.com/docs/en/security), use the default profile or select **Choose profile**
+     before connecting. Choose the configuration folder you use with [CLAUDE_CONFIG_DIR](https://code.claude.com/docs/en/env-vars).
+     Redline connects one Claude Code profile at a time. Start an interactive chat in a project you trust.
+     Claude can ask again in a new project. Starting in your home folder can prompt every time.
+2. If you see **Awaiting activity**, select **Copy test prompt** and paste it into a new chat with that agent.
+   The prompt asks it to run `pwd` and report the current folder. Redline sends no message.
+   Setup checks for a chat start, a prompt, a tool start and finish, and a reply. You can leave the chat open.
+   Redline reuses events from the same connection across chats. This cannot verify every project or confirm a subscription.
+   **Connections** also checks for a session end before showing **Hooks verified**.
+   **Repair** restores missing Redline hooks and requires fresh activity.
    **Request failed** shows the last error category Claude Code sent. A successful turn clears that warning.
-   The check does not send a test message or verify your subscription.
 3. To manage temporary files, turn on **Clean up temporary files from commands**.
    The switch saves immediately in setup and **Connections**. Under **Cleanup**, choose **Save settings**.
 4. Check **Recent sessions** in **Connections** or **Cleanup**.

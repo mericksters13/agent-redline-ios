@@ -32,10 +32,19 @@ struct GuidedSetupTests {
         return RunXcode.Inventory(runtimes: [installed], devices: [runtime: [sim]], pairs: [:])
     }
 
-    @Test @MainActor func completionNamesOnlyWorkingAgents() {
+    @Test @MainActor func completionRequiresEverySelectedAgent() {
         let ready = HubWindowModel.AgentRow(.claude, state: "Ready", health: .working)
         let broken = HubWindowModel.AgentRow(.codex, state: "Offline", health: .broken)
-        #expect(GuidedSetup.resultTitle(agents: [ready, broken], reserved: true) == "Ready with Claude Code")
+        #expect(GuidedSetup.resultTitle(agents: [ready, broken], reserved: true) == "Setup needs attention")
+        #expect(GuidedSetup.resultTitle(agents: [ready], reserved: true) == "Ready with Claude Code")
+        #expect(!GuidedSetup.accessReady([ready], selected: []))
+        #expect(GuidedSetup.accessReady([ready], selected: [.claude]))
+        #expect(!GuidedSetup.accessReady([ready], selected: [.codex]))
+        #expect(!GuidedSetup.accessReady([ready, broken], selected: [.claude, .codex]))
+        let codex = HubWindowModel.AgentRow(.codex, state: "Ready", health: .working)
+        #expect(GuidedSetup.accessReady([ready, codex], selected: [.claude, .codex]))
+        #expect(GuidedSetup.accessReady([codex], selected: [.codex]))
+        #expect(!GuidedSetup.accessReady([codex], selected: [.codex, .claude]))
         #expect(GuidedSetup.resultTitle(agents: [ready], reserved: false) == "Setup needs attention")
         #expect(GuidedSetup.resultTitle(agents: [broken], reserved: true) == "Setup needs attention")
         #expect(GuidedSetup.resultTitle(agents: [], reserved: true) == "Setup needs attention")
@@ -46,10 +55,12 @@ struct GuidedSetupTests {
         #expect(store.needsWelcome(state))
         #expect(!store.needsWelcome(RunLedger(devices: [managed()])))
         #expect(!store.needsWelcome(RunLedger(limits: RunLimits(minimumGB: 55))))
-        try await store.dismissSetup()
+        try await store.pauseSetup()
         let reopened = RunStore(paths)
         let saved = try reopened.read()
         #expect(!reopened.needsWelcome(saved))
+        #expect(saved.setupPending == true)
+        #expect(saved.setupDismissed != true)
         #expect(saved.limits == state.limits)
         #expect(saved.runs.isEmpty && saved.devices.isEmpty)
     }

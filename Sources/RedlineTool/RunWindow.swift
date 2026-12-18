@@ -69,10 +69,20 @@ final class RunModel {
     var hookIssues: [Agent: ConnectionHealth] = [:]
     var codexIssue: ConnectionHealth? = .checking
     var checkingTrust = false
+    private(set) var connectionReadFailed = false
+
+    var linkedAgents: [Agent] {
+        Agent.allCases.filter { sessionLog.links[$0.rawValue] != nil }
+    }
+
+    var permissionsReady: Bool {
+        !connectionReadFailed && !linkedAgents.isEmpty && linkedAgents.allSatisfy { health($0).permitsSetup }
+    }
     private var checkedLink: UUID?
     private var checkedConfig: [Date?]?
 
     func health(_ agent: Agent) -> ConnectionHealth {
+        guard !connectionReadFailed else { return .unreadable }
         guard let link = sessionLog.links[agent.rawValue] else { return .disconnected }
         if let issue = hookIssues[agent] { return issue }
         if agent == .codex {
@@ -84,7 +94,7 @@ final class RunModel {
 
     func checkConnections() async {
         checkedLink = nil
-        await refresh()
+        await refresh(afterCleanup: true)
     }
 
     private func checkTrust(_ date: [Date?]) async {
@@ -107,11 +117,17 @@ final class RunModel {
     }
     var sessionExecutable = Bundle.main.executablePath ?? CommandLine.arguments[0]
 
-    func track(_ agent: Agent, enabled: Bool) {
+    func track(_ agent: Agent, enabled: Bool, claudeFolder: String? = nil) {
         let command = enabled ? sessionExecutable : nil
+        if agent == .codex { checkedLink = nil }
         error = nil
         perform { store in
-            try store.setTracking(agent, executable: command, file: AgentSettings.fileURL(for: agent))
+            try store.setTracking(
+                agent,
+                executable: command,
+                file: AgentSettings.fileURL(for: agent),
+                claudeFolder: claudeFolder
+            )
         }
     }
     func setRouting(_ enabled: Bool) {
@@ -187,13 +203,18 @@ final class RunModel {
             free = snapshot.1
             memoryWarning = snapshot.2
             if let sessions = snapshot.3 {
+                connectionReadFailed = false
                 if sessionLog != sessions { sessionLog = sessions }
                 if hookIssues != snapshot.4 { hookIssues = snapshot.4 }
                 if dashboardVisible && (showingSetup || page == .connections) {
                     await checkTrust(snapshot.5)
                 }
             }
-        } catch { self.error = error.localizedDescription }
+        } catch {
+            connectionReadFailed = true
+            checkedLink = nil
+            self.error = error.localizedDescription
+        }
     }
 
     @concurrent private static func load(_ store: RunStore, includeSessions: Bool) async throws -> (
@@ -204,7 +225,7 @@ final class RunModel {
         var issues: [Agent: ConnectionHealth] = [:]
         for agent in Agent.allCases {
             guard let link = sessions.links[agent.rawValue] else { continue }
-            issues[agent] = ConnectionHealth.installation(link, agent: agent, file: AgentSettings.fileURL(for: agent))
+            issues[agent] = ConnectionHealth.installation(link, agent: agent, file: link.settingsFile(for: agent))
         }
         let config = AgentSettings.homeDirectory().appending(path: ".codex/config.toml")
         let date = [config, AgentSettings.fileURL(for: .codex)].map {

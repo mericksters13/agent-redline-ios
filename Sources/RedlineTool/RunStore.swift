@@ -110,6 +110,7 @@ struct RunLimits: Codable, Equatable {
 
 struct RunLedger: Codable, Equatable {
     var setupDismissed: Bool?
+    var setupPending: Bool?
     var limits = RunLimits()
     var devices: [ManagedSimulator] = []
     var runs: [SimulatorRun] = []

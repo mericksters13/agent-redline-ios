@@ -1,20 +1,24 @@
 #if os(macOS)
+import AppKit
 import SwiftUI
 
 struct SessionConnections: View {
     let model: RunModel
     var motion = RunMotion()
+    @State private var profile: URL?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Agent connections").font(.headline)
+                Text(model.showingSetup ? "Permission checks" : "Agent connections").font(.headline)
                 Spacer()
                 Button("Check again") { Task { await model.checkConnections() } }
                     .runButton().disabled(model.checkingTrust || model.busy)
             }
             Text(
-                "Hooks track sessions and check simulator starts. Redline checks report delivery separately below."
+                model.showingSetup
+                    ? "Hooks track activity and manage simulators. Redline checks again when you return."
+                    : "Hooks track sessions and check simulator starts. Redline checks report delivery separately below."
             )
             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             VStack(spacing: 0) {
@@ -22,7 +26,7 @@ struct SessionConnections: View {
                 Divider()
                 row(.claude)
             }.runGroup()
-            if !model.sessionLog.links.isEmpty {
+            if !model.sessionLog.links.isEmpty && !model.showingSetup {
                 TemporaryRouting(
                     minimumGB: model.ledger.limits.minimumGB,
                     enabled: Binding(
@@ -40,26 +44,69 @@ struct SessionConnections: View {
         return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 10) {
                 Text(agent.name).font(.system(size: 14, weight: .semibold))
-                status(health)
+                if model.showingSetup && health.permitsSetup {
+                    Label("Checks passed", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                } else {
+                    status(health)
+                }
                 Spacer()
                 if link == nil || health.needsRepair {
-                    Button(link == nil ? "Connect" : "Repair") { model.track(agent, enabled: true) }
-                        .runButton(primary: true)
+                    Button(link == nil ? "Connect" : "Repair") {
+                        model.track(
+                            agent,
+                            enabled: true,
+                            claudeFolder: agent == .claude && link == nil ? profile?.path : nil
+                        )
+                    }.runButton(primary: true)
                 }
                 if link != nil {
                     Button("Disconnect") { model.track(agent, enabled: false) }.runButton()
                 }
             }
+            if agent == .claude {
+                let folder = link?.claudeFolder ?? profile?.path
+                HStack {
+                    Text(folder.map { "Profile · " + URL(filePath: $0).lastPathComponent } ?? "Default profile")
+                        .foregroundStyle(.secondary).help(folder ?? "Claude Code’s default settings folder")
+                    if link == nil {
+                        Button {
+                            chooseProfile()
+                        } label: {
+                            Text("Choose profile…").underline()
+                        }
+                        if profile != nil {
+                            Button {
+                                profile = nil
+                            } label: {
+                                Text("Use default").underline()
+                            }
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+                .onChange(of: link?.id) { if link != nil { profile = nil } }
+            }
             Text(health.guidance(agent)).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if case .waiting(let missing) = health {
+                .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            if agent == .codex, case .review = health {
+                Text("Codex remembers each approval. New or changed hooks need review before idle cleanup can run.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            if case .waiting(let missing) = health, !health.permitsSetup || !model.showingSetup {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 14) { hookProgress(missing) }
                     VStack(alignment: .leading, spacing: 5) { hookProgress(missing) }
                 }
                 .font(.subheadline)
+                if !health.permitsSetup {
+                    SetupCopyButton(
+                        title: "Copy test prompt",
+                        text: "Run pwd once and tell me the current folder. Do not edit files.",
+                        primary: false
+                    )
+                }
             }
-            if link != nil && model.ledger.devices.isEmpty {
+            if link != nil && model.ledger.devices.isEmpty && !model.showingSetup {
                 Text("Add a device in Simulators to enable managed runs.").foregroundStyle(.secondary)
             }
         }
@@ -68,10 +115,36 @@ struct SessionConnections: View {
         .disabled(model.busy)
     }
 
+    private func chooseProfile() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose a Claude Code profile"
+        panel.message =
+            "Choose the configuration folder you use with CLAUDE_CONFIG_DIR. Connect adds Redline hooks to its settings.json."
+        panel.prompt = "Choose profile"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.showsHiddenFiles = true
+        panel.directoryURL = AgentSettings.homeDirectory()
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        guard SessionLink.isClaudeProfile(folder) else {
+            model.error = "Choose a Claude Code configuration folder with settings.json or .claude.json."
+            return
+        }
+        model.error = nil
+        profile =
+            folder.standardizedFileURL
+                == AgentSettings.fileURL(for: .claude).deletingLastPathComponent().standardizedFileURL ? nil : folder
+    }
+
     @ViewBuilder private func hookProgress(_ missing: [String]) -> some View {
-        ForEach(SessionLink.events, id: \.self) { name in
+        let checks = [
+            ("SessionStart", "Chat"), ("UserPromptSubmit", "Prompt"), ("PreToolUse", "Tool started"),
+            ("PostToolUse", "Tool finished"), ("Stop", "Reply"),
+        ]
+        let events = model.showingSetup ? checks : SessionLink.events.map { ($0, $0) }
+        ForEach(events, id: \.0) { name, title in
             let received = !missing.contains(name)
-            Label(name, systemImage: received ? "checkmark.circle.fill" : "circle")
+            Label(title, systemImage: received ? "checkmark.circle.fill" : "circle")
                 .foregroundStyle(received ? Color.green : Color.secondary)
                 .fixedSize()
                 .accessibilityValue(received ? "Received" : "Waiting")
