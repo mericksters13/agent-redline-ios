@@ -338,9 +338,10 @@ The list refreshes every 30 seconds while visible. Choose **Review files** for p
 a button to show each file in Finder. **Refresh** checks for new files and clears your selection.
 Shared disk blocks, snapshots and other copies can affect how much space you recover.
 
-1. Choose a location or search for part of a file name or path.
-2. Check individual files or choose **Select matching** for all pages. Changing the filter keeps earlier selections.
-3. Choose **Remove selected**. Review every selected path, including matches from earlier searches.
+1. Check individual files or choose **Select All** to select every removable file across all pages.
+2. To narrow the list, choose a location or search by name or path. **Select All Results** adds only matches.
+   Changing the filter keeps earlier selections. **Deselect All** clears the whole selection.
+3. Choose **Delete**. Review every selected path, including matches from earlier searches.
 4. **Cancel** keeps every file. **Delete permanently** cannot be undone and can break a task in progress.
    Redline checks the files again, skips files that changed or are in use, and refreshes the totals.
    It leaves the session running. These choices do not change automatic cleanup.

@@ -253,8 +253,20 @@ struct SessionFilesTests {
         try create(folder.appending(path: "Images/SourcePackages/source"))
         try create(folder.appending(component: "elsewhere"))
         let review = SessionFileReview(try inventory(session))
+        review.page = 1
+        #expect(review.canSelectAll)
+        review.selectAll()
+        #expect(review.selected.count == 102)
+        #expect(!review.canSelectAll)
+        #expect(!review.selected.contains { $0.hasSuffix("/SourcePackages/source") })
+        let allBytes = review.selectedBytes
+        review.selectAll()
+        #expect(review.selectedBytes == allBytes)
+        review.clear()
+        #expect(review.selected.isEmpty && review.selectedBytes == 0)
+        #expect(review.canSelectAll)
         review.search = "images/"
-        review.selectMatching()
+        review.selectAll()
         #expect(review.rows.count == 100)
         #expect(review.selected.count == 101)
         review.page = 1
@@ -263,9 +275,11 @@ struct SessionFilesTests {
         #expect(review.page == 0)
         #expect(review.selected.count == 101)
         let bytes = review.selectedBytes
-        review.selectMatching()
+        review.selectAll()
         #expect(review.selected.count == 102)
         #expect(review.selectedBytes > bytes)
+        #expect(review.selectedBytes == allBytes)
+        #expect(!review.canSelectAll)
         try create(folder.appending(path: "Images/late"))
         review.replace(with: try inventory(session))
         #expect(review.selected.isEmpty)

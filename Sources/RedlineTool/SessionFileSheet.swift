@@ -53,7 +53,11 @@ final class SessionFileReview {
         }
     }
 
-    func selectMatching() {
+    var canSelectAll: Bool {
+        !session.disconnected && matching.contains { $0.protection == nil && !selected.contains($0.path) }
+    }
+
+    func selectAll() {
         guard !session.disconnected else { return }
         var paths = selected
         var size = selectedBytes
@@ -74,6 +78,7 @@ struct SessionFileSheet: View {
     let model: RunModel
     @Environment(\.dismiss) private var dismiss
     @State private var review: SessionFileReview
+    @FocusState private var searching: Bool
     @State private var fetching = true
     @State private var removing = false
     @State private var pending: [SessionFile]?
@@ -144,7 +149,7 @@ struct SessionFileSheet: View {
             Divider()
             if review.session.active {
                 Label(
-                    "This session is open. Removing files can break the ongoing task.",
+                    "This session is open. Deleting files can break the ongoing task.",
                     systemImage: "exclamationmark.triangle.fill"
                 )
                 .foregroundStyle(.orange).fontWeight(.medium)
@@ -179,11 +184,9 @@ struct SessionFileSheet: View {
                 }.padding(.horizontal, 12)
             }.runSurface()
             HStack {
-                Button(role: .destructive) {
+                Button("Delete permanently", role: .destructive) {
                     pending = nil
                     remove(files)
-                } label: {
-                    Text("Delete permanently").foregroundStyle(.red)
                 }.runButton()
                 Spacer()
                 Button("Cancel", role: .cancel) { pending = nil }
@@ -195,6 +198,16 @@ struct SessionFileSheet: View {
     private var controls: some View {
         @Bindable var review = review
         return HStack(spacing: 12) {
+            let filtered = review.kind != nil || !review.search.isEmpty
+            Button(filtered ? "Select All Results" : "Select All", systemImage: "checkmark.square") {
+                review.selectAll()
+            }
+            .keyboardShortcut(searching ? nil : KeyboardShortcut("a", modifiers: .command))
+            .disabled(!review.canSelectAll)
+            .help("Select all removable files on every page of the current results")
+            Button("Deselect All") { review.clear() }
+                .disabled(review.selected.isEmpty)
+                .help("Clear the entire selection, including files hidden by filters")
             Picker("Location", selection: $review.kind) {
                 Text("All locations").tag(nil as SessionLocation.Kind?)
                 ForEach(SessionLocation.Kind.allCases, id: \.self) { kind in
@@ -205,9 +218,7 @@ struct SessionFileSheet: View {
             }.labelsHidden().frame(width: 205)
             TextField("Search file names and paths", text: $review.search)
                 .textFieldStyle(.roundedBorder)
-            Button("Select matching") { review.selectMatching() }
-                .disabled(review.matching.isEmpty || review.session.disconnected)
-            Button("Clear") { review.clear() }.disabled(review.selected.isEmpty)
+                .focused($searching)
         }.disabled(fetching || removing)
     }
 
@@ -245,7 +256,7 @@ struct SessionFileSheet: View {
         HStack {
             if removing {
                 ProgressView().controlSize(.small)
-                Text("Checking and removing files…")
+                Text("Checking and deleting files…")
             } else {
                 Text(
                     "\(SessionFiles.count(review.selected.count)) selected · \(SessionFiles.size(review.selectedBytes))"
@@ -254,7 +265,7 @@ struct SessionFileSheet: View {
             }
             Spacer()
             Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
-            Button("Remove selected…", role: .destructive) {
+            Button("Delete", role: .destructive) {
                 pending = review.session.files.filter { review.selected.contains($0.path) }
             }.runButton()
                 .disabled(review.selected.isEmpty || fetching)
@@ -284,10 +295,10 @@ struct SessionFileSheet: View {
             do {
                 let count = try await Self.delete(model.store, id: review.session.id, files: selected)
                 let skipped = selected.count - count
-                feedback = "Removed \(SessionFiles.count(count))."
+                feedback = "Deleted \(SessionFiles.count(count))."
                 if skipped > 0 {
                     feedback =
-                        "Removed \(SessionFiles.count(count)). Skipped \(skipped) that changed, disappeared or were in use."
+                        "Deleted \(SessionFiles.count(count)). Skipped \(skipped) that changed, disappeared or were in use."
                 }
             } catch {
                 feedback = error.localizedDescription

@@ -95,15 +95,41 @@ private final class TestReviewWindow: NSWindow {
     sheet.makeKeyAndOrderFront(nil)
     defer { sheet.close() }
     try await Task.sleep(for: .seconds(1))
+    try await click(sheet, 80, 92)
+    try await capture(sheet, "SelectAll")
+    try await click(sheet, 760, 538)
+    try await capture(sheet, "ConfirmAll")
+    try await click(sheet, 760, 540)
+    #expect(try store.filesBySession(home: temp.url, only: active.id).first?.fileCount == 12)
+    try await click(sheet, 195, 92)
+    try await capture(sheet, "DeselectAll")
+    let selectAll = try #require(
+        NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: .command,
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: sheet.windowNumber,
+            context: nil,
+            characters: "a",
+            charactersIgnoringModifiers: "a",
+            isARepeat: false,
+            keyCode: 0
+        )
+    )
+    let handledShortcut = sheet.performKeyEquivalent(with: selectAll)
+    #expect(handledShortcut)
+    try await capture(sheet, "Shortcut")
+    try await click(sheet, 195, 92)
     try await click(sheet, 44, 146)
     try await capture(sheet, "Review")
-    try await click(sheet, 720, 538)
+    try await click(sheet, 760, 538)
     try await capture(sheet, "Confirm")
     let selected = store.sessionFolder(active).appending(path: "Screens/Light/Recipe-12.png")
     #expect(fm.fileExists(atPath: selected.path))
     try await click(sheet, 760, 540)
     #expect(try store.filesBySession(home: temp.url, only: active.id).first?.fileCount == 12)
-    try await click(sheet, 720, 538)
+    try await click(sheet, 760, 538)
     try await click(sheet, 90, 540)
     try await capture(sheet, "After")
     #expect(!fm.fileExists(atPath: selected.path))

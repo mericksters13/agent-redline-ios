@@ -106,18 +106,21 @@ private struct RunButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         let foreground = scheme == .dark ? Color.white : Color.black
         let background = scheme == .dark ? Color.black : Color.white
+        let destructive = configuration.role == .destructive
+        let label = destructive ? Color.red : foreground.opacity(0.84)
+        let border = destructive ? Color.red : Color.primary.opacity(0.15)
         let hover = hovering && enabled
         let pressed = configuration.isPressed && enabled
         return configuration.label
             .font(.body.weight(.medium))
-            .foregroundStyle(primary ? background : foreground.opacity(0.84))
+            .foregroundStyle(primary ? background : label)
             .padding(.horizontal, 12).frame(minHeight: 32)
             .background(
                 foreground.opacity(primary ? (hover ? 1 : 0.93) : (hover ? 0.06 : 0)),
                 in: .rect(cornerRadius: 7)
             )
             .animation(motion.feedback, value: hover)
-            .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(.primary.opacity(primary ? 0 : 0.15)) }
+            .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(primary ? Color.clear : border) }
             .opacity(enabled ? (pressed ? 0.72 : 1) : 0.43)
             .scaleEffect(pressed && !motion.reduced ? 0.97 : 1)
             .animation(pressed ? motion.feedback : motion.change, value: pressed)
