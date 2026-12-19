@@ -20,6 +20,10 @@ struct FileStamp: Codable, Equatable {
         guard lstat(url.path(percentEncoded: false), &info) == 0 else {
             throw RunProblem("Cannot verify \(url.lastPathComponent).")
         }
+        try self.init(info)
+    }
+
+    init(_ info: stat) throws {
         isDirectory = info.st_mode & S_IFMT == S_IFDIR
         guard isDirectory || (info.st_mode & S_IFMT == S_IFREG && info.st_nlink == 1)
         else { throw RunProblem("Links and special files cannot be tracked.") }
@@ -29,11 +33,17 @@ struct FileStamp: Codable, Equatable {
         fraction = info.st_ctimespec.tv_nsec
     }
 
+    /// macOS exposes these two temporary folders through system links.
+    static func physicalPath(_ path: String) -> String {
+        if path.hasPrefix("/var/") || path.hasPrefix("/tmp/") { return "/private" + path }
+        return path
+    }
+
     /// Recheck identity relative to an open folder and never recursively remove a replacement.
     func removeIfUnchanged(_ url: URL) -> Bool {
         guard !isDirectory else { return false }
-        let path = url.deletingLastPathComponent().path(percentEncoded: false)
-        let directory = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        let path = Self.physicalPath(url.deletingLastPathComponent().path)
+        let directory = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
         guard directory >= 0 else { return false }
         defer { close(directory) }
         let name = url.lastPathComponent

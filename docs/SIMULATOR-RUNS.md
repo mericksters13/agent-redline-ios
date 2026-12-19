@@ -64,7 +64,7 @@ You can keep using your usual app or terminal. Report delivery has separate sett
    **Request failed** shows the last error category Claude Code sent. A successful turn clears that warning.
 3. To manage temporary files, turn on **Clean up temporary files from commands**.
    The switch saves immediately in setup and **Connections**. Under **Cleanup**, choose **Save settings**.
-4. Check **Recent sessions** in **Connections** or **Cleanup**.
+4. Check **Recent sessions** in **Connections**. Use [Files by session](#review-files-by-session) in **Cleanup** for disk use.
    Redline shows the session status, edits the agent reported, and counts of tracked and removed files.
    **Disconnect** removes that connection's hooks and leaves unfinished work in place.
 
@@ -134,15 +134,15 @@ The hooks also report prompts, turn completion, interrupted work and subagent st
 Redline stores session, simulator and tool identifiers, the project folder name, reported edit paths and file metadata locally.
 For Claude Code, it keeps a failure category without the error text. Codex trust comes from its local `hooks/list` check.
 It does not store prompts, command text, tool output or file contents in the session log.
-The dashboard shows up to ten sessions and 50 paths per session. Shell commands can write files without reporting an edit.
-Redline never uses an edit path as permission to delete the file.
+**Connections** shows up to ten recent sessions and 50 edit paths per session. Shell commands can write files without reporting an edit.
+Redline never uses an edit path alone as permission to delete the file.
 
 With temporary cleanup enabled, Redline sets `TMPDIR` to a new private folder for each supported command.
 It keeps the working directory unchanged. This applies to simple foreground invocations of
 `mktemp`, `python3`, `node`, `swift`, `swiftc`, `xcodebuild` and `xcrun` through the agent's Bash tool.
 Compound commands, shell expansion, quoted arguments, explicit `TMPDIR` assignments and background requests are skipped.
-A tool can ignore `TMPDIR`. Explicit output paths, nested folders and files created after the tool returns stay in place.
-Redline limits this feature to 128 calls and 256 tracked files per session. It does not scan the disk for additional files.
+A tool can ignore `TMPDIR`. Automatic cleanup skips explicit output paths, nested folders and files created after the tool returns.
+Redline limits this feature to 128 calls and 256 tracked files per session. These limits apply to automatic cleanup.
 
 After a matched tool call, Redline records regular files directly inside its private folder.
 It waits for the session end and release of all linked simulator reservations before checking them again.
@@ -330,6 +330,32 @@ The menu includes delivered reports older than 7 or 30 days and all delivered re
 those beyond the 30 most recent rows. Age starts when Redline received the report.
 Confirm the count to move those local report folders, screenshots and notes to macOS Trash.
 Pending deliveries, new arrivals, chats and simulator backups stay in place. Emptying Trash frees the disk space.
+
+## Review files by session
+
+Open **Cleanup > Files by session** to compare all open sessions and recent sessions by space on disk.
+The list refreshes every 30 seconds while visible. Choose **Review files** for paths, individual sizes and
+a button to show each file in Finder. **Refresh** checks for new files and clears your selection.
+Shared disk blocks, snapshots and other copies can affect how much space you recover.
+
+1. Choose a location or search for part of a file name or path.
+2. Check individual files or choose **Select matching** for all pages. Changing the filter keeps earlier selections.
+3. Choose **Remove selected**. Review every selected path, including matches from earlier searches.
+4. **Cancel** keeps every file. **Delete permanently** cannot be undone and can break a task in progress.
+   Redline checks the files again, skips files that changed or are in use, and refreshes the totals.
+   It leaves the session running. These choices do not change automatic cleanup.
+
+Redline scans nested files in private temporary folders, linked run folders and Codex export folders
+with the matching chat identifier. While a managed simulator is reserved, Redline also checks the
+app's Documents, temporary files and caches. For a chat that booted a simulator without specifying
+an app, it checks non-system app data created since that boot. It never scans personal simulators.
+
+A matching pair of tool events can identify a new file or output folder that did not exist before the call.
+Redline recognizes direct writes, patches and simple shell destinations such as a new directory or redirected output.
+It records up to 256 destinations per session. Files inside known folders have no such limit.
+The list can miss hidden files, links, unsupported commands, unreported paths and files outside known folders.
+A folder identifies a session but cannot prove which process wrote each file.
+Redline protects saved reports, package checkouts and active or pinned builds.
 
 ## Optional cleanup
 

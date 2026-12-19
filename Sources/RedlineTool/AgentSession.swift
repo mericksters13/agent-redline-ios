@@ -28,6 +28,9 @@ struct AgentSession: Codable, Equatable, Identifiable {
     var pending = Set<String>()
     var files: [String] = []
     var scratch: [String: FileStamp] = [:]
+    // Keep only paths that did not exist before the matching tool call.
+    var pendingOutputs: [String: [String]]?
+    var createdOutputs: [String: FileStamp]?
     var temporary: [String: SessionTemporary]?
     var waitingForRelease: Bool?
     var waitingForCleanup: Bool?
@@ -149,10 +152,12 @@ extension RunStore {
         return try HubPaths.decoder.decode([AgentSession].self, from: data)
     }
 
-    func sessions() throws -> SessionLog {
+    func sessions(includeHistory: Bool = false) throws -> SessionLog {
         var log = try activeSessions()
         let current = Set(log.sessions.map(\.id))
-        if current.count < 10 {
+        if includeHistory {
+            log.sessions += try storedSessions(recentFile).filter { !current.contains($0.id) }
+        } else if current.count < 10 {
             log.sessions += try storedSessions(recentFile).filter { !current.contains($0.id) }.prefix(
                 10 - current.count
             )
@@ -163,7 +168,7 @@ extension RunStore {
     /// Move completed rows out of the file rewritten on each tool event.
     ///
     /// Save the queue and display history before dropping active copies. If interrupted between writes, the active copy wins.
-    /// The history can never authorize a cleanup.
+    /// Automatic cleanup never takes its inputs from display history.
     private func archiveFinished(_ log: inout SessionLog) throws {
         let finished = log.sessions.filter(\.canArchive)
         guard !finished.isEmpty else { return }
@@ -178,6 +183,24 @@ extension RunStore {
         let older = try storedSessions(recentFile).filter { !ids.contains($0.id) }
         try JSONEncoder().encode(Array((finished + older).prefix(10))).write(to: recentFile, options: .atomic)
         log.sessions.removeAll(where: \.canArchive)
+    }
+
+    /// Keep the display and automatic queue in sync after a manual removal under the same lock.
+    func updateArchivedSession(_ session: AgentSession, replacing original: AgentSession) throws {
+        var queue = try storedSessions(cleanupQueueFile)
+        if let index = queue.firstIndex(of: original) {
+            if session.waitingForCleanup == true {
+                queue[index] = session
+            } else {
+                queue.remove(at: index)
+            }
+            try JSONEncoder().encode(queue).write(to: cleanupQueueFile, options: .atomic)
+        }
+        var recent = try storedSessions(recentFile)
+        if let index = recent.firstIndex(where: { $0.id == session.id }) {
+            recent[index] = session
+            try JSONEncoder().encode(recent).write(to: recentFile, options: .atomic)
+        }
     }
 
     /// The same lock serializes agent events, changes to cleanup settings and simulator runs.
@@ -255,6 +278,7 @@ extension RunStore {
                         session.interrupted = true
                     } else {
                         session.pending.insert(id)
+                        session.beginOutputs(for: event, call: id)
                         if runs.limits.routeTemporary == true,
                             let command = event.temporaryCommand,
                             (session.temporary?.count ?? 0) < 128,
@@ -267,6 +291,7 @@ extension RunStore {
                     }
                 } else {
                     guard session.pending.remove(id) != nil else { return }
+                    session.finishOutputs(for: event, call: id)
                     if var call = session.temporary?[id] {
                         call.capture(limit: 256 - session.temporaryCount)
                         session.temporary?[id] = call
@@ -274,6 +299,7 @@ extension RunStore {
                     // Codex turns a Bash apply_patch call into a child tool and closes only the child.
                     if event.toolName == "apply_patch", let parent = event.parentToolUseID {
                         session.pending.remove(parent)
+                        session.pendingOutputs?[parent] = nil
                     }
                     for file in event.edits
                     where event.hookEventName == "PostToolUse" && session.files.count < 50
@@ -424,7 +450,8 @@ extension RunStore {
                 // Empty private directories have no files to retain.
                 guard job.files.isEmpty || (commands && permitted()) else { continue }
                 session.removed += job.clean(while: permitted)
-                session.temporary?[id] = job.files.isEmpty ? nil : job
+                // A nested output can keep this folder nonempty after all registered files are gone.
+                session.temporary?[id] = job.files.isEmpty && !job.original ? nil : job
             }
         }
         if scratch {

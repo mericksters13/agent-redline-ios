@@ -24,7 +24,7 @@ struct SessionTemporary: Codable, Equatable {
         return try Self(id: id, directory: FileStamp(path))
     }
 
-    private var original: Bool {
+    var original: Bool {
         guard let now = try? FileStamp(folder) else { return false }
         return now.isDirectory && now.device == directory.device && now.inode == directory.inode
     }
