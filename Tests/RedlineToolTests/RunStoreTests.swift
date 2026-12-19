@@ -60,6 +60,63 @@ struct RunStoreTests {
         #expect(throws: RunProblem.self) { try store.cancel(first.id) }
     }
 
+    @Test func queueRetriesAndCleanupKeepTheStatusTime() throws {
+        let queuedAt = Date(timeIntervalSince1970: 1_700_000_000)
+        let request = job("waiting")
+        let queued = try store.change { try $0.claim(request, pressure: "Busy", now: queuedAt) }
+        #expect(queued.statusDate == queuedAt)
+        let retried = try store.change { try $0.claim(request, pressure: "Disk full") }
+        #expect(retried.statusDate == queuedAt)
+
+        let cancelled = try store.cancel(queued.id)
+        let cancelledAt = try #require(cancelled.statusDate)
+        #expect(cancelledAt > queuedAt)
+        #expect(try store.read().runs.first?.statusDate == cancelledAt)
+
+        let run = try running("new")
+        let released = try store.release(run.id, phase: .running) { _, _ in }
+        let finishedAt = try #require(released.statusDate)
+        #expect(released.phase == .finished)
+        #expect(finishedAt >= cancelledAt)
+        try store.removeBuild(run.id, trigger: .manual)
+        let reopened = try #require(store.read().runs.last)
+        #expect(reopened.removedBuild)
+        #expect(reopened.statusDate == finishedAt)
+    }
+
+    @Test func statusTimeFollowsChangesAndSurvivesReload() throws {
+        let previous = Date(timeIntervalSince1970: 1_700_000_000)
+        var run = SimulatorRun(request: job("one"), phaseStartedAt: previous.timeIntervalSince1970)
+        for phase in [
+            SimulatorRun.Phase.building, .running, .resetting, .isolated, .queued, .cancelled, .finished, .failed,
+        ] {
+            run.phaseStartedAt = previous.timeIntervalSince1970
+            run.phase = phase
+            let changed = try #require(run.statusDate)
+            #expect(changed > previous)
+            run.phase = phase
+            run.keepBuild.toggle()
+            let data = try HubPaths.encoder.encode(run)
+            let decoded = try HubPaths.decoder.decode(SimulatorRun.self, from: data)
+            #expect(decoded.statusDate == changed)
+        }
+    }
+
+    @Test func olderRunsOnlyShowTimesTheLedgerRecorded() throws {
+        let stamp = Date(timeIntervalSince1970: 1_700_000_000)
+        for phase in [SimulatorRun.Phase.finished, .failed] {
+            let old = SimulatorRun(request: job("old"), phase: phase, released: stamp)
+            let data = try HubPaths.encoder.encode(old)
+            #expect(!String(decoding: data, as: UTF8.self).contains("phaseStartedAt"))
+            let run = try HubPaths.decoder.decode(SimulatorRun.self, from: data)
+            #expect(run.statusDate == stamp)
+        }
+        let live = SimulatorRun(request: job("boot"), phase: .running, bootedAt: stamp.timeIntervalSince1970)
+        #expect(live.statusDate == stamp)
+        let unknown = SimulatorRun(request: job("old"), phase: .cancelled)
+        #expect(unknown.statusDate == nil)
+    }
+
     @Test func queuedRunCanBeCancelledWithoutRestarting() throws {
         let waiting = try store.change { try $0.claim(job("one"), pressure: nil) }
         #expect(waiting.phase == .queued)

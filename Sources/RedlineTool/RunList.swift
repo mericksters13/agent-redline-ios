@@ -66,6 +66,12 @@ struct RunList: View {
         }
     }
 
+    private func helpText(for run: SimulatorRun) -> String {
+        let detail = run.reason ?? run.request.task
+        guard let date = run.statusDate else { return detail }
+        return "\(detail)\n\(run.phase.rawValue.capitalized) · \(date.formatted(date: .abbreviated, time: .standard))"
+    }
+
     @ViewBuilder
     private func section(_ title: String, _ runs: [SimulatorRun], _ selected: UUID?) -> some View {
         if !runs.isEmpty {
@@ -92,16 +98,24 @@ struct RunList: View {
                                     .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                             }
                             Spacer(minLength: 0)
-                            Text(run.phase.rawValue.capitalized).font(.subheadline.weight(.medium))
-                                .foregroundStyle(color).fixedSize()
-                                .statusHighlight(highlighted.contains(run.id))
+                            VStack(alignment: .trailing, spacing: 4) {
+                                Text(run.phase.rawValue.capitalized).font(.subheadline.weight(.medium))
+                                    .foregroundStyle(color)
+                                    .statusHighlight(highlighted.contains(run.id))
+                                if let date = run.statusDate {
+                                    Text(.currentDate, format: RunAge(since: date))
+                                        .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                                        .accessibilityLabel(date.formatted(date: .abbreviated, time: .standard))
+                                }
+                            }
+                            .fixedSize()
                         }
                         .padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 65)
                         .background(.primary.opacity(active ? 0.06 : 0), in: .rect(cornerRadius: 8))
                         .contentShape(.rect)
                     }
                     .buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
-                    .help(run.reason ?? run.request.task)
+                    .help(helpText(for: run))
                 }
             }
         }
