@@ -64,7 +64,24 @@ struct SimulatorRun: Codable, Equatable, Identifiable {
 
     var id = UUID()
     var request: RunRequest
-    var phase = Phase.queued
+    var phase = Phase.queued {
+        didSet {
+            guard phase != oldValue else { return }
+            phaseStartedAt = Date.now.timeIntervalSince1970
+        }
+    }
+    var phaseStartedAt: TimeInterval?
+
+    /// Older runs can still have a release or boot time.
+    var statusDate: Date? {
+        if let phaseStartedAt { return Date(timeIntervalSince1970: phaseStartedAt) }
+        switch phase {
+        case .finished, .failed: return released
+        case .running: return bootedAt.map(Date.init(timeIntervalSince1970:))
+        default: return nil
+        }
+    }
+
     // Keep the original primary fields so single-device ledgers remain readable.
     var device: UUID?
     var companionDevice: UUID?
@@ -172,7 +189,7 @@ struct RunLedger: Codable, Equatable {
         } else {
             guard !runs.contains(where: { $0.request.session == request.session && $0.sessionEnded })
             else { throw RunProblem("That session has ended.") }
-            runs.append(SimulatorRun(request: request))
+            runs.append(SimulatorRun(request: request, phaseStartedAt: now.timeIntervalSince1970))
         }
         guard let i = runs.firstIndex(where: { $0.request.key == request.key }) else {
             throw RunProblem("Missing run.")
