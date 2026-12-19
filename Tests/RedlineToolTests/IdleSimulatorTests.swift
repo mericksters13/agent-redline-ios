@@ -106,6 +106,24 @@ struct IdleSimulatorTests {
         #expect(try sweep(1805) == 1)
     }
 
+    @Test(arguments: [false, true])
+    func aToolIDCannotReplaceAPromptWithoutATurnID(endSession: Bool) throws {
+        try boot(prompted: false)
+        try event("UserPromptSubmit", at: 1)
+        try event("PreToolUse", at: 2, call: "list", turn: "tool-turn")
+        try event("PostToolUse", at: 3, call: "list", turn: "tool-turn")
+        try event("Stop", at: 4, turn: "tool-turn")
+        #expect(try sweep(2000) == 0)
+        try event("Stop", at: 2010)
+        if endSession {
+            try event("SessionEnd", at: 2011)
+            #expect(try sweep(2012) == 1)
+        } else {
+            #expect(try sweep(3809) == 0)
+            #expect(try sweep(3810) == 1)
+        }
+    }
+
     @Test func conflictingToolTurnsKeepTheReservation() throws {
         try boot(prompted: false)
         try event("PreToolUse", at: 1, call: "one", turn: "first")

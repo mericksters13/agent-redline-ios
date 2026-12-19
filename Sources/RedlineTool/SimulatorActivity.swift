@@ -57,9 +57,9 @@ struct SimulatorActivity: Codable, Equatable {
             }
         case "PreToolUse", "PostToolUse":
             // Delegated Codex turns can start with a tool instead of UserPromptSubmit.
-            // Only a matching top-level Stop can complete this turn.
+            // An empty turn belongs to a prompt without an ID. Keep it for its ID-less Stop.
             if agent == .codex, event.hookEventName == "PreToolUse", event.agentID == nil,
-                !interrupted, let id = event.turnID
+                !interrupted, turn != "", let id = event.turnID
             {
                 guard !id.isEmpty, id.utf8.count <= 256, turn == nil || turn == id else {
                     uncertain = true
