@@ -113,6 +113,8 @@ A queued simulator gets a full interval from boot. The agent never has to send a
 An open turn, pending tool, unfinished subagent or reported background task holds the reservation.
 Claude Code reports its background tasks when a turn or subagent stops. If that information is missing,
 Redline keeps the device. Codex tracks supported commands through their completion events.
+For delegated Codex requests without a typed prompt, Redline matches the first tool call from the
+main agent to the end of the same turn. A tool result alone cannot start the idle countdown.
 An unobserved detached process or a tool that bypasses hooks can escape tracking.
 Use **Finish run** after checking any work Redline could not verify.
 

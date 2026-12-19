@@ -56,6 +56,18 @@ struct SimulatorActivity: Codable, Equatable {
                 finishedTurn = false
             }
         case "PreToolUse", "PostToolUse":
+            // Delegated Codex turns can start with a tool instead of UserPromptSubmit.
+            // Only a matching top-level Stop can complete this turn.
+            if agent == .codex, event.hookEventName == "PreToolUse", event.agentID == nil,
+                !interrupted, let id = event.turnID
+            {
+                guard !id.isEmpty, id.utf8.count <= 256, turn == nil || turn == id else {
+                    uncertain = true
+                    return
+                }
+                turn = id
+                finishedTurn = false
+            }
             if event.toolInput?.background == true
                 || (event.toolName == "Bash" || event.toolName == "Agent") && event.response?.launched == true
             {

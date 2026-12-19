@@ -33,10 +33,10 @@ struct IdleSimulatorTests {
         try store.receive(body, agent: agent, connection: link.id, now: start.addingTimeInterval(seconds))
     }
 
-    private func boot(_ agent: Agent = .codex, devices: Int = 1) throws {
+    private func boot(_ agent: Agent = .codex, devices: Int = 1, prompted: Bool = true) throws {
         try store.changeSessions { log, _ in log.links[agent.rawValue] = link }
         try event("SessionStart", at: 0, agent: agent)
-        try event("UserPromptSubmit", at: 0, agent: agent)
+        if prompted { try event("UserPromptSubmit", at: 0, agent: agent) }
         try store.changeSessions { log, ledger in
             let owner = try #require(log.sessions.first)
             for _ in 0..<devices {
@@ -61,7 +61,7 @@ struct IdleSimulatorTests {
                 ledger.runs[i].bootedAt = start.timeIntervalSince1970
             }
         }
-        try event("Stop", at: 0, agent: agent, tasks: 0)
+        if prompted { try event("Stop", at: 0, agent: agent, tasks: 0) }
     }
 
     private func sweep(_ seconds: TimeInterval, connected: Bool = true) throws -> Int {
@@ -72,6 +72,96 @@ struct IdleSimulatorTests {
             reset: { _, _ in count += 1 }
         )
         return count
+    }
+
+    @Test func delegatedCodexToolNeedsItsOwnStopAndThirtyIdleMinutes() throws {
+        try boot(prompted: false)
+        try event("PreToolUse", at: 1, call: "list", turn: "delegated")
+        try event("PostToolUse", at: 2, call: "list", turn: "delegated")
+        try event("Stop", at: 3, turn: "other")
+        #expect(try sweep(2000) == 0)
+        try event("Stop", at: 2010, turn: "delegated")
+        #expect(try sweep(3809) == 0)
+        #expect(try sweep(3810) == 1)
+        let owner = try #require(store.activeSessions().sessions.first)
+        #expect(!owner.ended && !owner.interrupted)
+        #expect(try store.read().runs.first?.sessionEnded == false)
+    }
+
+    @Test func anInterceptedBootCanCompleteWithoutAPostToolEvent() throws {
+        try boot(prompted: false)
+        let request = SessionEvent(
+            sessionID: "chat",
+            hookEventName: "PreToolUse",
+            toolName: SimulatorIntent.xcode + "boot_sim",
+            toolUseID: "boot",
+            turnID: "delegated"
+        )
+        // Redline runs the boot itself. Codex never executes the original tool.
+        try store.changeSessions { log, _ in
+            log.sessions[0].observe(request, agent: .codex, now: start.addingTimeInterval(1))
+        }
+        try event("Stop", at: 5, turn: "delegated")
+        #expect(try sweep(1804) == 0)
+        #expect(try sweep(1805) == 1)
+    }
+
+    @Test func conflictingToolTurnsKeepTheReservation() throws {
+        try boot(prompted: false)
+        try event("PreToolUse", at: 1, call: "one", turn: "first")
+        try event("PreToolUse", at: 2, call: "two", turn: "second")
+        try event("PostToolUse", at: 3, call: "two", turn: "second")
+        try event("PostToolUse", at: 4, call: "one", turn: "first")
+        try event("Stop", at: 5, turn: "first")
+        #expect(try sweep(2000) == 0)
+        #expect(try store.activeSessions().sessions.first?.activity?.uncertain == true)
+    }
+
+    @Test func claudeToolsStillNeedAPrompt() throws {
+        try boot(.claude, prompted: false)
+        try event("PreToolUse", at: 1, agent: .claude, call: "list", turn: "unprompted")
+        try event("PostToolUse", at: 2, agent: .claude, call: "list", turn: "unprompted")
+        try event("Stop", at: 3, agent: .claude, tasks: 0, turn: "unprompted")
+        #expect(try sweep(2000) == 0)
+    }
+
+    @Test func aDelegatedTurnCannotReuseThePreviousStop() throws {
+        try boot()
+        try event("PreToolUse", at: 10, call: "list", turn: "next")
+        try event("PostToolUse", at: 11, call: "list", turn: "next")
+        try event("Stop", at: 12)
+        #expect(try sweep(2000) == 0)
+        try event("PreToolUse", at: 2001, call: "slow", turn: "next")
+        try event("Stop", at: 2002, turn: "next")
+        #expect(try sweep(4000) == 0)
+        try event("PostToolUse", at: 4010, call: "slow", turn: "next")
+        #expect(try sweep(5809) == 0)
+        #expect(try sweep(5810) == 1)
+    }
+
+    @Test func aChildOrUnmatchedStopCannotCompleteADelegatedTurn() throws {
+        try boot(prompted: false)
+        try event("Stop", at: 1, turn: "orphan")
+        try event("PreToolUse", at: 2, call: "tool", child: "child", turn: "child-turn")
+        try event("PostToolUse", at: 3, call: "tool", child: "child", turn: "child-turn")
+        try event("Stop", at: 4, turn: "child-turn")
+        #expect(try sweep(2000) == 0)
+        try event("PreToolUse", at: 2010, call: "parent", turn: "parent-turn")
+        try event("PostToolUse", at: 2011, call: "parent", turn: "parent-turn")
+        try event("Stop", at: 2012, child: "child", turn: "parent-turn")
+        #expect(try sweep(4000) == 0)
+        try event("Interrupt", at: 4010, turn: "parent-turn")
+        try event("Stop", at: 4011, turn: "parent-turn")
+        #expect(try sweep(6000) == 0)
+    }
+
+    @Test(arguments: ["", String(repeating: "x", count: 257)])
+    func invalidDelegatedTurnIDsCannotAuthorizeCleanup(_ id: String) throws {
+        try boot(prompted: false)
+        try event("PreToolUse", at: 1, call: "list", turn: id)
+        try event("PostToolUse", at: 2, call: "list", turn: id)
+        try event("Stop", at: 3, turn: id)
+        #expect(try sweep(2000) == 0)
     }
 
     @Test(arguments: Agent.allCases)
