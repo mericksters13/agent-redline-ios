@@ -101,9 +101,10 @@ final class RunMonitor {
             guard FileManager.default.fileExists(atPath: store.root.path) else { return }
             try? store.changeSessions { log, _ in
                 for agent in Agent.allCases {
-                    try? log.links[agent.rawValue]?.upgradeSimulatorMatcher(
+                    guard let link = log.links[agent.rawValue] else { continue }
+                    try? link.upgradeSimulatorMatcher(
                         agent,
-                        file: AgentSettings.fileURL(for: agent)
+                        file: link.settingsFile(for: agent)
                     )
                 }
             }

@@ -28,6 +28,10 @@ struct RunDashboard: View {
                 await model.refresh()
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            guard model.showingSetup || model.page == .connections else { return }
+            Task { await model.checkConnections() }
+        }
         .task(id: model.showingSetup) {
             if model.dashboardVisible && model.showingSetup { await model.refresh() }
         }

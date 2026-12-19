@@ -49,6 +49,11 @@ enum ConnectionHealth: Equatable {
         }
     }
 
+    /// Users can verify activity without closing a chat.
+    var permitsSetup: Bool {
+        self == .ready || self == .waiting(["SessionEnd"])
+    }
+
     var needsRepair: Bool {
         switch self {
         case .repair, .missingExecutable: true
@@ -59,12 +64,14 @@ enum ConnectionHealth: Equatable {
     func guidance(_ agent: Agent) -> String {
         switch self {
         case .disconnected:
-            return "Connect to check simulator starts and track session files."
+            return agent == .codex
+                ? "Connect, then review Redline’s hooks in Codex Settings > Hooks."
+                : "Connect the profile you use for Claude Code. Claude may ask you to trust the project folder."
         case .failed(let failure): return failure.advice
         case .checking:
             return "Checking which hooks Codex allows."
         case .unavailable:
-            return "Could not check Codex trust. Check /hooks in the Codex CLI, then check again here."
+            return "Open Codex and check Settings > Hooks, or use /hooks in the CLI. Then check again here."
         case .disabled:
             return "Enable hooks in \(agent.name) settings. Then start a new chat."
         case .unreadable:
@@ -74,19 +81,22 @@ enum ConnectionHealth: Equatable {
         case .repair(let names):
             return "Missing or changed hooks (\(names.joined(separator: ", "))). Repair the connection."
         case .inactive(let names):
-            return "Enable \(names.joined(separator: ", ")) in Codex /hooks. Then start a new chat."
+            return "Enable \(names.joined(separator: ", ")) in Codex Settings > Hooks or /hooks in the CLI."
         case .review(let names):
             let which =
                 names.count == SessionLink.installedEvents(.codex).count
                 ? "all Redline session hooks" : "Redline’s " + names.joined(separator: ", ")
-            return "Open /hooks in the Codex CLI. Review and trust \(which), then start a new chat."
-        case .waiting(let names):
-            let start =
-                agent == .codex ? "Start a new Codex chat." : "Start a new Claude Code chat in a trusted project."
-            if names.contains("SessionStart") { return "Hooks installed. " + start }
-            if names == ["SessionEnd"] { return "Tool checks are active. End a session to verify the cleanup hook." }
             return
-                "Waiting for \(names.joined(separator: ", ")). Run a shell command in a new chat, then close the session."
+                "In Codex Settings > Hooks or /hooks in the CLI, review \(which). Trust only commands you recognize."
+        case .waiting(let names):
+            if names == ["SessionEnd"] {
+                return "You can leave the chat open. Redline checks the session end when the chat closes."
+            }
+            let start =
+                agent == .codex
+                ? "Open a new Codex chat."
+                : "Start Claude Code with this profile. Claude may ask you to trust a new project folder."
+            return start + " Ask it to run pwd and wait for its reply."
         case .ready:
             return "Redline received prompts, replies, tool calls and session events."
         }
@@ -94,6 +104,9 @@ enum ConnectionHealth: Equatable {
 
     static func installation(_ link: SessionLink, agent: Agent, file: URL) -> ConnectionHealth? {
         guard FileManager.default.isExecutableFile(atPath: link.executable) else { return .missingExecutable }
+        guard (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) == nil,
+            (try? FileManager.default.destinationOfSymbolicLink(atPath: file.deletingLastPathComponent().path)) == nil
+        else { return .unreadable }
         guard FileManager.default.fileExists(atPath: file.path) else {
             return .repair(SessionLink.installedEvents(agent))
         }

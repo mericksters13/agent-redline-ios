@@ -16,7 +16,7 @@ extension RunLimits {
 
 extension RunStore {
     func needsWelcome(_ ledger: RunLedger) -> Bool {
-        guard ledger.setupDismissed != true, ledger.runs.isEmpty, ledger.devices.isEmpty,
+        guard ledger.setupDismissed != true, ledger.setupPending != true, ledger.runs.isEmpty, ledger.devices.isEmpty,
             ledger.limits == RunLimits()
         else { return false }
         let paths = HubPaths(root: root.deletingLastPathComponent())
@@ -78,8 +78,33 @@ extension RunStore {
         }
     }
 
-    @concurrent func dismissSetup() async throws {
-        try change { $0.setupDismissed = true }
+    @concurrent func pauseSetup() async throws {
+        try change {
+            $0.setupPending = true
+            $0.setupDismissed = nil
+        }
+    }
+
+    /// Check Codex trust outside the queue lock before recording completion.
+    @concurrent func completeSetup(
+        links: [String: SessionLink],
+        device: ManagedSimulator
+    ) async throws {
+        if let link = links[Agent.codex.rawValue], let issue = CodexHookCheck.check(link) {
+            throw RunProblem(issue.guidance(.codex))
+        }
+        try changeSessions { log, ledger in
+            guard !links.isEmpty, log.links == links, ledger.devices.contains(device) else {
+                throw RunProblem("Setup changed. Check your connections and simulator again.")
+            }
+            for (name, link) in links {
+                guard let agent = Agent(rawValue: name), link.installed(agent, in: link.settingsFile(for: agent)),
+                    ConnectionHealth.activity(link).permitsSetup
+                else { throw RunProblem("Check agent permissions before finishing setup.") }
+            }
+            ledger.setupPending = nil
+            ledger.setupDismissed = true
+        }
     }
 }
 #endif

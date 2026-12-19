@@ -387,7 +387,7 @@ extension RunStore {
     func finishSessionBoots(
         now: Date = .now,
         connected: (Agent, SessionLink) -> Bool = { agent, link in
-            link.installed(agent, in: AgentSettings.fileURL(for: agent))
+            link.installed(agent, in: link.settingsFile(for: agent))
                 && (agent != .codex || CodexHookCheck.check(link) == nil)
         },
         reset: (([ManagedSimulator], UUID) throws -> Void)? = nil
