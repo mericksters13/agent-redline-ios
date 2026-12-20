@@ -28,6 +28,8 @@ struct SetupIntent: Codable, Equatable, Sendable {
     var goal: Goal = .demo
     var project: String?
     var scheme: String?
+    var primary: SimulatorProfile?
+    var companion: SimulatorProfile?
 }
 
 extension RunRequest {

@@ -15,6 +15,9 @@ struct SetupLaunch: View {
     @State private var activity: String?
     @State private var waiting: SimulatorRun?
     @State private var cancelled = false
+    @State private var editingLimits = false
+    @State private var draft = RunLimitDraft(RunLimits())
+    @State private var originalLimits = RunLimits()
 
     private var limits: RunLimits { model.ledger.startingLimits(free: model.free) }
 
@@ -49,6 +52,8 @@ struct SetupLaunch: View {
                 Button("Cancel request") { cancelled = true }.runButton()
             } else if !loaded {
                 ProgressView("Checking Xcode…")
+            } else if editingLimits {
+                limitEditor
             } else if let primary {
                 settings(primary)
             } else {
@@ -71,21 +76,27 @@ struct SetupLaunch: View {
             get: { profile },
             set: {
                 primary = $0
-                companion = pair ? $0 : nil
+                model.setupIntent.primary = $0
+                restoreCompanion()
             }
         )
         VStack(spacing: 15) {
-            Picker("Simulator", selection: first) {
-                ForEach(compatible, id: \.self) { Text($0.label).tag($0) }
-            }
             if pair {
-                Picker("Second device", selection: $companion) {
-                    ForEach(companions, id: \.self) { Text($0.label).tag(Optional($0)) }
+                HStack(spacing: 16) {
+                    deviceList("First device", compatible, selected: profile) { first.wrappedValue = $0 }
+                    deviceList("Second device", companions, selected: companion) {
+                        companion = $0
+                        model.setupIntent.companion = $0
+                    }
                 }
                 if app?.supportsWatch == true && profile.type.hasPrefix("iPhone-")
                     && !companions.contains(where: \.isWatch)
                 {
                     Button("Download watchOS runtime") { download(watch: true) }.runButton()
+                }
+            } else {
+                Picker("Simulator", selection: first) {
+                    ForEach(compatible, id: \.self) { Text($0.label).tag($0) }
                 }
             }
             Divider()
@@ -98,7 +109,11 @@ struct SetupLaunch: View {
                     .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Edit limits") { settingsPage(.limits) }.runButton()
+                Button("Edit limits") {
+                    originalLimits = model.ledger.limits
+                    draft = RunLimitDraft(limits)
+                    editingLimits = true
+                }.runButton()
             }
         }.padding(.vertical, 18).runGroup()
         if limits.parallel < (pair ? 2 : 1) {
@@ -108,7 +123,7 @@ struct SetupLaunch: View {
                 "Free at least \(limits.minimumGB - $0) GB to keep \(limits.minimumGB) GB available."
             }
             RunDetail("Check free space", detail ?? "Redline cannot read free space. Check disk access.")
-            Button("Review cleanup") { settingsPage(.cleanup) }.runButton()
+            Button("Review cleanup") { showCleanup() }.runButton()
         } else {
             Text(
                 missing == 0
@@ -125,11 +140,56 @@ struct SetupLaunch: View {
         }
     }
 
-    private func settingsPage(_ page: RunModel.Page) {
+    private func deviceList(
+        _ title: String,
+        _ profiles: [SimulatorProfile],
+        selected: SimulatorProfile?,
+        choose: @escaping (SimulatorProfile) -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.headline)
+            ScrollViewReader { proxy in
+                List(
+                    profiles,
+                    id: \.self,
+                    selection: Binding(get: { selected }, set: { if let value = $0 { choose(value) } })
+                ) { profile in
+                    Text(profile.label).lineLimit(1).help(profile.label)
+                }
+                .listStyle(.bordered).frame(height: 116)
+                .accessibilityLabel(title)
+                .onChange(of: selected, initial: true) { _, value in
+                    if let value { proxy.scrollTo(value) }
+                }
+            }
+        }.frame(maxWidth: .infinity)
+    }
+
+    private var limitEditor: some View {
+        let proposed = draft.applying(to: originalLimits)
+        let changed = model.ledger.limits != originalLimits
+        return VStack(alignment: .leading, spacing: 16) {
+            Text("Limits for new runs").font(.headline)
+            RunLimitFields(draft: $draft)
+            if changed {
+                Text("The limits changed. Cancel and review the new values.").foregroundStyle(.orange)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { editingLimits = false }.runButton()
+                Button("Save limits") {
+                    guard let proposed, model.ledger.limits == originalLimits else { return }
+                    model.update(proposed) { editingLimits = false }
+                }.runButton(primary: true).disabled(changed || proposed == nil)
+            }
+        }.disabled(model.busy)
+    }
+
+    private func showCleanup() {
         do {
             try model.store.saveIntent(model.setupIntent)
             model.ledger = try model.store.read()
-            model.page = page
+            model.page = .cleanup
             model.showingSetup = false
         } catch { model.error = error.localizedDescription }
     }
@@ -143,9 +203,16 @@ struct SetupLaunch: View {
             await model.catalog()
         }
         guard !Task.isCancelled else { return }
-        primary = SimulatorProfile.preferred(in: compatible, managed: model.ledger.devices)
-        companion = pair ? primary : nil
+        primary =
+            compatible.first { $0 == model.setupIntent.primary }
+            ?? SimulatorProfile.preferred(in: compatible, managed: model.ledger.devices)
+        restoreCompanion()
         loaded = true
+    }
+
+    private func restoreCompanion() {
+        guard pair else { return }
+        companion = companions.first { $0 == model.setupIntent.companion } ?? primary
     }
 
     private func download(watch: Bool) {

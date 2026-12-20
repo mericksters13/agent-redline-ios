@@ -12,6 +12,7 @@ The agent still runs its own tools. A project can still download its package dep
 
 A fresh install opens **Quick setup**. You can run the bundled demo or your own app without connecting an agent.
 **Finish later** opens the dashboard. Choose **Resume setup** in the sidebar to return.
+Redline restores the simulators you chose if they are still available and compatible.
 You can also reopen Quick setup from **Agent workflow > Guided setup**.
 
 ### First run
@@ -22,8 +23,9 @@ Choose your starting point.
 - **Run my app** lets you drop in an Xcode project, workspace or folder. You can also use **Choose project**. If several apps match, choose the app. Check the project and scheme. For an unrecognized layout, choose the project directly or use the [command guide](#connect-an-agent).
 
 1. Review the suggested simulator and limits. If the runtime is missing, **Download iOS runtime** asks Xcode to install it. Allow several gigabytes of disk space. If Xcode needs attention, finish its setup and select **Check again**.
-2. Select **Run demo** or **Run my app**. Redline applies the displayed limits, reuses a matching dedicated simulator or creates one, and builds the app. If you see a queue reason, wait or choose **Cancel request**.
-3. Check the app in **Runs**. Finish the run when you are done. Redline saves drafts and reports before erasing the reserved simulator. Your own simulators stay separate.
+2. To change a limit, select **Edit limits**, adjust the value and select **Save limits**. Redline returns to your setup with the same devices. **Cancel** discards the edit.
+3. Select **Run demo** or **Run my app**. Redline applies the displayed limits, reuses a matching dedicated simulator or creates one, and builds the app. If you see a queue reason, wait or choose **Cancel request**.
+4. Check the app in **Runs**. Finish the run when you are done. Redline saves drafts and reports before erasing the reserved simulator. Your own simulators stay separate.
 
 Redline aims for at most three actions per instruction. Starting a complete project can take several instructions.
 Use a drop or the installer’s `--project` option to skip browsing folders. A deeply nested folder, a sign-in,
@@ -31,7 +33,7 @@ a manual Xcode fix or an external permission review can take more actions.
 
 ### Run a pair
 
-Choose **Run on two devices** and select a project. Check the first simulator, then choose **Second device**.
+Choose **Run on two devices** and select a project. You can keep the suggested pair or select a row in each list.
 For a Watch companion, use an iPhone app with an embedded Watch app. Install watchOS if prompted.
 Use **Edit limits** if you only have one simulator slot. Choose **Run on both devices** to approve the run.
 Xcode checks whether the two devices can pair. See [supported combinations and recovery](#two-devices-in-one-run).
@@ -63,8 +65,9 @@ A single review can be short, while the complete set takes more than three click
 The optional Codex **Report delivery** hook is separate. It lets Codex receive a report on the next message.
 
 1. Review permissions in each agent you connect.
-   - In [Codex](https://developers.openai.com/codex/hooks/#review-and-trust-hooks), open **Settings > Hooks** or use
-     `/hooks` in the CLI. Review each **Redline session tracking** command before trusting it. Codex remembers each
+   - In [Codex](https://developers.openai.com/codex/hooks/#review-and-trust-hooks), open **Settings > Hooks**.
+     In the CLI, choose **Review hooks** at startup if offered, or enter `/hooks`.
+     Only approve a group if you have checked and trust every pending command. Codex remembers each
      unchanged approval. A new or changed hook needs review. **Review required** shows which hooks still need attention.
    - For [Claude Code](https://code.claude.com/docs/en/security), use the default profile or select **Choose profile**
      before connecting. Choose the configuration folder you use with [CLAUDE_CONFIG_DIR](https://code.claude.com/docs/en/env-vars).

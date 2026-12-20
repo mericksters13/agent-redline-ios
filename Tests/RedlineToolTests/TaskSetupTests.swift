@@ -9,6 +9,16 @@ struct TaskSetupTests {
     private let phone = SimulatorProfile(type: "iPhone-16", runtime: "iOS-18-1")
     private let tablet = SimulatorProfile(type: "iPad-Air", runtime: "iOS-18-2")
 
+    @Test func pausedSetupRemembersBothDevicesWithoutReservingThem() throws {
+        let intent = SetupIntent(goal: .pair, primary: phone, companion: tablet)
+        try store.saveIntent(intent)
+        let paused = try store.read()
+        #expect(paused.setupIntent == intent)
+        #expect(paused.runs.isEmpty && paused.devices.isEmpty)
+        let old = try JSONDecoder().decode(SetupIntent.self, from: Data(#"{"goal":"demo"}"#.utf8))
+        #expect(old.primary == nil && old.companion == nil)
+    }
+
     @Test func hintSelectsWorkButCannotAuthorizeIt() throws {
         try FileManager.default.createDirectory(at: folder.url, withIntermediateDirectories: true)
         let hint = SetupIntent(goal: .report, project: folder.url.path)

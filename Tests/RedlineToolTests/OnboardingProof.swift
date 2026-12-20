@@ -96,7 +96,7 @@ import Testing
             try await Task.sleep(for: .seconds(3))
             try await capture(prefix + "proposal")
             try #require(model.setupIntent.scheme != nil)
-            try await click(pair ? "Run on both devices" : "Run my app", 803, pair ? 498 : 482)
+            try await click(pair ? "Run on both devices" : "Run my app", 803, pair ? 530 : 482)
         } else {
             try await click("Run demo", 802, 465)
         }
@@ -187,8 +187,13 @@ import Testing
     try await Task.sleep(for: .seconds(2))
     try await click("Edit limits", 783, 380)
     try await capture("limits")
-    try #require(!model.showingSetup && model.page == .limits)
-    try await click("Resume setup", 58, 266)
+    let previous = model.ledger.limits
+    try await click("Lower CPU limit", 819, 454)
+    try #require(try model.store.read().limits == previous)
+    try await click("Save limits", 805, 508)
+    try await capture("limits-saved")
+    try #require(model.ledger.limits.cpuPercent == previous.cpuPercent - 5)
+    try #require(try model.store.read().limits == model.ledger.limits)
     try #require(model.showingSetup && model.setupIntent.goal == .demo)
     model.demoRoot = ProcessInfo.processInfo.environment["REDLINE_KIT_PROOF"].map { URL(filePath: $0) }
     let sample = SetupProjectTests()

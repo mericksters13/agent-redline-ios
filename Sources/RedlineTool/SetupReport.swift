@@ -189,10 +189,6 @@ struct SetupReport: View {
                         "Pair your iPhone",
                         "Connect and unlock your iPhone. Accept the trust prompt if it appears."
                     )
-                    RunDetail(
-                        "If Xcode asks for Developer Mode",
-                        "Turn it on under Privacy & Security on your iPhone. Restart and confirm."
-                    )
                 }
                 ForEach(phones, id: \.udid) { device in
                     if supports(device) {
@@ -204,9 +200,25 @@ struct SetupReport: View {
                 if !phones.contains(where: supports) {
                     RunDetail(
                         "Run the app from Xcode",
-                        "Choose your iPhone and click Run. Use your signing team if Xcode asks."
+                        "Choose your iPhone as the destination and click Run."
                     )
                     Button("Open project in Xcode") { NSWorkspace.shared.open(app.project) }.runButton()
+                    DisclosureGroup("If Xcode asks for signing or Developer Mode") {
+                        VStack(alignment: .leading, spacing: 12) {
+                            RunDetail(
+                                "Signing",
+                                "Select the app target in Xcode. In Signing & Capabilities, choose your team."
+                            )
+                            RunDetail(
+                                "Developer Mode",
+                                "On your iPhone, open Settings > Privacy & Security > Developer Mode."
+                            )
+                            RunDetail(
+                                "Restart the iPhone",
+                                "Turn on Developer Mode and tap Restart. After restart, unlock the phone, tap Enable and enter your passcode."
+                            )
+                        }.padding(.top, 8)
+                    }
                 }
                 Text("Keep both devices on the same network. Allow local network access when asked.").foregroundStyle(
                     .secondary
@@ -277,7 +289,9 @@ struct SetupReport: View {
                 )
                 if target.chat.agent == Agent.codex.rawValue {
                     if addedHook {
-                        Text("Open /hooks in Codex. Review the Redline report command and approve it if you trust it.")
+                        Text(
+                            "In Codex, choose Review hooks at startup or type /hooks. Check Report delivery under UserPromptSubmit before approving it."
+                        )
                     } else {
                         Text("If needed, add the Codex hook that collects reports when you send a message.")
                         Button("Enable report delivery") { enableDelivery() }.runButton()
