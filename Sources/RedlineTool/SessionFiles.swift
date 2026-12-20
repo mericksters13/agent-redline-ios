@@ -20,6 +20,7 @@ struct SessionLocation: Equatable {
     let run: UUID?
     let readOnly: String?
     let since: TimeInterval?
+    let released: Date?
 
     init?(
         _ url: URL,
@@ -27,7 +28,8 @@ struct SessionLocation: Equatable {
         owner: FileStamp? = nil,
         run: UUID? = nil,
         readOnly: String? = nil,
-        since: TimeInterval? = nil
+        since: TimeInterval? = nil,
+        released: Date? = nil
     ) {
         let path = FileStamp.physicalPath(url.path)
         guard let stamp = try? FileStamp(url), stamp.isDirectory || owner != nil,
@@ -44,8 +46,34 @@ struct SessionLocation: Equatable {
         inode = stamp.inode
         directory = stamp.isDirectory
         self.run = run
-        self.readOnly = readOnly
+        self.readOnly = kind == .output ? Self.outputProtection(url) : readOnly
         self.since = since
+        self.released = released
+    }
+
+    /// A retained build can have new files or a replacement folder after release.
+    func includes(_ info: stat) -> Bool {
+        let born = info.st_birthtimespec
+        let created = Double(born.tv_sec) + Double(born.tv_nsec) / 1_000_000_000
+        if let since, created < since { return false }
+        // The ledger saves release times with millisecond precision.
+        if let released, created >= released.timeIntervalSince1970 + 0.001 { return false }
+        return true
+    }
+
+    /// A tool can report a file or folder below a protected root that the scan never visits.
+    private static func outputProtection(_ url: URL) -> String? {
+        if url.pathComponents.contains(where: { $0.lowercased() == "sourcepackages" }) { return "Package sources" }
+        var parent = url.deletingLastPathComponent()
+        while !parent.path.isEmpty && parent.path != "/" {
+            var info = stat()
+            if lstat(parent.appending(component: ".git").path, &info) == 0 { return "Git checkout" }
+            guard errno == ENOENT else { return "Unverified folder" }
+            if lstat(parent.appending(component: "report.json").path, &info) == 0 { return "Saved report" }
+            guard errno == ENOENT else { return "Unverified folder" }
+            parent.deleteLastPathComponent()
+        }
+        return nil
     }
 }
 
@@ -70,17 +98,23 @@ struct SessionFiles: Identifiable {
     var disconnected = false
 
     /// Directory walks run off the UI thread and outside the reservation lock.
-    mutating func scan(_ locations: [SessionLocation], excluding otherOutputs: Set<String>, summariesOnly: Bool) throws
-    {
+    mutating func scan(
+        _ locations: [SessionLocation],
+        excluding otherOutputs: [Int32: Set<UInt64>],
+        summariesOnly: Bool
+    ) throws {
         for location in locations {
             try Task.checkCancellation()
             let root = location.path
-            if otherOutputs.contains(root) { continue }
+            let excluded = otherOutputs[location.device] ?? []
+            if excluded.contains(location.inode) { continue }
             if !location.directory {
                 var info = stat()
-                if lstat(root, &info) == 0 {
-                    record(root, in: location, info: info, protection: location.readOnly, summariesOnly: summariesOnly)
+                guard lstat(root, &info) == 0, info.st_ino == location.inode else {
+                    incomplete = true
+                    continue
                 }
+                record(root, in: location, info: info, protection: location.readOnly, summariesOnly: summariesOnly)
                 continue
             }
             var pending = [(root, location.readOnly)]
@@ -97,6 +131,14 @@ struct SessionFiles: Identifiable {
                     continue
                 }
                 defer { closedir(directory) }
+                var current = stat()
+                guard fstat(descriptor, &current) == 0, current.st_dev == location.device,
+                    folder != root || current.st_ino == location.inode
+                else {
+                    incomplete = true
+                    continue
+                }
+                if location.released != nil && !location.includes(current) { continue }
                 var protected = protection
                 var marker = stat()
                 if fstatat(descriptor, ".git", &marker, AT_SYMLINK_NOFOLLOW) == 0 {
@@ -121,9 +163,8 @@ struct SessionFiles: Identifiable {
                         incomplete = true
                         continue
                     }
-                    guard info.st_dev == location.device else { continue }
+                    guard info.st_dev == location.device, !excluded.contains(info.st_ino) else { continue }
                     let path = folder + "/" + name
-                    if otherOutputs.contains(path) { continue }
                     if info.st_mode & S_IFMT == S_IFDIR {
                         let reason = name == "SourcePackages" ? "Package sources" : protected
                         pending.append((path, reason))
@@ -146,10 +187,7 @@ struct SessionFiles: Identifiable {
         guard info.st_mode & S_IFMT == S_IFREG, info.st_dev == location.device,
             let stamp = try? FileStamp(info)
         else { return }
-        if let since = location.since {
-            let born = info.st_birthtimespec
-            if Double(born.tv_sec) + Double(born.tv_nsec) / 1_000_000_000 < since { return }
-        }
+        guard location.includes(info) else { return }
         let allocated = Int64(info.st_blocks) * 512
         bytes += allocated
         fileCount += 1

@@ -226,10 +226,7 @@ struct SessionFileSheet: View {
         ScrollView {
             LazyVStack(spacing: 0) {
                 ForEach(review.rows) { file in
-                    SessionFileRow(file: file, selected: review.selected.contains(file.path)) {
-                        review.choose(file, selected: $0)
-                    }
-                    .disabled(review.session.disconnected)
+                    SessionFileRow(file: file, review: review)
                     Divider()
                 }
             }.padding(.horizontal, 12)
@@ -322,15 +319,20 @@ struct SessionFileSheet: View {
 
 private struct SessionFileRow: View {
     let file: SessionFile
-    let selected: Bool
-    let choose: @MainActor @Sendable (Bool) -> Void
+    let review: SessionFileReview
 
     var body: some View {
         let url = URL(filePath: file.path)
         HStack(spacing: 12) {
-            Toggle(url.lastPathComponent, isOn: Binding(get: { selected }, set: choose))
-                .toggleStyle(.checkbox).labelsHidden().disabled(file.protection != nil)
-                .accessibilityLabel("Select \(url.lastPathComponent)")
+            Toggle(
+                url.lastPathComponent,
+                isOn: Binding(
+                    get: { review.selected.contains(file.path) },
+                    set: { review.choose(file, selected: $0) }
+                )
+            )
+            .toggleStyle(.checkbox).labelsHidden().disabled(file.protection != nil || review.session.disconnected)
+            .accessibilityLabel("Select \(url.lastPathComponent)")
             VStack(alignment: .leading, spacing: 3) {
                 Text(url.lastPathComponent).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
                 Text(url.deletingLastPathComponent().path).lineLimit(1).truncationMode(.middle)

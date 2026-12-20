@@ -356,7 +356,8 @@ Redline recognizes direct writes, patches and simple shell destinations such as 
 It records up to 256 destinations per session. Files inside known folders have no such limit.
 The list can miss hidden files, links, unsupported commands, unreported paths and files outside known folders.
 A folder identifies a session but cannot prove which process wrote each file.
-Redline protects saved reports, package checkouts and active or pinned builds.
+Redline protects Git checkouts, saved reports, package sources and active or pinned builds.
+It skips files created in a retained build after the run released it.
 
 ## Optional cleanup
 

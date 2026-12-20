@@ -152,6 +152,22 @@ struct SessionFilesTests {
         #expect(try remove(first.files, session) == 0)
         #expect(try remove(released.files, session) == 1)
         #expect(try inventory(session).files.count == 1)
+        let build = store.build(run.id)
+        try store.change { $0.runs[0].build = try FileStamp.output(build) }
+        try fm.moveItem(at: build, to: home.url.appending(component: "original-build"))
+        let replacement = try create(build.appending(path: "New/Product"))
+        let unexpected = try inventory(session)
+        #expect(unexpected.files.isEmpty)
+        #expect(try remove(unexpected.files, session) == 0)
+        #expect(fm.fileExists(atPath: replacement.path))
+
+        // A package checkout can prevent Redline from saving a whole build fingerprint.
+        try store.change {
+            $0.runs[0].build = nil
+            $0.runs[0].released = Date.now.addingTimeInterval(-60)
+        }
+        #expect(try inventory(session).files.isEmpty)
+        #expect(fm.fileExists(atPath: replacement.path))
     }
 
     @Test func changingTheConnectionInvalidatesAnOpenReview() throws {
@@ -214,6 +230,49 @@ struct SessionFilesTests {
         #expect(try inventory(writer).files.map(\.path) == [FileStamp.physicalPath(other.path)])
         #expect(try remove(first.files, owner) == 1)
         #expect(fm.fileExists(atPath: other.path))
+    }
+
+    @Test func directOutputsRespectProtectionAboveTheirRoots() throws {
+        let session = try start()
+        let project = home.url.appending(path: "Project")
+        let source = try create(project.appending(path: "Sources/New.swift"))
+        let folder = project.appending(path: "Results")
+        let image = try create(folder.appending(path: "Screens/shot.png"))
+        let attachment = try create(home.url.appending(path: "Report/Files/capture.png"))
+        let packages = home.url.appending(path: "Build/SourcePackages")
+        let package = try create(packages.appending(path: "source.swift"))
+        try store.changeSessions { log, _ in
+            log.sessions[0].createdOutputs = try Dictionary(
+                uniqueKeysWithValues: [source, folder, attachment, packages].map { ($0.path, try FileStamp($0)) }
+            )
+        }
+        let before = try inventory(session)
+        try create(project.appending(component: ".git"))
+        try create(home.url.appending(path: "Report/report.json"))
+        let protected = try inventory(session)
+        #expect(protected.fileCount == 4)
+        #expect(protected.files.allSatisfy { $0.protection != nil })
+        #expect(try remove(before.files, session) == 0)
+        #expect(try remove(protected.files, session) == 0)
+        for url in [source, image, attachment, package] { #expect(fm.fileExists(atPath: url.path)) }
+    }
+
+    @Test func reusedOutputPathsBelongToTheNewFile() throws {
+        let first = try start()
+        let second = try start()
+        let output = try create(home.url.appending(component: "report.txt"))
+        let previous = try FileStamp(output)
+        try fm.moveItem(at: output, to: home.url.appending(component: "original.txt"))
+        try create(output)
+        try store.changeSessions { log, _ in
+            log.sessions[0].createdOutputs = [output.path: previous]
+            log.sessions[1].createdOutputs = [output.path: try FileStamp(output)]
+        }
+        #expect(try inventory(first).files.isEmpty)
+        let current = try inventory(second)
+        #expect(current.fileCount == 1)
+        #expect(try remove(current.files, first) == 0)
+        #expect(fm.fileExists(atPath: output.path))
     }
 
     @Test func manualReviewKeepsNestedFilesAfterTheSessionEnds() throws {

@@ -24,11 +24,11 @@ extension RunStore {
                 .compactMap { $0 }.joined(separator: " · ")
             var inventory = SessionFiles(id: session.id, title: title, subtitle: subtitle, active: !session.ended)
             let roots = locations(for: session, ledger: ledger, home: home, exports: exports[session.id] ?? [])
-            let otherOutputs = Set(
-                log.sessions.lazy.filter { $0.id != session.id }.flatMap {
-                    ($0.createdOutputs ?? [:]).keys.map(FileStamp.physicalPath)
-                }
-            )
+            // A later session may create a different file at an earlier session's path.
+            let otherFiles = log.sessions.lazy.filter { $0.id != session.id }.flatMap {
+                ($0.createdOutputs ?? [:]).values
+            }
+            let otherOutputs = Dictionary(grouping: otherFiles, by: \.device).mapValues { Set($0.map(\.inode)) }
             try inventory.scan(roots, excluding: otherOutputs, summariesOnly: summariesOnly)
             if log.links[session.agent]?.id != session.link {
                 inventory.disconnected = true
@@ -84,7 +84,14 @@ extension RunStore {
             if let location = SessionLocation(scratch(run.id), kind: .temporary, run: run.id) { roots.append(location) }
             let reason = run.keepBuild ? "Pinned build" : run.released == nil ? "Active build" : nil
             if !run.removedBuild,
-                let location = SessionLocation(build(run.id), kind: .build, run: run.id, readOnly: reason)
+                let location = SessionLocation(
+                    build(run.id),
+                    kind: .build,
+                    owner: run.build,
+                    run: run.id,
+                    readOnly: reason,
+                    released: run.released
+                )
             {
                 roots.append(location)
             }
@@ -102,7 +109,6 @@ extension RunStore {
             let visiblePath = path.hasPrefix(worktrees) ? String(path.dropFirst(worktrees.count)) : path
             guard !visiblePath.split(separator: "/").contains(where: { $0.hasPrefix(".") && $0 != ".build" }),
                 !path.hasPrefix(FileStamp.physicalPath(root.path) + "/"), !path.contains("/CoreSimulator/Devices/"),
-                !path.contains("/SourcePackages/"),
                 !roots.contains(where: { path == $0.path || path.hasPrefix($0.path + "/") }),
                 let location = SessionLocation(URL(filePath: path), kind: .output, owner: owner)
             else { continue }
