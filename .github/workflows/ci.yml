@@ -49,11 +49,14 @@ jobs:
       - name: Build with warnings as errors
         run: swift build -Xswiftc -warnings-as-errors
 
+      # The loopback and chat tests measure response times. Running hundreds of tests
+      # together on this runner can stall their callbacks past the deadlines.
+      # Each test still runs its own concurrent operations.
       - name: Test
-        run: swift test
+        run: swift test --no-parallel
 
       - name: Test the Mac tool with the thread sanitizer
-        run: swift test --sanitize=thread --filter RedlineToolTests
+        run: swift test --sanitize=thread --filter RedlineToolTests --no-parallel
 
       - name: Install and update the packaged Mac app in an isolated home
         run: bash scripts/test-onboarding-install.sh

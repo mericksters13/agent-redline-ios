@@ -20,8 +20,8 @@ import SystemConfiguration
 /// `whenListenerFails` and `whenKitIsNewer` are set before `start()` and only read afterwards.
 /// `logDescriptor` is used only on `writer`.
 ///
-/// Lives for the whole process: PhoneLink, HubListener, SimulatorWatcher and Handoff hold it
-/// unowned.
+/// HubListener, SimulatorWatcher and Handoff hold the process hub unowned.
+/// PhoneLink uses a weak reference because phone work can outlive the hub.
 final class Hub: @unchecked Sendable {
     let paths: HubPaths
     let devicectl: Devicectl

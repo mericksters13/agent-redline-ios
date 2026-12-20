@@ -11,7 +11,8 @@ import Foundation
 /// `lastWakeTry` and `isUnpaired` are read and written only on `queue`.
 final class PhoneLink: @unchecked Sendable {
     let phone: Devicectl.Phone
-    private unowned let hub: Hub
+    // A queued update can outlive the hub. Keep it alive only for the current attempt.
+    private weak var hub: Hub?
     /// Blocking `devicectl` calls for this phone run here, one at a time.
     private let queue: DispatchQueue
     private var address: HubMessage.Address?
@@ -95,7 +96,7 @@ final class PhoneLink: @unchecked Sendable {
         queue.async {
             guard !self.isUnpaired else { return }
             self.retryAt = nil
-            self.hub.phoneDidChange(self.phone, state: .macOffline)
+            self.hub?.phoneDidChange(self.phone, state: .macOffline)
         }
     }
 
@@ -109,9 +110,16 @@ final class PhoneLink: @unchecked Sendable {
         }
     }
 
+    /// Waits for work already on the phone queue, excluding future retries.
+    func flush() async {
+        await withCheckedContinuation { done in
+            queue.async { done.resume() }
+        }
+    }
+
     private func giveAddress() {
         dispatchPrecondition(condition: .onQueue(queue))
-        guard !isUnpaired, let address else { return }
+        guard !isUnpaired, let address, let hub else { return }
         retryAt = nil
         var unreachable = false
         // Read once: an app added during this pass waits for the next one.

@@ -149,15 +149,17 @@ struct SetupProjectTests {
         #expect(try Data(contentsOf: pbx) == Data(document.utf8))
     }
 
-    @Test func dirtyProjectRequiresReviewBeforeApplying() throws {
-        let target = try fixture()
-        let edit = try #require(try target.integration())
-        let result = CommandOutput.run(URL(filePath: "/usr/bin/git"), ["init", "--quiet"], directory: root)
-        try #require(result != nil)
-        #expect(throws: RunProblem.self) { _ = try target.integration() }
-        #expect(throws: RunProblem.self) { try edit.apply() }
-        #expect(try Data(contentsOf: pbx) == Data(document.utf8))
-        #expect(try Data(contentsOf: source) == Data(app.utf8))
+    @Test func dirtyProjectRequiresReviewBeforeApplying() async throws {
+        try await offPool { [self] in
+            let target = try fixture()
+            let edit = try #require(try target.integration())
+            let result = CommandOutput.run(URL(filePath: "/usr/bin/git"), ["init", "--quiet"], directory: root)
+            try #require(result != nil)
+            #expect(throws: RunProblem.self) { _ = try target.integration() }
+            #expect(throws: RunProblem.self) { try edit.apply() }
+            #expect(try Data(contentsOf: pbx) == Data(document.utf8))
+            #expect(try Data(contentsOf: source) == Data(app.utf8))
+        }
     }
 
     @Test func localPackageUsesOnlyTheReviewedKitAndRelativePaths() throws {
@@ -274,39 +276,41 @@ struct SetupProjectTests {
         #expect(try Data(contentsOf: alternate) == Data(app.utf8))
     }
 
-    @Test func keepsXcodeGenSourceInSyncWhenInstalled() throws {
-        let target = try fixture()
-        let spec = root.appending(path: "project.yml")
-        let yaml = """
-            name: Plain
-            targets:
-              Plain:
-                type: application
-                platform: iOS
-                sources:
-                  - Plain
-            """
-        try write(yaml, to: spec)
-        guard
-            ["/opt/homebrew/bin/xcodegen", "/usr/local/bin/xcodegen"].contains(where: {
-                FileManager.default.isExecutableFile(atPath: $0)
-            })
-        else {
-            #expect(throws: RunProblem.self) { _ = try target.integration() }
-            return
+    @Test func keepsXcodeGenSourceInSyncWhenInstalled() async throws {
+        try await offPool { [self] in
+            let target = try fixture()
+            let spec = root.appending(path: "project.yml")
+            let yaml = """
+                name: Plain
+                targets:
+                  Plain:
+                    type: application
+                    platform: iOS
+                    sources:
+                      - Plain
+                """
+            try write(yaml, to: spec)
+            guard
+                ["/opt/homebrew/bin/xcodegen", "/usr/local/bin/xcodegen"].contains(where: {
+                    FileManager.default.isExecutableFile(atPath: $0)
+                })
+            else {
+                #expect(throws: RunProblem.self) { _ = try target.integration() }
+                return
+            }
+            let edit = try #require(try target.integration())
+            #expect(edit.changes.count == 3)
+            try edit.apply()
+            #expect(try String(contentsOf: spec, encoding: .utf8).contains("product: Redline"))
+            try edit.undo()
+            #expect(try Data(contentsOf: spec) == Data(yaml.utf8))
+            let copy = try #require(try target.integration(bundledKit: kit))
+            try copy.apply()
+            #expect(try String(contentsOf: spec, encoding: .utf8).contains("path: Redline"))
+            try copy.undo()
+            try write(yaml.replacing("- Plain", with: "- ."), to: spec)
+            #expect(throws: RunProblem.self) { _ = try target.integration(bundledKit: kit) }
         }
-        let edit = try #require(try target.integration())
-        #expect(edit.changes.count == 3)
-        try edit.apply()
-        #expect(try String(contentsOf: spec, encoding: .utf8).contains("product: Redline"))
-        try edit.undo()
-        #expect(try Data(contentsOf: spec) == Data(yaml.utf8))
-        let copy = try #require(try target.integration(bundledKit: kit))
-        try copy.apply()
-        #expect(try String(contentsOf: spec, encoding: .utf8).contains("path: Redline"))
-        try copy.undo()
-        try write(yaml.replacing("- Plain", with: "- ."), to: spec)
-        #expect(throws: RunProblem.self) { _ = try target.integration(bundledKit: kit) }
     }
 }
 #endif
