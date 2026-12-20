@@ -92,6 +92,8 @@ struct SimulatorRun: Codable, Equatable, Identifiable {
     var reason: String?
     var buildError: String?
     var bundle: String?
+    // The app was already built or building when setup added Redline.
+    var needsReportRebuild: Bool?
     var released: Date?
     var build: FileStamp?
     var removedBuild = false

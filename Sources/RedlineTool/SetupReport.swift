@@ -20,13 +20,6 @@ struct SetupReport: View {
     @State private var progress = FirstReportCheck.Progress.waiting
     @State private var addedHook = false
 
-    private var existing: SimulatorRun? {
-        model.ledger.runs.first {
-            $0.phase == .running && $0.request.project == app.project.path && $0.request.scheme == app.scheme
-                && $0.bundle == app.bundleID && $0.device != nil
-        }
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if !loaded {
@@ -44,7 +37,7 @@ struct SetupReport: View {
                 }.runGroup()
                 if phone {
                     phoneSetup(chat)
-                } else if let run = existing, applied == nil, let device = run.device {
+                } else if applied == nil, let device = model.ledger.runningAppForReport(app)?.device {
                     Button("Use running app") {
                         register(chat) { start(device.uuidString, chat) }
                     }.runButton(primary: true)
@@ -122,8 +115,8 @@ struct SetupReport: View {
         try app.integration(bundledKit: Update.version == "0.3.0" ? kit : nil)
     }
 
-    @concurrent private static func write(_ plan: SetupProjectEdit, undo: Bool) async throws {
-        if undo { try plan.undo() } else { try plan.apply() }
+    @concurrent private static func revert(_ plan: SetupProjectEdit) async throws {
+        try plan.undo()
     }
 
     private func change(_ plan: SetupProjectEdit, undo: Bool) {
@@ -133,7 +126,11 @@ struct SetupReport: View {
         Task {
             defer { model.busy = false }
             do {
-                try await Self.write(plan, undo: undo)
+                if undo {
+                    try await Self.revert(plan)
+                } else {
+                    model.ledger = try await model.store.applyReportSetup(plan, for: app)
+                }
                 applied = undo ? nil : plan
                 edit = undo ? plan : nil
                 resetChat()

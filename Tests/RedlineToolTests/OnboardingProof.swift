@@ -227,11 +227,45 @@ import Testing
         "messagingSocketPath": fake.appending(component: "absent").path,
     ]
     try JSONSerialization.data(withJSONObject: record).write(to: fake.appending(component: "recipe.json"))
+    // This simulator already had the app before setup added Redline.
+    let profile = try #require(model.profiles.first { !$0.isWatch })
+    let simulator = ManagedSimulator(id: UUID(), name: "Test simulator", profile: profile)
+    let request = RunRequest(
+        key: "old",
+        session: "old",
+        agent: "Redline",
+        task: app.name,
+        project: app.project.path,
+        scheme: app.scheme,
+        profile: profile
+    )
+    var old = SimulatorRun(request: request)
+    old.phase = .running
+    old.device = simulator.id
+    old.bundle = app.bundleID
+    try model.store.change {
+        $0.devices.append(simulator)
+        $0.runs.append(old)
+    }
+    model.ledger = try model.store.read()
     try await click("Apply changes", 345, model.demoRoot == nil ? 467 : 488)
     try await Task.sleep(for: .seconds(2))
     try await capture("chat")
     try #require(try app.integration() == nil)
     try #require(await FirstReportCheck.choices(for: app, paths: paths).count == 1)
+    try await click("Finish later", 865, 36)
+    try #require(!model.showingSetup && model.ledger.setupPending == true)
+    try await click("Resume setup", 61, 266)
+    try #require(model.showingSetup && model.setupIntent.goal == .report)
+    try await Task.sleep(for: .seconds(2))
+    try await capture("resumed-report")
+    try #require(model.ledger.runningAppForReport(app) == nil)
+    try #require(model.ledger.runs.first { $0.id == old.id }?.phase == .running)
+    try model.store.change {
+        $0.runs.removeAll { $0.id == old.id }
+        $0.devices.removeAll { $0.id == simulator.id }
+    }
+    model.ledger = try model.store.read()
     try await click("Use my iPhone", 80, 266)
     try await Task.sleep(for: .seconds(1))
     try await capture("phone")

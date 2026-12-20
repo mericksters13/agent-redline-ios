@@ -60,6 +60,26 @@ extension RunStore {
         }
     }
 
+    @concurrent func applyReportSetup(_ edit: SetupProjectEdit, for app: SetupProject) async throws -> RunLedger {
+        try edit.apply()
+        do {
+            return try change { ledger in
+                for index in ledger.runs.indices {
+                    let run = ledger.runs[index]
+                    guard run.request.project == app.project.path || run.request.project == app.appProject.path,
+                        (run.phase == .building && run.request.scheme == app.scheme)
+                            || (run.phase == .running && run.bundle == app.bundleID)
+                    else { continue }
+                    ledger.runs[index].needsReportRebuild = true
+                }
+                return ledger
+            }
+        } catch {
+            try edit.undo()
+            throw error
+        }
+    }
+
     /// Use an isolated writable copy.
     ///
     /// Never run a project supplied by an installer hint as the demo.
@@ -126,6 +146,13 @@ extension RunStore {
 }
 
 extension RunLedger {
+    func runningAppForReport(_ app: SetupProject) -> SimulatorRun? {
+        runs.first {
+            $0.phase == .running && $0.request.project == app.project.path && $0.request.scheme == app.scheme
+                && $0.bundle == app.bundleID && $0.device != nil && $0.needsReportRebuild != true
+        }
+    }
+
     func startingLimits(free: Int?, system: ProcessInfo = .processInfo) -> RunLimits {
         guard setupLimitsReviewed != true, limits == RunLimits(), runs.isEmpty, devices.isEmpty, setupDismissed != true
         else { return limits }
