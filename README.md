@@ -8,7 +8,7 @@ Run coding agents side by side on local Apple simulators. Redline gives each job
 
 You can also [send annotated screenshots](#add-redline-to-your-project) from a Debug build to Codex or Claude Code. The Swift package is optional for simulator runs.
 
-[Install on your Mac](#install-on-the-mac) · [Upgrade to 0.2.0](#update) · [Run two devices together](https://github.com/mericksters13/agent-redline-ios/blob/main/docs/SIMULATOR-RUNS.md#two-devices-in-one-run) · [Control cleanup](https://github.com/mericksters13/agent-redline-ios/blob/main/docs/SIMULATOR-RUNS.md#optional-cleanup)
+[Install on your Mac](#install-on-the-mac) · [Upgrade to 0.3.0](#update) · [Run two devices together](https://github.com/mericksters13/agent-redline-ios/blob/main/docs/SIMULATOR-RUNS.md#two-devices-in-one-run) · [Control cleanup](https://github.com/mericksters13/agent-redline-ios/blob/main/docs/SIMULATOR-RUNS.md#optional-cleanup)
 
 <p align="center">
   <a href="https://github.com/mericksters13/agent-redline-ios/raw/refs/heads/main/docs/images/redline-demo.mp4">
@@ -73,7 +73,7 @@ On a new Mac, choose **Use an agent** or **Set up manually**. Both paths require
 1. **Choose limits.** Set the minimum free space and the CPU level at which new work should wait. Allow at least two simulators for a pair. Redline starts one build at a time. Active jobs continue.
 2. **Choose a device.** Reuse a matching Redline simulator or create a dedicated one. Personal Xcode simulators stay separate. Add a second device under **Simulators** for a pair.
 3. **Run checks.** Check that each connected agent responds and that Redline can reserve one device. Then use the copied prompt in your project chat or follow the [command guide](https://github.com/mericksters13/agent-redline-ios/blob/main/docs/SIMULATOR-RUNS.md#connect-an-agent). Other tools can still bypass the queue.
-4. **Inspect the run.** Open **Runs** to see each screen or find out why a job has to wait. A queued request needs a waiting command or a retry from the agent.
+4. **Inspect the run.** Open **Runs** to see each screen or find out why a job has to wait. Redline retries [supported starts from connected chats](docs/SIMULATOR-RUNS.md#simulator-starts-in-connected-chats) automatically. Other queued requests need a waiting command or a retry from the agent.
 5. **Finish the run.** Redline saves reports and drafts, then erases all apps and data on the reserved simulators. A device that fails twice stays out of the queue. A clean matching spare can take the next job. Otherwise the job waits.
 
 <p align="center">
@@ -82,6 +82,8 @@ On a new Mac, choose **Use an agent** or **Set up manually**. Both paths require
     <img src="https://raw.githubusercontent.com/mericksters13/agent-redline-ios/main/docs/images/redline-paired-light.png" width="960" alt="Runs shows the lap counter on both devices in one reservation. A second request waits.">
   </picture>
 </p>
+
+**Idle simulators.** After a completed turn and at least 30 minutes of inactivity, Redline can reset a simulator it started for a connected chat. The chat stays open. [See when Redline keeps the simulator reserved](docs/SIMULATOR-RUNS.md#idle-simulators).
 
 **Track agent sessions.** Select **Connect** in guided setup or **Connections**. For Codex, review each Redline session hook in **Settings > Hooks** or `/hooks`. For Claude Code, choose your profile before connecting and review the project folder if Claude asks. Start a new chat in each connected agent and ask it to run `pwd`. Connections shows missing permissions, hook activity and what to check next. Redline shows the edits the agent reports. You can enable [temporary cleanup for supported commands](docs/SIMULATOR-RUNS.md#track-sessions-and-temporary-files) below your minimum free space. Choose **Cleanup > Clean up now** to clear eligible temporary files from ended sessions earlier.
 
@@ -109,12 +111,12 @@ This earlier recording shows the in-app reporting workflow at 2.5× speed.
 
 Add the package to your app target, then `.redline()` to your root view. Skip these steps if your agent already added the kit. Simulator management works without it.
 
-1. **Add the package.** In Xcode, choose File > Add Package Dependencies and enter `https://github.com/mericksters13/agent-redline-ios.git`. Choose Up to Next Minor Version from `0.2.0`, and add the `Redline` library to your app target.
+1. **Add the package.** In Xcode, choose File > Add Package Dependencies and enter `https://github.com/mericksters13/agent-redline-ios.git`. Choose Up to Next Minor Version from `0.3.0`, and add the `Redline` library to your app target.
 
    In a `Package.swift`, the dependency is:
 
    ```swift
-   .package(url: "https://github.com/mericksters13/agent-redline-ios.git", .upToNextMinor(from: "0.2.0"))
+   .package(url: "https://github.com/mericksters13/agent-redline-ios.git", .upToNextMinor(from: "0.3.0"))
    // in the app target's dependencies:
    .product(name: "Redline", package: "agent-redline-ios")
    ```
@@ -421,7 +423,7 @@ Update the Mac first, then your projects. An older Redline on the Mac still deli
   npx agent-redline-ios@latest
   ```
 
-- **Project with in-app reports.** If the package rule limits Redline to 0.1.x, change it to **Up to Next Minor Version** from **0.2.0**. In Xcode, choose File > Packages > Update to Latest Package Versions, then rebuild. Simulator-only projects need no change.
+- **Project with in-app reports.** If the package rule limits Redline to 0.1.x or 0.2.x, change it to **Up to Next Minor Version** from **0.3.0**. In Xcode, choose File > Packages > Update to Latest Package Versions, then rebuild. Simulator-only projects need no change.
 
 ### Uninstall
 

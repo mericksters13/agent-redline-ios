@@ -1,6 +1,6 @@
 {
   "name": "agent-redline-ios",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Manage local simulator runs for coding agents on macOS and send annotated iOS screenshots to Codex or Claude Code.",
   "keywords": [
     "ios",
