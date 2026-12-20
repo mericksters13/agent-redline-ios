@@ -75,6 +75,45 @@ struct SetupProjectTests {
         return try #require(SetupProject.discover(in: project).first)
     }
 
+    func nestedWorkspace() throws -> SetupProject {
+        let workspace = root.appending(path: "Group.xcworkspace")
+        try write(document, to: root.appending(path: "Mobile/Plain.xcodeproj/project.pbxproj"))
+        try write(app, to: root.appending(path: "Mobile/Plain/App.swift"))
+        try write(
+            #"<Workspace><FileRef location="group:Mobile/Plain.xcodeproj"/></Workspace>"#,
+            to: workspace.appending(path: "contents.xcworkspacedata")
+        )
+        return try #require(SetupProject.discover(in: workspace).first)
+    }
+
+    @Test func nestedWorkspaceBuildsThroughTheWorkspaceButMatchesReportsToTheApp() throws {
+        let target = try nestedWorkspace()
+        let folder = root.appending(path: "Mobile")
+        let source = folder.appending(path: "Plain/App.swift")
+        #expect(target.project.path == root.appending(path: "Group.xcworkspace").path)
+        #expect(target.reportWorktree == folder.path)
+        let chat = HubMessage.Chat(
+            id: "test",
+            agent: "codex",
+            title: "Review",
+            folder: "Mobile",
+            isSameWorktree: true,
+            lastActive: .now
+        )
+        let check = FirstReportCheck(
+            worktree: target.reportWorktree,
+            bundleID: target.bundleID,
+            device: "device",
+            chat: chat
+        )
+        let list = HubMessage.ChatList(agents: ["codex"], chats: [chat])
+        #expect(check.suggestedChat(in: list, source: source.path) == chat.id)
+        #expect(check.suggestedChat(in: list, source: target.project.path) == nil)
+        try FileManager.default.createDirectory(at: root.appending(path: ".git"), withIntermediateDirectories: false)
+        #expect(target.reportWorktree == root.path)
+        #expect(target.reportWorktree == Worktree.root(of: source.path))
+    }
+
     @Test func discoversOnlyApplicationsAndPrefersTheWorkspace() throws {
         let target = try fixture()
         #expect(target.name == "Plain")

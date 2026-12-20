@@ -51,7 +51,7 @@ struct FirstReportCheck: Equatable, Sendable {
     }
 
     @concurrent static func choices(for app: SetupProject, paths: HubPaths) async -> [HubMessage.Chat] {
-        ChatDirectory.list(bundleID: app.bundleID, sourceFile: app.project.path, paths: paths)
+        ChatDirectory.list(bundleID: app.bundleID, sourceFile: app.appProject.path, paths: paths)
             .chats.filter(\.isSameWorktree)
     }
 
@@ -59,11 +59,10 @@ struct FirstReportCheck: Equatable, Sendable {
         guard Hub.isSafeName(app.bundleID), let agent = Agent(rawValue: chat.agent),
             await choices(for: app, paths: hub.paths).contains(where: { $0.id == chat.id && $0.agent == chat.agent })
         else { throw RunProblem("This chat changed. Choose a chat in this project.") }
-        let folder = Worktree.root(of: app.project.path)
         let record = ChatRecord(
             id: ChatID.make(agent, chat.id),
             agent: chat.agent,
-            folder: folder,
+            folder: app.reportWorktree,
             bundleIDs: [app.bundleID],
             pid: getpid(),
             registeredAt: .now,

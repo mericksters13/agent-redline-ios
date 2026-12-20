@@ -197,8 +197,9 @@ import Testing
     try #require(model.showingSetup && model.setupIntent.goal == .demo)
     model.demoRoot = ProcessInfo.processInfo.environment["REDLINE_KIT_PROOF"].map { URL(filePath: $0) }
     let sample = SetupProjectTests()
-    let app = try sample.fixture()
+    let app = try sample.nestedWorkspace()
     defer { withExtendedLifetime(sample) {} }
+    let projectFolder = try #require(app.targetProject).deletingLastPathComponent()
     model.setupIntent.project = app.project.path
     try await click("Run my app", 83, 141)
     try await Task.sleep(for: .seconds(2))
@@ -221,7 +222,7 @@ import Testing
     let fake = home.appending(path: ".claude/sessions")
     try FileManager.default.createDirectory(at: fake, withIntermediateDirectories: true)
     let record: [String: Any] = [
-        "name": "Recipe review", "cwd": app.project.deletingLastPathComponent().path,
+        "name": "Recipe review", "cwd": projectFolder.path,
         "pid": getpid(), "kind": "interactive", "sessionId": UUID().uuidString,
         "messagingSocketPath": fake.appending(component: "absent").path,
     ]
@@ -240,6 +241,7 @@ import Testing
     try await Task.sleep(for: .seconds(1))
     try await capture("pairing")
     try #require(!hub.localOnly)
+    try #require(ProjectHistory.all(paths)[app.bundleID]?.folder == projectFolder.path)
     hub.phoneDidChange(
         .init(udid: "example", name: "Test iPhone", model: "iPhone"),
         state: .ready(apps: [app.bundleID])
@@ -260,7 +262,7 @@ import Testing
         bundleID: app.bundleID,
         in: paths,
         listing: [
-            "app": ["sourceFile": app.project.path], "firstReportTest": true,
+            "app": ["sourceFile": projectFolder.appending(path: "Plain/App.swift").path], "firstReportTest": true,
             "destination": ["agent": "claude", "chat": chosen],
         ],
         device: "example"

@@ -15,6 +15,8 @@ struct SetupProject: Hashable, Identifiable, Sendable {
     var supportsPhoneReports: Bool { supportsPhone && phoneBundleID == bundleID }
     // The target may belong to a project inside the selected workspace.
     var targetProject: URL?
+    var appProject: URL { targetProject ?? project }
+    var reportWorktree: String { Worktree.root(of: appProject.path) }
     var id: String { "\(project.path)/\(targetProject?.path ?? "")/\(scheme)/\(name)" }
 
     static func discover(in url: URL) throws -> [Self] {

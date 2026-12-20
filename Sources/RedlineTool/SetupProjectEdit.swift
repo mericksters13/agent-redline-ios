@@ -99,7 +99,7 @@ extension SetupProject {
                 "Reports need an iOS 18 or later target. Redline will leave your deployment target unchanged."
             )
         }
-        let file = try SetupProjectFile(targetProject ?? project)
+        let file = try SetupProjectFile(appProject)
         let targets = file.objects.filter {
             $0.value["isa"] as? String == "PBXNativeTarget" && $0.value["name"] as? String == name
         }

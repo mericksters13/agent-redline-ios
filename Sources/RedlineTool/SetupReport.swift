@@ -240,7 +240,7 @@ struct SetupReport: View {
 
     private func start(_ device: String, _ chat: HubMessage.Chat) {
         let target = FirstReportCheck(
-            worktree: Worktree.root(of: app.project.path),
+            worktree: app.reportWorktree,
             bundleID: app.bundleID,
             device: device,
             chat: chat
