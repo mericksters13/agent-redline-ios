@@ -8,6 +8,7 @@ struct RunSettings: View {
     @State private var draft = RunLimitDraft(RunLimits())
     @State private var remove: SimulatorRun?
     @State private var saved = false
+    @State private var confirmEnded = false
 
     private var proposed: RunLimits? {
         model.page == .limits ? draft.applying(to: limits) : limits
@@ -36,7 +37,7 @@ struct RunSettings: View {
                 Text(
                     model.page == .limits
                         ? "Redline checks this Mac before starting a run. Active runs continue."
-                        : "Every finished run resets its simulators. These options control files on your Mac."
+                        : "Review files by session, including work in progress. Automatic cleanup is separate."
                 )
                 .foregroundStyle(.secondary).padding(.top, 7).padding(.bottom, 26)
                 if model.belowMinimum, let free = model.free {
@@ -105,7 +106,7 @@ struct RunSettings: View {
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 10) {
-                    Text("Session files").font(.system(size: 14, weight: .medium))
+                    Text("Ended sessions").font(.system(size: 14, weight: .medium))
                     if let count = model.lastCleanupCount {
                         HStack(spacing: 5) {
                             if count > 0 {
@@ -130,12 +131,20 @@ struct RunSettings: View {
             }
             .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
             .padding(.vertical, 4)
-            Button("Clean up now") { model.cleanUpNow() }.runButton()
+            Button("Clean up now") { confirmEnded = true }.runButton()
+                .alert("Clean up ended sessions?", isPresented: $confirmEnded) {
+                    Button("Cancel", role: .cancel) {}.keyboardShortcut(.defaultAction)
+                    Button("Remove temporary files", role: .destructive) { model.cleanUpNow() }
+                } message: {
+                    Text("Remove eligible temporary files from all ended sessions. This cannot be undone.")
+                }
         }.runGroup()
     }
 
     private var cleanup: some View {
         Group {
+            SessionFilesSection(model: model)
+            Text("Automatic cleanup").font(.headline).padding(.top, 28).padding(.bottom, 10)
             VStack(spacing: 0) {
                 Toggle(isOn: $limits.cleanReleased) {
                     RunDetail("After a successful reset", "Remove only the build for that run.")
@@ -163,7 +172,6 @@ struct RunSettings: View {
                 )
             ).padding(.top, 10)
             sessionCleanup.padding(.top, 10)
-            SessionHistory(model: model)
             Text("Redline leaves worktrees, shared caches, pinned builds and saved reports alone.")
                 .foregroundStyle(.secondary).padding(.top, 15)
             HStack {

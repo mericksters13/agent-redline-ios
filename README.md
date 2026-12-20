@@ -85,6 +85,8 @@ On a new Mac, choose **Use an agent** or **Set up manually**. Both paths require
 
 **Track agent sessions.** Select **Connect** in guided setup or **Connections**. For Codex, review each Redline session hook in **Settings > Hooks** or `/hooks`. For Claude Code, choose your profile before connecting and review the project folder if Claude asks. Start a new chat in each connected agent and ask it to run `pwd`. Connections shows missing permissions, hook activity and what to check next. Redline shows the edits the agent reports. You can enable [temporary cleanup for supported commands](docs/SIMULATOR-RUNS.md#track-sessions-and-temporary-files) below your minimum free space. Choose **Cleanup > Clean up now** to clear eligible temporary files from ended sessions earlier.
 
+**Review files while a session runs.** Open [Cleanup > Files by session](docs/SIMULATOR-RUNS.md#review-files-by-session) to compare disk use. Choose **Review files** to search by path, see sizes and show files in Finder. Deleting files can break an ongoing task. Redline shows your selection and asks for confirmation before permanent removal.
+
 **Build cleanup is optional.** All automatic cleanup switches start off. Use **Cleanup** to remove a finished run’s private build, clean when free space runs low, or remove unchanged files the agent registered in its Scratch folder. Redline leaves worktrees and shared build caches alone. [See what qualifies for cleanup](https://github.com/mericksters13/agent-redline-ios/blob/main/docs/SIMULATOR-RUNS.md#optional-cleanup).
 
 ## Try the demo

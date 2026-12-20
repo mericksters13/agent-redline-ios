@@ -20,6 +20,10 @@ struct FileStamp: Codable, Equatable {
         guard lstat(url.path(percentEncoded: false), &info) == 0 else {
             throw RunProblem("Cannot verify \(url.lastPathComponent).")
         }
+        try self.init(info)
+    }
+
+    init(_ info: stat) throws {
         isDirectory = info.st_mode & S_IFMT == S_IFDIR
         guard isDirectory || (info.st_mode & S_IFMT == S_IFREG && info.st_nlink == 1)
         else { throw RunProblem("Links and special files cannot be tracked.") }
@@ -29,11 +33,17 @@ struct FileStamp: Codable, Equatable {
         fraction = info.st_ctimespec.tv_nsec
     }
 
+    /// macOS exposes these two temporary folders through system links.
+    static func physicalPath(_ path: String) -> String {
+        if path.hasPrefix("/var/") || path.hasPrefix("/tmp/") { return "/private" + path }
+        return path
+    }
+
     /// Recheck identity relative to an open folder and never recursively remove a replacement.
     func removeIfUnchanged(_ url: URL) -> Bool {
         guard !isDirectory else { return false }
-        let path = url.deletingLastPathComponent().path(percentEncoded: false)
-        let directory = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        let path = Self.physicalPath(url.deletingLastPathComponent().path)
+        let directory = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
         guard directory >= 0 else { return false }
         defer { close(directory) }
         let name = url.lastPathComponent
@@ -48,7 +58,10 @@ struct FileStamp: Codable, Equatable {
             return unlinkat(directory, name, AT_NODELETEBUSY | AT_UNIQUE) == 0
         }
         #endif
-        // Older systems can check current readers but cannot combine that check with unlink.
+        if #available(macOS 26, *) {
+            return unlinkat(directory, name, AT_NODELETEBUSY) == 0
+        }
+        // macOS 15 can check current readers but cannot combine that check with unlink.
         var reader: pid_t = 0
         guard
             proc_listpidspath(
@@ -58,9 +71,26 @@ struct FileStamp: Codable, Equatable {
                 0,
                 &reader,
                 Int32(MemoryLayout<pid_t>.size)
-            ) == 0, (try? FileStamp(url)) == self
+            ) == 0, isClosedHere(), (try? FileStamp(url)) == self
         else { return false }
         return unlinkat(directory, name, 0) == 0
+    }
+
+    /// Check our own file descriptors independently.
+    ///
+    /// If a descriptor closes during proc_listpidspath, it can skip the rest of that process.
+    func isClosedHere() -> Bool {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: "/dev/fd") else { return false }
+        for name in names {
+            guard let fd = Int32(name) else { continue }
+            var info = stat()
+            guard fstat(fd, &info) == 0 else {
+                if errno == EBADF { continue }
+                return false
+            }
+            if info.st_dev == device && info.st_ino == inode { return false }
+        }
+        return true
     }
 
     /// Xcode creates links within its products.
