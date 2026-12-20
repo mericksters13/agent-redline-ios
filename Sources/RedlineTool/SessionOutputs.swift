@@ -65,8 +65,9 @@ extension SessionEvent {
         }
         return targets.prefix(32).compactMap { name in
             guard !name.hasPrefix("-"), name.utf8.count <= 1024 else { return nil }
-            let url = URL(filePath: name, relativeTo: base).standardizedFileURL
-            let path = url.path(percentEncoded: false)
+            // A new directory must have the same key before and after it exists.
+            let path = URL(filePath: name, directoryHint: .notDirectory, relativeTo: base)
+                .absoluteURL.standardizedFileURL.path
             guard path.hasPrefix(base.path + "/") || path.hasPrefix("/private/tmp/") || path.hasPrefix("/tmp/")
             else { return nil }
             return path

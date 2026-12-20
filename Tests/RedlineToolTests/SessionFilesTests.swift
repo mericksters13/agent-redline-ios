@@ -197,6 +197,8 @@ struct SessionFilesTests {
                 event.toolName = "Bash"
                 event.toolInput = .init(command: "mkdir -p nested")
             }
+            let expected = FileStamp.physicalPath(home.url.appending(component: name).path)
+            #expect(event.outputPaths.map(FileStamp.physicalPath) == [expected])
             _ = try store.receive(event, agent: agent, connection: connection.id)
             try create(home.url.appending(path: name == "nested" ? "nested/Folder/shot.png" : name))
             event = SessionEvent(
@@ -207,12 +209,28 @@ struct SessionFilesTests {
                 toolUseID: name,
                 toolInput: event.toolInput
             )
+            #expect(event.outputPaths.map(FileStamp.physicalPath) == [expected])
             _ = try store.receive(event, agent: agent, connection: connection.id)
         }
         let files = try inventory(session).files
-        #expect(files.count == 2)
+        #expect(files.map { URL(filePath: $0.path).lastPathComponent }.sorted() == ["created", "shot.png"])
         #expect(try remove(files, session) == 2)
         #expect(fm.fileExists(atPath: old.path))
+    }
+
+    @Test func directoryDestinationsKeepTheSamePathAcrossHooks() throws {
+        let folder = home.url.appending(component: "nested")
+        let expected = FileStamp.physicalPath(folder.path)
+        let event = SessionEvent(
+            sessionID: UUID().uuidString,
+            hookEventName: "PreToolUse",
+            cwd: home.url.path,
+            toolName: "Bash",
+            toolInput: .init(command: "mkdir -p ./nested/")
+        )
+        #expect(event.outputPaths.map(FileStamp.physicalPath) == [expected])
+        try create(folder.appending(component: "result"))
+        #expect(event.outputPaths.map(FileStamp.physicalPath) == [expected])
     }
 
     @Test func filesOfAnotherSessionInsideANewFolderStaySeparate() throws {
@@ -349,7 +367,7 @@ struct SessionFilesTests {
         #expect(summary.fileCount == 104 && summary.files.isEmpty)
     }
 
-    @Test func largeSelectionIsIndependentOfHookAndHistoryLimits() throws {
+    @Test func largeSelectionIsIndependentOfHookAndHistoryLimits() async throws {
         for _ in 0..<10 { _ = try start() }
         let session = try start()
         let folder = store.sessionFolder(session)
@@ -361,7 +379,11 @@ struct SessionFilesTests {
         let files = try inventory(session).files
         #expect(files.count == count)
         let late = try create(folder.appending(component: "late"))
-        #expect(try remove(files, session) == count)
+        // On older systems, checking every file for readers can occupy a test worker for several seconds.
+        let removed = try await offPool { [store, home] in
+            try store.removeSelected(files, session: session.id, home: home.url)
+        }
+        #expect(removed == count)
         #expect(fm.fileExists(atPath: late.path))
         #expect(try inventory(session).files.count == 1)
     }
