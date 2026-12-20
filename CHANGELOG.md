@@ -4,6 +4,25 @@ Notable changes to Redline. The format follows [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-20
+
+### Added
+
+- Connect Codex or Claude Code in guided setup. **Connections** shows missing permissions and which session events Redline has received. You can choose a Claude Code profile.
+- Start a managed simulator from a connected chat with [supported tools](docs/SIMULATOR-RUNS.md#simulator-starts-in-connected-chats), including XcodeBuildMCP. Redline queues supported starts when the device is busy, all slots are full or CPU use reaches the limit.
+- Compare tracked disk use in **Cleanup > Files by session**. Search by path, review file sizes and confirm which files to delete. Deleting a file from an active session can interrupt its work. [See what Redline can track](docs/SIMULATOR-RUNS.md#review-files-by-session).
+- Turn on automatic cleanup for temporary files from supported commands. Redline checks eligible files from ended sessions when free space falls below your minimum. Choose **Clean up now** to check earlier.
+- Type or paste simulator, disk and CPU limits. See when each run last changed status and move old screenshot reports to the Trash.
+
+### Changed
+
+- After a chat finishes a turn, Redline checks once a minute for [idle simulators](docs/SIMULATOR-RUNS.md#idle-simulators). After at least 30 minutes without activity, it can erase a simulator it started for that chat and release the slot. The chat stays open. Pending tools, subagents and reported background work keep the reservation.
+- Redline recognizes completed delegated Codex turns even when no one typed a prompt.
+
+### Upgrade
+
+Run `redline update` on the Mac. Open **Connections** to review any missing permissions. Codex may ask you to review new or changed hooks. Simulator management needs no project changes. For in-app reports, update the Swift package requirement to **Up to Next Minor Version** from **0.3.0** and rebuild the Debug app.
+
 ## [0.2.0] - 2026-12-13
 
 ### Added

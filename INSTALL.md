@@ -59,7 +59,7 @@ It installs the latest release when it is newer than the installed one, the same
 
 When the user has allowed it in `redline setup`, Claude Code runs `redline update` without a permission prompt. Otherwise Claude Code may ask the user first; if your safety check refuses the command, give it to the user to run. The desktop app also updates itself once a day, so an update is rarely needed by hand.
 
-If the user also wants to upgrade the Swift package, look for a dependency limited to 0.1.x. Change its minimum to `0.2.0` with the same up-to-next-minor rule, resolve dependencies and rebuild the Debug app. Updating the Mac alone leaves the project unchanged.
+If the user also wants to upgrade the Swift package, look for a dependency limited to 0.1.x or 0.2.x. Change its minimum to `0.3.0` with the same up-to-next-minor rule, resolve dependencies and rebuild the Debug app. Updating the Mac alone leaves the project unchanged.
 
 ## 2. Find the app's project
 
@@ -77,7 +77,7 @@ Find the iOS app target and its `@main` `App` struct. Redline needs an app that 
 The package details, for every project type:
 
 - URL: `https://github.com/mericksters13/agent-redline-ios.git`
-- Version: up to the next minor version from `0.2.0`, so 0.3.0 requires a deliberate upgrade
+- Version: up to the next minor version from `0.3.0`, so 0.4.0 requires a deliberate upgrade
 - Product: `Redline`; package identity: `agent-redline-ios`
 
 ## 3. Add the package to the app target
@@ -90,7 +90,7 @@ Add the package and the dependency, then regenerate the project:
 packages:
   Redline:
     url: https://github.com/mericksters13/agent-redline-ios.git
-    minorVersion: 0.2.0
+    minorVersion: 0.3.0
 targets:
   YourApp:
     dependencies:
@@ -109,7 +109,7 @@ Merge these into the existing `packages:` and the app target's `dependencies:`; 
 If the project lists its packages in `Tuist/Package.swift`, add the dependency there:
 
 ```swift
-.package(url: "https://github.com/mericksters13/agent-redline-ios.git", .upToNextMinor(from: "0.2.0")),
+.package(url: "https://github.com/mericksters13/agent-redline-ios.git", .upToNextMinor(from: "0.3.0")),
 ```
 
 and add `.external(name: "Redline")` to the app target's `dependencies` in `Project.swift`. Then:
@@ -119,12 +119,12 @@ tuist install
 tuist generate --no-open
 ```
 
-If the project lists packages in `Project.swift` instead, add `.remote(url: "https://github.com/mericksters13/agent-redline-ios.git", requirement: .upToNextMinor(from: "0.2.0"))` to its `packages:` and `.package(product: "Redline")` to the app target's dependencies, then run `tuist generate --no-open`.
+If the project lists packages in `Project.swift` instead, add `.remote(url: "https://github.com/mericksters13/agent-redline-ios.git", requirement: .upToNextMinor(from: "0.3.0"))` to its `packages:` and `.package(product: "Redline")` to the app target's dependencies, then run `tuist generate --no-open`.
 
 ### Swift package app (`Package.swift`)
 
 ```swift
-.package(url: "https://github.com/mericksters13/agent-redline-ios.git", .upToNextMinor(from: "0.2.0"))
+.package(url: "https://github.com/mericksters13/agent-redline-ios.git", .upToNextMinor(from: "0.3.0"))
 // in the app target's dependencies:
 .product(name: "Redline", package: "agent-redline-ios")
 ```
@@ -134,9 +134,9 @@ If the project lists packages in `Project.swift` instead, add `.remote(url: "htt
 Adding a package means editing `project.pbxproj`, which Xcode normally writes itself. A mistake there can stop the project from opening. Work like this:
 
 1. If the project folder is a git repository, check that `project.pbxproj` has no uncommitted changes, so your edit can be undone with `git checkout -- <path>/project.pbxproj`. Otherwise copy the file first.
-2. If the `xcodeproj` Ruby gem is installed (`gem list xcodeproj`), use it to add the package; it writes the file the way Xcode does. Otherwise edit the file by hand. You need three new objects, each with a new unique 24-character hexadecimal ID: an `XCRemoteSwiftPackageReference` (the URL, with `requirement = { kind = upToNextMinorVersion; minimumVersion = 0.2.0; }`), an `XCSwiftPackageProductDependency` (`package` set to that reference, `productName = Redline`), and a `PBXBuildFile` with `productRef` set to the product dependency. Then add the reference to the project's `packageReferences`, the product dependency to the app target's `packageProductDependencies`, and the build file to the `files` of the app target's Frameworks build phase.
+2. If the `xcodeproj` Ruby gem is installed (`gem list xcodeproj`), use it to add the package; it writes the file the way Xcode does. Otherwise edit the file by hand. You need three new objects, each with a new unique 24-character hexadecimal ID: an `XCRemoteSwiftPackageReference` (the URL, with `requirement = { kind = upToNextMinorVersion; minimumVersion = 0.3.0; }`), an `XCSwiftPackageProductDependency` (`package` set to that reference, `productName = Redline`), and a `PBXBuildFile` with `productRef` set to the product dependency. Then add the reference to the project's `packageReferences`, the product dependency to the app target's `packageProductDependencies`, and the build file to the `files` of the app target's Frameworks build phase.
 3. Check the result: `xcodebuild -list -project <App>.xcodeproj` must succeed, and so must the build in step 5.
-4. If anything fails, or you are not confident in the edit, restore the file and ask the user to add the package in Xcode instead: File > Add Package Dependencies, enter `https://github.com/mericksters13/agent-redline-ios.git`, choose Up to Next Minor Version from `0.2.0`, and add the `Redline` library to the app target. Tell them you will do the rest when they are done.
+4. If anything fails, or you are not confident in the edit, restore the file and ask the user to add the package in Xcode instead: File > Add Package Dependencies, enter `https://github.com/mericksters13/agent-redline-ios.git`, choose Up to Next Minor Version from `0.3.0`, and add the `Redline` library to the app target. Tell them you will do the rest when they are done.
 
 ## 4. Add `.redline()` to the root view
 
