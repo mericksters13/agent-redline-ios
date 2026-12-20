@@ -147,8 +147,8 @@ Redline limits this feature to 128 calls and 256 tracked files per session. Thes
 After a matched tool call, Redline records regular files directly inside its private folder.
 It waits for the session end and release of all linked simulator reservations before checking them again.
 A quiet chat or a finished answer does not end a session. A missing end event can leave a session open.
-Redline keeps interrupted work, changed files, links and files in use. Older systems check for open handles
-before removal. On macOS 27 with the new SDK the system also checks for busy files at removal.
+Redline keeps interrupted work, changed files and links. On macOS 26 and later, the system checks for
+open files at deletion. On macOS 15, Redline checks before deletion and can miss a file another process opens.
 A reference saved for future use is invisible to this check. Keep lasting outputs outside the temporary folder.
 
 For a command that supplies a matching session ID, `redline scratch <filename> < input` creates a new registered file.

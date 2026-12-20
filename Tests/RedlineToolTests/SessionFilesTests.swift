@@ -60,6 +60,17 @@ struct SessionFilesTests {
         #expect(try inventory(a).active)
     }
 
+    @Test func localReaderCheckSurvivesClosedDescriptors() throws {
+        let file = try create(home.url.appending(component: "busy"))
+        let stamp = try FileStamp(file)
+        let earlier = try FileHandle(forReadingFrom: file)
+        let reader = try FileHandle(forReadingFrom: file)
+        try earlier.close()
+        #expect(!stamp.isClosedHere())
+        try reader.close()
+        #expect(stamp.isClosedHere())
+    }
+
     @Test func protectedAndChangedFilesSurvive() throws {
         let session = try start()
         let folder = export(session)

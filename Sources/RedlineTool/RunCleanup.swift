@@ -58,7 +58,10 @@ struct FileStamp: Codable, Equatable {
             return unlinkat(directory, name, AT_NODELETEBUSY | AT_UNIQUE) == 0
         }
         #endif
-        // Older systems can check current readers but cannot combine that check with unlink.
+        if #available(macOS 26, *) {
+            return unlinkat(directory, name, AT_NODELETEBUSY) == 0
+        }
+        // macOS 15 can check current readers but cannot combine that check with unlink.
         var reader: pid_t = 0
         guard
             proc_listpidspath(
@@ -68,9 +71,26 @@ struct FileStamp: Codable, Equatable {
                 0,
                 &reader,
                 Int32(MemoryLayout<pid_t>.size)
-            ) == 0, (try? FileStamp(url)) == self
+            ) == 0, isClosedHere(), (try? FileStamp(url)) == self
         else { return false }
         return unlinkat(directory, name, 0) == 0
+    }
+
+    /// Check our own file descriptors independently.
+    ///
+    /// If a descriptor closes during proc_listpidspath, it can skip the rest of that process.
+    func isClosedHere() -> Bool {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: "/dev/fd") else { return false }
+        for name in names {
+            guard let fd = Int32(name) else { continue }
+            var info = stat()
+            guard fstat(fd, &info) == 0 else {
+                if errno == EBADF { continue }
+                return false
+            }
+            if info.st_dev == device && info.st_ino == inode { return false }
+        }
+        return true
     }
 
     /// Xcode creates links within its products.
