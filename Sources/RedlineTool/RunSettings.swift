@@ -3,9 +3,12 @@ import SwiftUI
 
 struct RunSettings: View {
     let model: RunModel
+    var motion = RunMotion()
     @State private var limits = RunLimits()
     @State private var draft = RunLimitDraft(RunLimits())
     @State private var remove: SimulatorRun?
+    @State private var saved = false
+    @State private var confirmEnded = false
 
     private var proposed: RunLimits? {
         model.page == .limits ? draft.applying(to: limits) : limits
@@ -15,18 +18,26 @@ struct RunSettings: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
-                    Text(model.page == .limits ? "Limits for new runs" : "Automatic cleanup")
+                    Text(model.page == .limits ? "Limits for new runs" : "Cleanup")
                         .font(.title.weight(.semibold))
                     Spacer()
-                    Button("Save settings") {
-                        if let proposed { model.update(proposed) }
+                    HStack(spacing: 12) {
+                        if saved {
+                            Label("Saved", systemImage: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                                .transition(motion.reveal)
+                        }
+                        Button("Save settings") {
+                            if let proposed { model.update(proposed) { saved = true } }
+                        }
+                        .runButton(primary: true).disabled(proposed == nil || proposed == model.ledger.limits)
                     }
-                    .runButton(primary: true).disabled(proposed == nil || proposed == model.ledger.limits)
+                    .animation(motion.change, value: saved)
                 }
                 Text(
                     model.page == .limits
                         ? "Redline checks this Mac before starting a run. Active runs continue."
-                        : "Every finished run resets its simulators. These options control files on your Mac."
+                        : "Review files by session, including work in progress. Automatic cleanup is separate."
                 )
                 .foregroundStyle(.secondary).padding(.top, 7).padding(.bottom, 26)
                 if model.belowMinimum, let free = model.free {
@@ -47,6 +58,12 @@ struct RunSettings: View {
         .onChange(of: model.ledger.limits, initial: true) { _, new in
             limits = new
             draft = RunLimitDraft(new)
+        }
+        .onChange(of: proposed) { saved = false }
+        .task(id: saved) {
+            guard saved else { return }
+            do { try await Task.sleep(for: .seconds(1.6)) } catch { return }
+            saved = false
         }
         .alert(
             "Remove this build?",
@@ -85,8 +102,49 @@ struct RunSettings: View {
         }
     }
 
+    private var sessionCleanup: some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 10) {
+                    Text("Ended sessions").font(.system(size: 14, weight: .medium))
+                    if let count = model.lastCleanupCount {
+                        HStack(spacing: 5) {
+                            if count > 0 {
+                                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                                    .accessibilityHidden(true)
+                                Text(count == 1 ? "Removed 1 temporary file." : "Removed \(count) temporary files.")
+                            } else {
+                                Text("No temporary files could be removed.")
+                            }
+                        }
+                        .foregroundStyle(.secondary)
+                        // Replace the previous confirmation when the count changes.
+                        .id(count)
+                        .transition(motion.reveal)
+                    }
+                }
+                .animation(motion.change, value: model.lastCleanupCount)
+                Text(
+                    "Remove unchanged temporary files from ended sessions now, regardless of the disk limit or automatic settings."
+                )
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
+            .padding(.vertical, 4)
+            Button("Clean up now") { confirmEnded = true }.runButton()
+                .alert("Clean up ended sessions?", isPresented: $confirmEnded) {
+                    Button("Cancel", role: .cancel) {}.keyboardShortcut(.defaultAction)
+                    Button("Remove temporary files", role: .destructive) { model.cleanUpNow() }
+                } message: {
+                    Text("Remove eligible temporary files from all ended sessions. This cannot be undone.")
+                }
+        }.runGroup()
+    }
+
     private var cleanup: some View {
         Group {
+            SessionFilesSection(model: model)
+            Text("Automatic cleanup").font(.headline).padding(.top, 28).padding(.bottom, 10)
             VStack(spacing: 0) {
                 Toggle(isOn: $limits.cleanReleased) {
                     RunDetail("After a successful reset", "Remove only the build for that run.")
@@ -100,9 +158,20 @@ struct RunSettings: View {
                 }
                 Divider()
                 Toggle(isOn: $limits.cleanScratch) {
-                    RunDetail("When a session ends", "Remove only unchanged temporary files the agent registered.")
+                    RunDetail(
+                        "Registered temporary files",
+                        "Remove unchanged files from ended sessions below \(limits.minimumGB) GB free."
+                    )
                 }
             }.toggleStyle(.switch).runGroup()
+            TemporaryRouting(
+                minimumGB: limits.minimumGB,
+                enabled: Binding(
+                    get: { limits.routeTemporary == true },
+                    set: { limits.routeTemporary = $0 }
+                )
+            ).padding(.top, 10)
+            sessionCleanup.padding(.top, 10)
             Text("Redline leaves worktrees, shared caches, pinned builds and saved reports alone.")
                 .foregroundStyle(.secondary).padding(.top, 15)
             HStack {

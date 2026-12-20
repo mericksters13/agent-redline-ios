@@ -6,15 +6,13 @@ struct SetupInstructions: View {
     let manual: Bool
     @State private var showCommands = false
     @State private var showRules = false
-    @State private var copied: String?
-    @State private var copyFailed = false
 
     static let rules = """
         ## Simulator runs
 
         Use Redline for simulator work in this project. Check redline sim catalog and redline sim status first. Reuse matching managed simulators. Ask before creating a simulator, changing limits or using another tool.
 
-        Use redline sim run with a unique request ID and a session name. Request all devices together. If queued, wait with the same request. Use only the devices returned for a running job. Leave personal simulators alone.
+        Use redline sim run with a unique request ID and a session name. Request one device or a pair per run. Use separate runs for three or more devices. If queued, wait with the same request. Use only the devices returned for a running job. Leave personal simulators alone.
 
         Finish each run with redline sim finish and check the reset result. Report any failures. End the session with redline sim end after all its jobs finish.
         """
@@ -43,7 +41,7 @@ struct SetupInstructions: View {
                     HStack {
                         Text("Setup prompt").font(.headline)
                         Spacer()
-                        copy("Copy prompt", text: RunWorkflow.prompt, primary: true)
+                        SetupCopyButton(title: "Copy prompt", text: RunWorkflow.prompt, primary: true)
                     }
                     Text(RunWorkflow.prompt).font(.system(size: 14)).lineSpacing(3).textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
@@ -67,7 +65,7 @@ struct SetupInstructions: View {
                 HStack {
                     Spacer()
                     Button("Done") { showRules = false }.keyboardShortcut(.cancelAction)
-                    copy("Copy instructions", text: Self.rules, primary: true)
+                    SetupCopyButton(title: "Copy instructions", text: Self.rules, primary: true)
                 }
             }.frame(width: 560).padding(24)
         }
@@ -87,23 +85,32 @@ struct SetupInstructions: View {
         }
     }
 
-    private func copy(_ title: String, text: String, primary: Bool) -> some View {
+}
+
+struct SetupCopyButton: View {
+    let title: String
+    let text: String
+    let primary: Bool
+    @State private var copied = false
+    @State private var copyFailed = false
+
+    var body: some View {
         Button {
             let board = NSPasteboard.general
             board.clearContents()
             copyFailed = !board.setString(text, forType: .string)
-            copied = title
+            copied = true
         } label: {
             Label {
-                Text(copied == title ? (copyFailed ? "Copy failed" : "Copied") : title)
+                Text(copied ? (copyFailed ? "Copy failed" : "Copied") : title)
             } icon: {
-                if copied == title && !copyFailed { Image(systemName: "checkmark") } else { RunIcon.copy }
+                if copied && !copyFailed { Image(systemName: "checkmark") } else { RunIcon.copy }
             }
         }.runButton(primary: primary)
             .task(id: copied) {
-                guard copied == title else { return }
+                guard copied else { return }
                 do { try await Task.sleep(for: .seconds(1.6)) } catch { return }
-                copied = nil
+                copied = false
             }
     }
 }

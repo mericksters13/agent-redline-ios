@@ -4,6 +4,7 @@ import SwiftUI
 struct RunList: View {
     @Environment(\.colorScheme) private var scheme
     let model: RunModel
+    let highlighted: Set<UUID>
 
     var body: some View {
         let ledger = model.ledger
@@ -29,7 +30,7 @@ struct RunList: View {
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 0) {
+                        VStack(alignment: .leading, spacing: 0) {
                             section(
                                 "Active",
                                 ledger.runs.filter { $0.phase.holdsDevice && $0.phase != .isolated },
@@ -60,44 +61,62 @@ struct RunList: View {
                     Spacer(minLength: 4)
                     Text("Agent workflow").fontWeight(.medium).fixedSize()
                     RunIcon.chevron.foregroundStyle(.secondary)
-                }.padding(.horizontal, 22).frame(minHeight: 56).contentShape(.rect)
+                }.runPanelBar(horizontalInset: 22).contentShape(.rect)
             }.buttonStyle(.plain)
         }
+    }
+
+    private func helpText(for run: SimulatorRun) -> String {
+        let detail = run.reason ?? run.request.task
+        guard let date = run.statusDate else { return detail }
+        return "\(detail)\n\(run.phase.rawValue.capitalized) · \(date.formatted(date: .abbreviated, time: .standard))"
     }
 
     @ViewBuilder
     private func section(_ title: String, _ runs: [SimulatorRun], _ selected: UUID?) -> some View {
         if !runs.isEmpty {
-            HStack(spacing: 8) {
-                Text(title).fontWeight(.semibold)
-                Text(String(runs.count)).font(.subheadline).foregroundStyle(.secondary)
-            }
-            .padding(.leading, 14).frame(height: 36).padding(.top, 10)
-            .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
-            ForEach(runs) { run in
-                let active = selected == run.id
-                let color = run.phase.color(for: scheme)
-                Button {
-                    model.show(run)
-                } label: {
-                    HStack(spacing: 12) {
-                        run.phase.icon(small: false).foregroundStyle(color).frame(width: 20)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(run.request.task)
-                                .font(.system(size: 14, weight: active ? .semibold : .medium)).lineLimit(2)
-                            Text(run.request.agent + "   ·   " + run.request.deviceNames)
-                                .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                        }
-                        Spacer(minLength: 0)
-                        Text(run.phase.rawValue.capitalized).font(.subheadline.weight(.medium))
-                            .foregroundStyle(color).fixedSize()
-                    }
-                    .padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 65)
-                    .background(.primary.opacity(active ? 0.06 : 0), in: .rect(cornerRadius: 8))
-                    .contentShape(.rect)
+            // A shared lazy stack can reuse the old status when a run moves between sections.
+            LazyVStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 8) {
+                    Text(title).fontWeight(.semibold)
+                    Text(String(runs.count)).font(.subheadline).foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
-                .help(run.reason ?? run.request.task)
+                .padding(.leading, 14).frame(height: 36).padding(.top, 10)
+                .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+                ForEach(runs) { run in
+                    let active = selected == run.id
+                    let color = run.phase.color(for: scheme)
+                    Button {
+                        model.show(run)
+                    } label: {
+                        HStack(spacing: 12) {
+                            run.phase.icon(small: false).foregroundStyle(color).frame(width: 20)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(run.request.task)
+                                    .font(.system(size: 14, weight: active ? .semibold : .medium)).lineLimit(2)
+                                Text(run.request.agent + "   ·   " + run.request.deviceNames)
+                                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                            }
+                            Spacer(minLength: 0)
+                            VStack(alignment: .trailing, spacing: 4) {
+                                Text(run.phase.rawValue.capitalized).font(.subheadline.weight(.medium))
+                                    .foregroundStyle(color)
+                                    .statusHighlight(highlighted.contains(run.id))
+                                if let date = run.statusDate {
+                                    Text(.currentDate, format: RunAge(since: date))
+                                        .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                                        .accessibilityLabel(date.formatted(date: .abbreviated, time: .standard))
+                                }
+                            }
+                            .fixedSize()
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 65)
+                        .background(.primary.opacity(active ? 0.06 : 0), in: .rect(cornerRadius: 8))
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+                    .help(helpText(for: run))
+                }
             }
         }
     }

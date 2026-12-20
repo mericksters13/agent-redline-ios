@@ -9,7 +9,7 @@ struct GuidedSetup: View {
         var label: String {
             switch self {
             case .welcome: "Welcome"
-            case .workflow: "Agent workflow"
+            case .workflow: "Agent permissions"
             case .limits: "Mac limits"
             case .simulator: "Simulator"
             case .verify: "Check setup"
@@ -18,6 +18,7 @@ struct GuidedSetup: View {
     }
 
     let model: RunModel
+    var motion = RunMotion()
     @State private var step = Step.welcome
     @State private var manual = false
     @State private var busy = false
@@ -26,6 +27,7 @@ struct GuidedSetup: View {
     @State private var draft = RunLimitDraft(RunLimits())
     @State private var checked: ManagedSimulator?
     @State private var agents: [HubWindowModel.AgentRow]?
+    @State private var checkedLinks: [String: SessionLink]?
     @State private var reservationError: String?
 
     private let cores = ProcessInfo.processInfo.activeProcessorCount
@@ -41,7 +43,7 @@ struct GuidedSetup: View {
                     Text("Step \(step.rawValue + 1) of \(Step.allCases.count)").foregroundStyle(.secondary)
                     Spacer()
                     if !verified {
-                        Button(step == .verify && agents != nil ? "Finish later" : "Skip setup") { dismiss() }
+                        Button("Finish later") { leaveSetup(completed: false) }
                             .runButton()
                     }
                 }.padding(.horizontal, 26).frame(height: 64)
@@ -53,12 +55,30 @@ struct GuidedSetup: View {
                             case .welcome: welcome
                             case .workflow:
                                 heading(
-                                    manual ? "Run from your project" : "Set up your agent",
-                                    manual
-                                        ? "Use the Redline command in Terminal."
-                                        : "Ask your agent to check Xcode and reuse managed simulators."
+                                    "Connect your agents",
+                                    "Choose Codex, Claude Code or both. Each connected agent must pass."
                                 )
-                                SetupInstructions(manual: manual)
+                                SessionConnections(model: model)
+                                if let error = model.error {
+                                    Text(error).foregroundStyle(.red)
+                                }
+                                Divider()
+                                if manual || model.permissionsReady {
+                                    SetupInstructions(manual: manual)
+                                } else {
+                                    DisclosureGroup("Project setup instructions") {
+                                        SetupInstructions(manual: false)
+                                    }
+                                }
+                                if !model.sessionLog.links.isEmpty {
+                                    TemporaryRouting(
+                                        minimumGB: model.ledger.limits.minimumGB,
+                                        enabled: Binding(
+                                            get: { model.ledger.limits.routeTemporary == true },
+                                            set: { model.setRouting($0) }
+                                        )
+                                    )
+                                }
                             case .limits: thresholds
                             case .simulator: simulator
                             case .verify: verification
@@ -67,7 +87,10 @@ struct GuidedSetup: View {
                         .frame(maxWidth: 656, alignment: .leading)
                         .padding(.vertical, 24).padding(.horizontal, 28)
                         .frame(maxWidth: .infinity, minHeight: space.size.height)
-                    }.id(step)
+                    }
+                    // Start each step at the top with its own entrance.
+                    .modifier(RunPageEntrance())
+                    .id(step)
                 }
                 Divider()
                 footer
@@ -77,7 +100,13 @@ struct GuidedSetup: View {
         .background(.primary.opacity(0.04))
         .background(.background)
         .ignoresSafeArea(.container, edges: .top)
-        .disabled(busy)
+        .disabled(busy || model.busy)
+        .onAppear {
+            if model.ledger.setupPending == true && step == .welcome { step = .workflow }
+        }
+        .onChange(of: model.sessionLog.links) {
+            if step == .verify && agents != nil { invalidateChecks() }
+        }
         .onChange(of: model.ledger.limits) {
             if step == .verify { invalidateChecks() }
         }
@@ -96,6 +125,7 @@ struct GuidedSetup: View {
                     Group {
                         if past {
                             Image(systemName: "checkmark").foregroundStyle(.green)
+                                .transition(motion.reduced ? .opacity : .scale(scale: 0.7).combined(with: .opacity))
                         } else {
                             Text("\(item.rawValue + 1)")
                         }
@@ -110,6 +140,7 @@ struct GuidedSetup: View {
                 .foregroundStyle(current ? .primary : .secondary)
                 .padding(.horizontal, 10).frame(height: 39)
                 .background(.primary.opacity(current ? 0.065 : 0), in: .rect(cornerRadius: 8))
+                .animation(motion.change, value: step)
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(current ? .isSelected : [])
             }
@@ -132,7 +163,7 @@ struct GuidedSetup: View {
         Group {
             heading(
                 "Welcome to Redline",
-                "Give each job its own simulator. Set limits for this Mac, then check that Redline can reserve a device."
+                "Connect Codex or Claude Code, set limits for this Mac and check that Redline can reserve a simulator."
             )
             VStack(spacing: 12) {
                 method(
@@ -165,6 +196,7 @@ struct GuidedSetup: View {
                 .overlay {
                     RoundedRectangle(cornerRadius: 11).strokeBorder(.primary.opacity(manual == value ? 0.75 : 0))
                 }
+                .animation(motion.feedback, value: manual)
                 .contentShape(.rect)
         }.buttonStyle(.plain).accessibilityAddTraits(manual == value ? .isSelected : [])
     }
@@ -248,18 +280,41 @@ struct GuidedSetup: View {
         }
     }
 
-    private var verified: Bool { checked != nil && agents?.contains(where: { $0.health == .working }) == true }
+    @ViewBuilder private var sessionChecks: some View {
+        ForEach(Agent.allCases, id: \.rawValue) { agent in
+            if model.sessionLog.links[agent.rawValue] != nil {
+                let health = model.health(agent)
+                Divider()
+                result("\(agent.name) hooks", health.guidance(agent), passed: health.permitsSetup)
+            }
+        }
+    }
+
+    private var verified: Bool {
+        guard let agents, checked != nil, model.permissionsReady, checkedLinks == model.sessionLog.links else {
+            return false
+        }
+        return Self.accessReady(agents, selected: model.linkedAgents)
+    }
+
+    static func accessReady(_ rows: [HubWindowModel.AgentRow], selected: [Agent]) -> Bool {
+        !selected.isEmpty
+            && selected.allSatisfy { agent in
+                rows.contains { $0.id == agent.rawValue && $0.health == .working }
+            }
+    }
 
     static func resultTitle(agents: [HubWindowModel.AgentRow]?, reserved: Bool) -> String {
         guard let agents else { return "Check your setup" }
         let ready = agents.filter { $0.health == .working }.map(\.name)
-        guard reserved, !ready.isEmpty else { return "Setup needs attention" }
+        guard reserved, !ready.isEmpty, ready.count == agents.count else { return "Setup needs attention" }
         return "Ready with " + ready.joined(separator: " and ")
     }
 
     @ViewBuilder private var verification: some View {
         heading(
-            Self.resultTitle(agents: agents, reserved: checked != nil),
+            !model.permissionsReady
+                ? "Setup needs attention" : Self.resultTitle(agents: agents, reserved: checked != nil),
             "Check local agent access and reserve one simulator briefly. This sends no message and does not build or erase anything."
         )
         VStack(spacing: 0) {
@@ -275,7 +330,7 @@ struct GuidedSetup: View {
                     )
                 }
             } else {
-                result("Agent access", "Check for a responding Codex app or a ready Claude Code command.", passed: nil)
+                result("Agent access", "Check access for each connected agent.", passed: nil)
             }
             Divider()
             result(
@@ -284,11 +339,16 @@ struct GuidedSetup: View {
                     .label ?? "Choose a simulator.",
                 passed: checked != nil ? true : (reservationError != nil ? false : nil)
             )
+            sessionChecks
         }.runGroup()
-        Text(
-            "One working agent is enough. Only jobs started through Redline enter the queue. These checks do not test project builds or report delivery."
-        )
-        .foregroundStyle(.secondary)
+        if !model.permissionsReady {
+            Button("Review agent permissions") {
+                invalidateChecks()
+                step = .workflow
+            }.runButton()
+        } else {
+            Text("Redline checks report delivery separately in Connections.").foregroundStyle(.secondary)
+        }
     }
 
     private func result(_ title: String, _ detail: String, passed: Bool?) -> some View {
@@ -331,7 +391,14 @@ struct GuidedSetup: View {
                     }
                 }.runButton()
             }
-            if let problem { Text(problem).foregroundStyle(.red).textSelection(.enabled) }
+            if let problem {
+                Text(problem).foregroundStyle(.red).textSelection(.enabled)
+            } else if step == .workflow && !model.permissionsReady {
+                Text(
+                    model.linkedAgents.isEmpty ? "Connect at least one agent." : "Finish the checks above to continue."
+                )
+                .foregroundStyle(.secondary)
+            }
             Spacer()
             if busy { ProgressView().controlSize(.small) }
             if step == .verify && verified {
@@ -339,6 +406,8 @@ struct GuidedSetup: View {
             }
             Button(actionTitle) { advance() }
                 .runButton(primary: true)
+                .disabled(step == .workflow && !model.permissionsReady)
+                .disabled(step == .verify && model.checkingTrust)
                 .disabled(step == .limits && limits == nil)
                 .disabled(step == .simulator && (model.checkingCatalog || model.profile == nil))
         }.padding(.horizontal, 26).padding(.vertical, 17)
@@ -353,6 +422,7 @@ struct GuidedSetup: View {
     private func invalidateChecks() {
         checked = nil
         agents = nil
+        checkedLinks = nil
         reservationError = nil
     }
 
@@ -375,9 +445,20 @@ struct GuidedSetup: View {
         }
     }
 
-    private func dismiss() {
+    private func leaveSetup(completed: Bool) {
         perform {
-            try await model.store.dismissSetup()
+            if completed {
+                guard verified, let checked, let checkedLinks else { return }
+                do {
+                    try await model.store.completeSetup(links: checkedLinks, device: checked)
+                } catch {
+                    invalidateChecks()
+                    await model.checkConnections()
+                    throw error
+                }
+            } else {
+                try await model.store.pauseSetup()
+            }
             await model.refresh()
             model.page = .runs
             model.showingSetup = false
@@ -386,8 +467,17 @@ struct GuidedSetup: View {
 
     private func advance() {
         switch step {
-        case .welcome: step = .workflow
-        case .workflow: reviewLimits()
+        case .welcome:
+            step = .workflow
+            Task { await model.checkConnections() }
+        case .workflow:
+            guard model.permissionsReady else { return }
+            perform {
+                await model.checkConnections()
+                guard model.permissionsReady else { return }
+                try await model.store.pauseSetup()
+                reviewLimits()
+            }
         case .limits:
             guard let limits else { return }
             perform {
@@ -410,7 +500,7 @@ struct GuidedSetup: View {
                 step = .verify
             }
         case .verify:
-            if verified { dismiss() } else { verify() }
+            if verified { leaveSetup(completed: true) } else { verify() }
         }
     }
 
@@ -418,11 +508,20 @@ struct GuidedSetup: View {
         guard let profile = model.profile else { return }
         perform {
             invalidateChecks()
-            async let access = HubWindowModel.loadAgentRows(HubWindowModel.loadInstalledAgents())
+            await model.checkConnections()
+            guard model.permissionsReady else { return }
+            let links = model.sessionLog.links
+            async let access = HubWindowModel.loadAgentRows(model.linkedAgents, sessionLinks: links)
             do { checked = try await model.store.checkReservation(profile) } catch {
                 reservationError = error.localizedDescription
             }
-            agents = await access
+            let rows = await access
+            guard links == model.sessionLog.links else {
+                invalidateChecks()
+                throw RunProblem("The connections changed. Check again.")
+            }
+            checkedLinks = links
+            agents = rows
         }
     }
 

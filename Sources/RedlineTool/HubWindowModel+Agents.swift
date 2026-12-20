@@ -69,15 +69,44 @@ extension HubWindowModel {
         }
     }
 
-    /// A row for each of `agents`, from checking the path delivery takes to its chats, the same way
-    /// delivery takes it.
-    ///
-    /// Runs off the main actor.
+    /// Check sign-in for the selected profile without starting a chat or changing the default profile.
+    nonisolated static func sessionCommand(_ agent: Agent, link: SessionLink, command: URL?) -> AgentRow {
+        guard let command else {
+            return AgentRow(
+                agent,
+                state: "Command not found",
+                health: .broken,
+                advice: "Install \(agent.name) and check again."
+            )
+        }
+        var environment = ProcessInfo.processInfo.environment
+        if agent == .claude { environment["CLAUDE_CONFIG_DIR"] = link.claudeFolder }
+        let arguments = agent == .claude ? ["auth", "status"] : ["login", "status"]
+        guard CommandOutput.run(command, arguments, environment: environment) != nil else {
+            let advice =
+                agent == .claude
+                ? "Check the command and sign in with the Claude Code profile you connected."
+                : "Open the Codex app or check your Codex CLI sign-in."
+            return AgentRow(agent, state: "Cannot verify sign-in", health: .broken, advice: advice)
+        }
+        return AgentRow(agent, state: agent == .codex ? "Signed in to the Codex CLI" : "Signed in", health: .working)
+    }
+
+    /// Check session access for guided setup or report delivery for Connections.
     @concurrent
-    nonisolated static func loadAgentRows(_ agents: [Agent]) async -> [AgentRow] {
+    nonisolated static func loadAgentRows(
+        _ agents: [Agent],
+        sessionLinks: [String: SessionLink]? = nil
+    ) async -> [AgentRow] {
         await withCheckedContinuation { continuation in
             checker.async {
                 let rows = agents.map { agent in
+                    if let link = sessionLinks?[agent.rawValue] {
+                        if agent == .codex, CodexApp.checkHandshake() == .answered {
+                            return AgentRow(.codex, state: "App connected", health: .working)
+                        }
+                        return sessionCommand(agent, link: link, command: AgentCommand.locate(agent))
+                    }
                     switch agent {
                     case .claude:
                         return claudeRow(ClaudeCLI.checkReadiness(recheckingFailure: true))

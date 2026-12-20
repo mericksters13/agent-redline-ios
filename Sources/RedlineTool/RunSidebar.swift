@@ -13,6 +13,8 @@ struct RedlineWordmark: View {
 
 struct RunSidebar: View {
     let model: RunModel
+    var motion = RunMotion()
+    @State private var hovered: RunModel.Page?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -24,6 +26,10 @@ struct RunSidebar: View {
             item(.reports)
             item(.connections)
             item(.workflow)
+            if model.ledger.setupPending == true {
+                Button("Resume setup") { model.showingSetup = true }
+                    .runButton(primary: true).padding(.leading, 9)
+            }
             section("Settings").padding(.top, 12)
             item(.limits)
             item(.cleanup)
@@ -55,8 +61,23 @@ struct RunSidebar: View {
                 }
             }
             .padding(.horizontal, 11).frame(minHeight: 34)
-            .background(.primary.opacity(selected ? 0.07 : 0), in: .rect(cornerRadius: 7))
+            .background {
+                RoundedRectangle(cornerRadius: 7)
+                    .fill(.primary.opacity(selected ? 0.07 : (hovered == page ? 0.04 : 0)))
+                    .animation(motion.feedback, value: hovered == page)
+                    .animation(motion.change, value: selected)
+            }
+            .overlay(alignment: .leading) {
+                Capsule().fill(.red).frame(width: 2.5, height: 16)
+                    .scaleEffect(y: selected || motion.reduced ? 1 : 0.3)
+                    .opacity(selected ? 1 : 0)
+                    .animation(motion.change, value: selected)
+                    .accessibilityHidden(true)
+            }
             .contentShape(.rect)
+        }
+        .onHover { inside in
+            if inside { hovered = page } else if hovered == page { hovered = nil }
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

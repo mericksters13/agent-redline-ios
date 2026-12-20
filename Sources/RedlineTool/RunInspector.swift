@@ -5,6 +5,7 @@ import SwiftUI
 struct RunInspector: View {
     let model: RunModel
     let run: SimulatorRun
+    let highlighted: Bool
     @State private var confirming: SimulatorRun.Phase?
     @Environment(\.colorScheme) private var scheme
 
@@ -18,7 +19,7 @@ struct RunInspector: View {
                     Button(actionTitle) { confirming = run.phase }.runButton()
                 default: EmptyView()
                 }
-            }.padding(.horizontal, 23).frame(minHeight: 56)
+            }.runPanelBar(horizontalInset: 23)
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -28,6 +29,7 @@ struct RunInspector: View {
                         run.phase.icon(small: true)
                     }
                     .font(.subheadline.weight(.medium)).foregroundStyle(run.phase.color(for: scheme))
+                    .statusHighlight(highlighted)
                     Text(run.request.task).font(.title2.weight(.semibold))
                         .textSelection(.enabled).padding(.top, 8)
                     Text(run.request.scheme + "   /   " + run.request.agent).foregroundStyle(.secondary)
@@ -45,7 +47,7 @@ struct RunInspector: View {
             }
             if run.device != nil || run.phase == .queued {
                 Divider()
-                footer.padding(.horizontal, 23).frame(minHeight: 70)
+                footer.runPanelBar(horizontalInset: 23)
             }
         }
         .alert(
@@ -105,6 +107,15 @@ struct RunInspector: View {
                 Spacer()
                 Text(run.deviceIDs.count == 1 ? "1 simulator" : "2 simulators")
             }.font(.subheadline).foregroundStyle(.secondary).padding(.top, 14)
+            if run.sessionBoot == true, run.bootedAt != nil {
+                Text(
+                    "After 30 minutes without chat or tool activity, Redline checks for unfinished work before erasing this simulator."
+                )
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 10)
+            }
         } else if let saved = run.archivedReports, run.released != nil {
             VStack(alignment: .leading, spacing: 13) {
                 Text("Reset complete").font(.headline)
@@ -121,6 +132,10 @@ struct RunInspector: View {
                 if held {
                     Text(
                         "Resolve the issue and check that Xcode has stopped using these devices before retrying the reset."
+                    )
+                } else if run.waitingForBoot {
+                    Text(
+                        "Redline will start this simulator automatically when a slot is free and your Mac meets the limits. Keep the session open."
                     )
                 } else if (run.waitingUntil ?? .distantPast) > .now {
                     Text("The agent is waiting for a slot.")

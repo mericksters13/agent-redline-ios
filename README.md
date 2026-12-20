@@ -68,11 +68,11 @@ For simulator runs, follow the [setup guide](https://github.com/mericksters13/ag
 
 ## Manage local simulator runs
 
-On a new Mac, choose **Use an agent** or **Set up manually**. If Redline already has managed devices, run history, custom limits or reports, it opens the dashboard. You can return to **Agent workflow > Guided setup** at any time.
+On a new Mac, choose **Use an agent** or **Set up manually**. Both paths require you to connect Codex, Claude Code or both. Each connected agent must pass its [permission checks](https://github.com/mericksters13/agent-redline-ios/blob/main/docs/SIMULATOR-RUNS.md#track-sessions-and-temporary-files) before you continue. If Redline already has managed devices, run history, custom limits or reports, it opens the dashboard. You can return to **Agent workflow > Guided setup** at any time.
 
 1. **Choose limits.** Set the minimum free space and the CPU level at which new work should wait. Allow at least two simulators for a pair. Redline starts one build at a time. Active jobs continue.
 2. **Choose a device.** Reuse a matching Redline simulator or create a dedicated one. Personal Xcode simulators stay separate. Add a second device under **Simulators** for a pair.
-3. **Run checks.** Check that an agent responds and that Redline can reserve one device. Then use the copied prompt in your project chat or follow the [command guide](https://github.com/mericksters13/agent-redline-ios/blob/main/docs/SIMULATOR-RUNS.md#connect-an-agent). Other tools can still bypass the queue.
+3. **Run checks.** Check that each connected agent responds and that Redline can reserve one device. Then use the copied prompt in your project chat or follow the [command guide](https://github.com/mericksters13/agent-redline-ios/blob/main/docs/SIMULATOR-RUNS.md#connect-an-agent). Other tools can still bypass the queue.
 4. **Inspect the run.** Open **Runs** to see each screen or find out why a job has to wait. A queued request needs a waiting command or a retry from the agent.
 5. **Finish the run.** Redline saves reports and drafts, then erases all apps and data on the reserved simulators. A device that fails twice stays out of the queue. A clean matching spare can take the next job. Otherwise the job waits.
 
@@ -83,7 +83,11 @@ On a new Mac, choose **Use an agent** or **Set up manually**. If Redline already
   </picture>
 </p>
 
-**Build cleanup is optional.** All three automatic cleanup switches start off. Use **Cleanup** to remove a finished run’s private build, clean when free space runs low, or remove unchanged files the agent registered in its Scratch folder. Redline leaves worktrees and shared build caches alone. [See what qualifies for cleanup](https://github.com/mericksters13/agent-redline-ios/blob/main/docs/SIMULATOR-RUNS.md#optional-cleanup).
+**Track agent sessions.** Select **Connect** in guided setup or **Connections**. For Codex, review each Redline session hook in **Settings > Hooks** or `/hooks`. For Claude Code, choose your profile before connecting and review the project folder if Claude asks. Start a new chat in each connected agent and ask it to run `pwd`. Connections shows missing permissions, hook activity and what to check next. Redline shows the edits the agent reports. You can enable [temporary cleanup for supported commands](docs/SIMULATOR-RUNS.md#track-sessions-and-temporary-files) below your minimum free space. Choose **Cleanup > Clean up now** to clear eligible temporary files from ended sessions earlier.
+
+**Review files while a session runs.** Open [Cleanup > Files by session](docs/SIMULATOR-RUNS.md#review-files-by-session) to compare disk use. Choose **Review files** to search by path, see sizes and show files in Finder. Deleting files can break an ongoing task. Redline shows your selection and asks for confirmation before permanent removal.
+
+**Build cleanup is optional.** All automatic cleanup switches start off. Use **Cleanup** to remove a finished run’s private build, clean when free space runs low, or remove unchanged files the agent registered in its Scratch folder. Redline leaves worktrees and shared build caches alone. [See what qualifies for cleanup](https://github.com/mericksters13/agent-redline-ios/blob/main/docs/SIMULATOR-RUNS.md#optional-cleanup).
 
 ## Try the demo
 
@@ -290,12 +294,12 @@ With `.contain` alone, the stack is pickable but has no name of its own, so Redl
 
 ### On the Mac
 
-Open Redline from Applications, the Dock or its menu bar icon. New users see [guided setup](https://github.com/mericksters13/agent-redline-ios/blob/main/docs/SIMULATOR-RUNS.md#guided-setup). Choose **Skip setup** to open the dashboard immediately. To return, select **Agent workflow > Guided setup**.
+Open Redline from Applications, the Dock or its menu bar icon. New users see [guided setup](https://github.com/mericksters13/agent-redline-ios/blob/main/docs/SIMULATOR-RUNS.md#guided-setup). Choose **Finish later** to open the dashboard without completing setup. Select **Resume setup** to return.
 Redline starts in the background at login or when an agent needs it.
 
 - **Runs** shows active and waiting jobs. **Simulators** lists the simulators Redline manages.
 - **Reports** lists the 30 newest reports with their screenshots, notes and destinations. Click one to review it or open its chat. **Open inbox** opens the folder in Finder.
-- **Connections** shows paired iPhones, running simulators with watched builds, Tailscale setup and agent delivery checks. If a device or agent needs attention, its row explains what to do.
+- **Connections** shows recent agent sessions, paired iPhones, running simulators with watched builds, Tailscale setup and agent delivery checks. If a device or agent needs attention, its row explains what to do.
 - **Agent workflow** has a prompt to copy and instructions for manual setup.
 - **Limits** and **Cleanup** control new runs and optional file removal.
 

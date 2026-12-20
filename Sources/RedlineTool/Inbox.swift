@@ -213,8 +213,8 @@ enum Inbox {
     /// Runs `body` while this process alone decides who takes the report.
     ///
     /// The lock is released when the descriptor closes.
-    private static func withClaimLock<T>(_ report: URL, _ body: () throws -> T) throws -> T {
-        let lock = open(report.appending(path: claimLockFile).path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+    static func withClaimLock<T>(_ report: URL, _ body: () throws -> T) throws -> T {
+        let lock = open(report.appending(path: claimLockFile).path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
         guard lock >= 0 else { throw lastPOSIXError() }
         defer { close(lock) }
         guard flock(lock, LOCK_EX) == 0 else { throw lastPOSIXError() }

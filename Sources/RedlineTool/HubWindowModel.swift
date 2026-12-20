@@ -87,6 +87,51 @@ final class HubWindowModel {
         }
     }
 
+    private(set) var updatingReports = false
+    var removalMessage: String?
+
+    func prepareRemoval(row: ReportRow? = nil, before cutoff: Date? = nil) async -> [Inbox.Removal] {
+        guard !updatingReports else { return [] }
+        updatingReports = true
+        defer { updatingReports = false }
+        let paths = hub.paths
+        let items = await Task.detached(priority: .userInitiated) { () -> [Inbox.Removal] in
+            guard let row else { return Inbox.deliveredReports(in: paths, before: cutoff) }
+            guard let item = Inbox.Removal(row.folder, paths: paths), item.receivedAt == row.receivedAt else {
+                return []
+            }
+            return [item]
+        }.value
+        if items.isEmpty {
+            removalMessage =
+                row == nil
+                ? "No delivered reports match this selection."
+                : "This report changed or is still being delivered. It stayed in the inbox."
+        }
+        return items
+    }
+
+    func trashReports(_ selection: [Inbox.Removal]) {
+        guard !selection.isEmpty, !updatingReports else { return }
+        updatingReports = true
+        stopRefreshing()
+        let paths = hub.paths
+        Task {
+            let moved = await Task.detached(priority: .userInitiated) {
+                Inbox.moveToTrash(selection, paths: paths)
+            }.value
+            ReportWindows.closeRemoved(moved)
+            reports.removeAll { moved.contains($0.folder) }
+            let kept = selection.count - moved.count
+            if kept > 0 {
+                removalMessage =
+                    "Moved \(moved.count) to Trash. \(kept) stayed in the inbox. Check delivery and file access."
+            }
+            updatingReports = false
+            refresh()
+        }
+    }
+
     func stopRefreshing() {
         refreshing?.cancel()
         refreshing = nil
@@ -97,7 +142,7 @@ final class HubWindowModel {
     /// A refresh still running when the next is due is left to finish, so results never land out of
     /// order.
     func refresh() {
-        guard refreshing == nil else { return }
+        guard refreshing == nil, !updatingReports else { return }
         let hub = hub
         refreshing = Task {
             let state = await Self.loadState(hub: hub)

@@ -4,10 +4,16 @@ import Testing
 @testable import RedlineTool
 
 struct RunLimitDraftTests {
-    @Test func typedLimitsSaveTogetherAndKeepCleanupSettings() async throws {
+    @Test(arguments: [nil, false, true] as [Bool?])
+    func typedLimitsSaveTogetherAndKeepCleanupSettings(_ routeTemporary: Bool?) async throws {
         let folder = TemporaryFolder("RunLimitDraftTests")
         let store = RunStore(HubPaths(root: folder.url))
-        let original = RunLimits(cleanReleased: true, cleanLowDisk: true, cleanScratch: true)
+        let original = RunLimits(
+            cleanReleased: true,
+            cleanLowDisk: true,
+            cleanScratch: true,
+            routeTemporary: routeTemporary
+        )
         try store.change { $0.limits = original }
         var draft = RunLimitDraft(original)
         #expect(draft.applying(to: original) == original)
@@ -22,6 +28,7 @@ struct RunLimitDraftTests {
         let saved = try store.read().limits
         #expect(saved.parallel == 3 && saved.minimumGB == 75 && saved.cpuPercent == 87)
         #expect(saved.cleanReleased && saved.cleanLowDisk && saved.cleanScratch)
+        #expect(saved.routeTemporary == routeTemporary)
     }
 
     @Test func invalidTextCannotCommitEvenWhenAnotherFieldIsValid() {
