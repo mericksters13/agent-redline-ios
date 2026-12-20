@@ -731,7 +731,8 @@ final class DebugSession {
                 bundleID: bundleID,
                 address: address,
                 sourceFile: sourceFile,
-                patience: ReportDelivery.patience
+                patience: ReportDelivery.patience,
+                firstReportChatID: id
             )
             guard !Task.isCancelled else { return }
             isCheckingFirstReport = false

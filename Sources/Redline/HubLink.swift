@@ -158,6 +158,8 @@ enum HubLink {
         var bundleID: String
         var proof: String
         var sourceFile: String?
+        /// Present only when the user opens or confirms the first report preview.
+        var firstReportChatID: String? = nil
     }
 
     /// Sent when the hub opened the app to check Tailscale, in place of an offer.
@@ -491,7 +493,13 @@ enum HubLink {
     /// Asks the hub which chats a report from this app can go to.
     ///
     /// `list` is nil when the hub can't be reached or turns the question down.
-    static func requestChats(bundleID: String, address: Address, sourceFile: String?, patience: TimeInterval) async
+    static func requestChats(
+        bundleID: String,
+        address: Address,
+        sourceFile: String?,
+        patience: TimeInterval,
+        firstReportChatID: String? = nil
+    ) async
         -> (list: ChatList?, answeredLocally: Bool)
     {
         guard let token = address.token, let port = NWEndpoint.Port(rawValue: address.port) else { return (nil, false) }
@@ -501,7 +509,13 @@ enum HubLink {
         let request: Data
         do {
             request = try encode(
-                ChatsRequest(device: address.device, bundleID: bundleID, proof: proof, sourceFile: sourceFile)
+                ChatsRequest(
+                    device: address.device,
+                    bundleID: bundleID,
+                    proof: proof,
+                    sourceFile: sourceFile,
+                    firstReportChatID: firstReportChatID
+                )
             )
         } catch {
             Log.hubLink.error("Couldn't write the chats request: \(error.localizedDescription, privacy: .public)")

@@ -75,7 +75,7 @@ final class Hub: @unchecked Sendable {
     private struct State {
         var currentApps: [String] = []
         var firstReport: FirstReportCheck?
-        var reportReady = false
+        var reportConnection = FirstReportCheck.Connection.connecting
         var sources: [String: SourceState] = [:]
         var tokens: [String: String] = [:]
         var links: [String: PhoneLink] = [:]
@@ -313,7 +313,7 @@ final class Hub: @unchecked Sendable {
     func setFirstReport(_ check: FirstReportCheck?) {
         state.withLock {
             $0.firstReport = check
-            $0.reportReady = false
+            $0.reportConnection = .connecting
         }
         refreshReportDevices()
     }
@@ -323,12 +323,12 @@ final class Hub: @unchecked Sendable {
             guard let check = $0.firstReport, check.matches(device: address.device, bundle: bundle),
                 address.firstReportChatID == check.chat.id
             else { return }
-            $0.reportReady = true
+            if $0.reportConnection == .connecting { $0.reportConnection = .addressWritten }
         }
     }
 
-    func readyToSend(_ check: FirstReportCheck) -> Bool {
-        state.withLock { $0.firstReport == check && $0.reportReady }
+    func reportConnection(_ check: FirstReportCheck) -> FirstReportCheck.Connection {
+        state.withLock { $0.firstReport == check ? $0.reportConnection : .connecting }
     }
 
     func firstReportChat(device: String, bundleID: String) -> String? {
@@ -612,6 +612,11 @@ final class Hub: @unchecked Sendable {
             target.matches(device: request.device, bundle: request.bundleID)
         {
             result.firstReportChatID = target.suggestedChat(in: result, source: request.sourceFile)
+            if let selected = result.firstReportChatID, request.firstReportChatID == selected {
+                state.withLock {
+                    if $0.firstReport == target { $0.reportConnection = .previewRequested }
+                }
+            }
         }
         return result
     }

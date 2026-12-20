@@ -9,6 +9,10 @@ struct FirstReportCheck: Equatable, Sendable {
     let chat: HubMessage.Chat
     var startedAt = Date.now
 
+    enum Connection: Equatable {
+        case connecting, addressWritten, previewRequested
+    }
+
     enum Progress: Equatable {
         case waiting, onMac, nextMessage, unavailable, handedOver
     }

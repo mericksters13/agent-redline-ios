@@ -158,6 +158,27 @@ struct FirstReportCheckTests {
         }
     }
 
+    @Test func writingThePhoneAddressDoesNotConfirmTheAppCanPreview() throws {
+        let check = try fixture()
+        try FileManager.default.createDirectory(at: paths.hub, withIntermediateDirectories: true)
+        try Data().write(to: paths.root.appending(path: "local-only"))
+        let hub = Hub(
+            paths: paths,
+            devicectl: Devicectl(executable: URL(filePath: "/usr/bin/false")),
+            apps: [bundleID],
+            claudeChats: { [] }
+        )
+        hub.setFirstReport(check)
+        var address = HubMessage.Address(device: device, hosts: [], port: 0, token: nil, firstReportChatID: "other")
+        hub.installed(address, for: bundleID)
+        #expect(hub.reportConnection(check) == .connecting)
+        address.firstReportChatID = check.chat.id
+        hub.installed(address, for: bundleID)
+        #expect(hub.reportConnection(check) == .addressWritten)
+        hub.setFirstReport(nil)
+        #expect(hub.reportConnection(check) == .connecting)
+    }
+
     @Test func localOnlyStaysOnUntilExplicitPhoneSetup() throws {
         try FileManager.default.createDirectory(at: paths.hub, withIntermediateDirectories: true)
         let marker = paths.root.appending(path: "local-only")

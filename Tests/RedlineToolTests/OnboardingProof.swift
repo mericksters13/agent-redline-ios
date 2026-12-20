@@ -282,13 +282,26 @@ import Testing
     )
     try await Task.sleep(for: .seconds(2))
     try await capture("ready-phone")
-    try await click("Use Test iPhone", 347, 416)
+    try await click("Use Test iPhone", 347, 354)
     let chosen = try #require(hub.firstReportChat(device: "example", bundleID: app.bundleID))
     try #require(chosen == record["sessionId"] as? String)
-    hub.installed(
-        .init(device: "example", hosts: [], port: 0, token: nil, firstReportChatID: chosen),
-        for: app.bundleID
+    let token = hub.issueToken(device: "example", bundleID: app.bundleID)
+    let address = HubMessage.Address(device: "example", hosts: [], port: 0, token: token, firstReportChatID: chosen)
+    hub.installed(address, for: app.bundleID)
+    let nonces = HubMessage.Nonces(app: "test-app", hub: "test-mac")
+    var requestChats = HubMessage.ChatsRequest(
+        kind: "chats",
+        device: "example",
+        bundleID: app.bundleID,
+        proof: HubMessage.proof(.app, token: token, nonces: nonces),
+        sourceFile: projectFolder.appending(path: "Plain/App.swift").path
     )
+    try #require(await hub.chats(requestChats, nonces: nonces).firstReportChatID == chosen)
+    try await Task.sleep(for: .seconds(2))
+    try await capture("rebuild-phone")
+    requestChats.firstReportChatID = chosen
+    try #require(await hub.chats(requestChats, nonces: nonces).firstReportChatID == chosen)
+    hub.installed(address, for: app.bundleID)
     try await Task.sleep(for: .seconds(2))
     try await capture("send-test")
     let folder = try fileInboxReport(

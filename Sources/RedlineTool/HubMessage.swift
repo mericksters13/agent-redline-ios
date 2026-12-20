@@ -104,6 +104,7 @@ enum HubMessage {
         var proof: String
         /// The project file that attached the kit, naming the worktree the app was built from.
         var sourceFile: String?
+        var firstReportChatID: String? = nil
     }
 
     /// Sent by the app when the hub opened it to check Tailscale, in place of an offer.

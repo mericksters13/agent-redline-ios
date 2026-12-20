@@ -240,6 +240,26 @@ struct HubLinkExchangeTests {
         #expect(clock.now - start < .seconds(10))
     }
 
+    @Test func onlyTheFirstReportPreviewIdentifiesTheTestChat() async throws {
+        let hub = try ScriptedHub(script: [#"{"agents":[],"chats":[]}"#])
+        defer { hub.stop() }
+        var address = address(port: try #require(await hub.start()))
+        address.firstReportChatID = "chosen"
+        for preview in [false, true] {
+            let result = await HubLink.requestChats(
+                bundleID: "com.example.app",
+                address: address,
+                sourceFile: nil,
+                patience: 5,
+                firstReportChatID: preview ? address.firstReportChatID : nil
+            )
+            try #require(result.list != nil)
+            let line = try #require(hub.lines.last)
+            let request = try HubLink.decode(HubLink.ChatsRequest.self, from: Data(line.utf8))
+            #expect(request.firstReportChatID == (preview ? "chosen" : nil))
+        }
+    }
+
     @Test func cancellingAChatsRequestEndsItPromptly() async throws {
         // Reads the hello and never answers; the read would otherwise wait 30 seconds.
         let hub = try ScriptedHub(token: nil, script: [])

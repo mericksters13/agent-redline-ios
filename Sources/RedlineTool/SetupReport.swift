@@ -16,7 +16,7 @@ struct SetupReport: View {
     @State private var connecting = false
     @State private var phones: [HubStatus.Phone] = []
     @State private var check: FirstReportCheck?
-    @State private var ready = false
+    @State private var connection = FirstReportCheck.Connection.connecting
     @State private var progress = FirstReportCheck.Progress.waiting
     @State private var addedHook = false
 
@@ -194,29 +194,7 @@ struct SetupReport: View {
                         RunDetail(device.name, device.phoneState?.shortDescription ?? device.state)
                     }
                 }
-                if !phones.contains(where: supports) {
-                    RunDetail(
-                        "Run the app from Xcode",
-                        "Choose your iPhone as the destination and click Run."
-                    )
-                    Button("Open project in Xcode") { NSWorkspace.shared.open(app.project) }.runButton()
-                    DisclosureGroup("If Xcode asks for signing or Developer Mode") {
-                        VStack(alignment: .leading, spacing: 12) {
-                            RunDetail(
-                                "Signing",
-                                "Select the app target in Xcode. In Signing & Capabilities, choose your team."
-                            )
-                            RunDetail(
-                                "Developer Mode",
-                                "On your iPhone, open Settings > Privacy & Security > Developer Mode."
-                            )
-                            RunDetail(
-                                "Restart the iPhone",
-                                "Turn on Developer Mode and tap Restart. After restart, unlock the phone, tap Enable and enter your passcode."
-                            )
-                        }.padding(.top, 8)
-                    }
-                }
+                xcodeSteps(installed: phones.contains(where: supports))
                 Text("Keep both devices on the same network. Allow local network access when asked.").foregroundStyle(
                     .secondary
                 )
@@ -235,6 +213,30 @@ struct SetupReport: View {
         }
     }
 
+    @ViewBuilder private func xcodeSteps(installed: Bool) -> some View {
+        RunDetail(
+            installed ? "If Redline is missing, rebuild the app" : "Run the app from Xcode",
+            "Choose your iPhone in Xcode and click Run. Look for Redline in the app."
+        )
+        Button("Open project in Xcode") { NSWorkspace.shared.open(app.project) }.runButton()
+        DisclosureGroup("If Xcode asks for signing or Developer Mode") {
+            VStack(alignment: .leading, spacing: 12) {
+                RunDetail(
+                    "Signing",
+                    "Select the app target in Xcode. In Signing & Capabilities, choose your team."
+                )
+                RunDetail(
+                    "Developer Mode",
+                    "On your iPhone, open Settings > Privacy & Security > Developer Mode."
+                )
+                RunDetail(
+                    "Restart the iPhone",
+                    "Turn on Developer Mode and tap Restart. After restart, unlock the phone, tap Enable and enter your passcode."
+                )
+            }.padding(.top, 8)
+        }
+    }
+
     private func start(_ device: String, _ chat: HubMessage.Chat) {
         let target = FirstReportCheck(
             worktree: app.reportWorktree,
@@ -243,7 +245,7 @@ struct SetupReport: View {
             chat: chat
         )
         progress = .waiting
-        ready = false
+        connection = .connecting
         check = target
         hub.setFirstReport(target)
     }
@@ -253,19 +255,34 @@ struct SetupReport: View {
             RunDetail("Destination in \(agentName(target.chat))", target.chat.title).runGroup()
             switch progress {
             case .waiting:
-                if ready {
-                    if !phone { Button("Open Simulator") { model.openSimulator() }.runButton() }
+                if phone && connection != .previewRequested {
+                    if connection == .addressWritten {
+                        RunDetail(
+                            "Check the app on your iPhone",
+                            "If you see Redline, tap it and select an element. Allow local network access if asked."
+                        )
+                    } else {
+                        ProgressView("Connecting to the app…")
+                    }
+                    xcodeSteps(installed: true)
+                    Button("Check again") { hub.refreshReportDevices() }.runButton()
+                } else if connection == .previewRequested {
+                    RunDetail("Send a test report", "Check the screenshot and destination, then tap Send test.")
+                } else if connection == .addressWritten {
+                    Button("Open Simulator") { model.openSimulator() }.runButton()
                     RunDetail(
                         "Send a test report",
                         "Tap Redline, tap an element, then check the screenshot and tap Send test."
                     )
+                } else {
+                    ProgressView("Connecting to the app…")
+                    Button("Check again") { hub.refreshReportDevices() }.runButton()
+                }
+                if connection == .addressWritten {
                     Text(
                         "If Send test is missing, update the Redline package and run your Debug build again. Version 0.3.0 lacks this button."
                     )
                     .foregroundStyle(.secondary)
-                } else {
-                    ProgressView("Connecting to the app…")
-                    Button("Check again") { hub.refreshReportDevices() }.runButton()
                 }
                 Button("Choose another chat") { resetChat() }.runButton()
             case .onMac:
@@ -300,7 +317,7 @@ struct SetupReport: View {
             }
         }.task {
             while !Task.isCancelled {
-                ready = hub.readyToSend(target)
+                connection = hub.reportConnection(target)
                 let result = await target.progress(in: hub.paths)
                 guard !Task.isCancelled else { return }
                 if progress == .waiting && result != .waiting { hub.setFirstReport(nil) }

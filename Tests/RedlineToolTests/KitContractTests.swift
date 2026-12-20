@@ -101,7 +101,8 @@ struct KitContractTests {
             device: "D",
             bundleID: "com.example.app",
             proof: "p",
-            sourceFile: "/w/App.swift"
+            sourceFile: "/w/App.swift",
+            firstReportChatID: "preview"
         )
         #expect(
             try kitToMac(request, as: HubMessage.ChatsRequest.self)
@@ -110,7 +111,8 @@ struct KitContractTests {
                     device: "D",
                     bundleID: "com.example.app",
                     proof: "p",
-                    sourceFile: "/w/App.swift"
+                    sourceFile: "/w/App.swift",
+                    firstReportChatID: "preview"
                 )
         )
         // An offer is never taken for a question about chats: it has no kind.
