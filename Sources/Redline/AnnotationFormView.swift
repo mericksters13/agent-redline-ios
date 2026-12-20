@@ -87,7 +87,7 @@ struct AnnotationFormView: View {
         )
         .padding(.leading, panelLeading)
         .padding(.top, space.bounds.lowerBound)
-        .onAppear { isNoteFocused = true }
+        .onAppear { isNoteFocused = session.firstReportPreview == nil }
         // A panel takes the keyboard's room, and closing it goes back to writing.
         .onChange(of: panel) { _, panel in
             isNoteFocused = panel == nil
@@ -197,7 +197,33 @@ struct AnnotationFormView: View {
         VStack(alignment: .leading, spacing: 14) {
             // The name and the note keep their place whatever opens below them.
             VStack(alignment: .leading, spacing: 14) {
-                header(pending: pending, isElementHidden: isElementHidden)
+                if let preview = session.firstReportPreview {
+                    HStack(alignment: .center, spacing: 12) {
+                        Image(uiImage: preview)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: 76, maxHeight: 112)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                            .accessibilityLabel("Screenshot with the selected element marked")
+                            .accessibilityIdentifier("RedlineTestSnapshot")
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("Test report")
+                                .font(.headline)
+                            if let target = session.firstReportDestination {
+                                Text("\(HubLink.agentName(target.agent)) · \(target.title)")
+                                    .font(.subheadline.weight(.medium))
+                                    .accessibilityIdentifier("RedlineTestRecipient")
+                            }
+                            Text("Includes this note, the selected element and a full screenshot.")
+                                .font(.footnote)
+                                .foregroundStyle(Mono.secondary)
+                        }
+                        .foregroundStyle(Mono.text)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                } else {
+                    header(pending: pending, isElementHidden: isElementHidden)
+                }
                 if pending == nil, session.isNotingDrawing {
                     enclosedLine
                 }
@@ -207,6 +233,7 @@ struct AnnotationFormView: View {
                     .tint(Color.white)
                     .lineLimit(2...5)
                     .focused($isNoteFocused)
+                    .disabled(session.isSendingFirstReport)
                     .accessibilityIdentifier("RedlineNoteText")
                     .padding(12)
                     .background(Mono.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -460,6 +487,7 @@ struct AnnotationFormView: View {
 
             HStack {
                 Button("Cancel") { session.cancelNote() }
+                    .disabled(session.isSendingFirstReport)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(Mono.secondary)
                     .frame(minHeight: 44)
@@ -477,12 +505,22 @@ struct AnnotationFormView: View {
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }
+                .disabled(
+                    session.isCheckingFirstReport || session.isSendingFirstReport
+                        || (session.firstReportDestination != nil
+                            && session.noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                )
             }
         }
     }
 
     /// A suggested screenshot's note box sends the report, with the rest of the draft.
     private func primaryNoteAction(sendsReport: Bool) -> String {
+        if session.firstReportPreview != nil {
+            if session.isCheckingFirstReport { return "Checking chat…" }
+            if session.isSendingFirstReport { return "Sending test…" }
+            return session.firstReportDestination == nil ? "Check again" : "Send test"
+        }
         guard sendsReport else { return "Add note" }
         let count = session.annotations.count + 1
         return count == 1 ? "Send" : "Send \(count) notes"

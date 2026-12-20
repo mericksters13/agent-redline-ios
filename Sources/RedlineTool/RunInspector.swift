@@ -37,7 +37,7 @@ struct RunInspector: View {
                     details
                     Divider().padding(.vertical, 12)
                     VStack(spacing: 13) {
-                        LabeledContent("Session", value: run.request.session)
+                        LabeledContent("Session", value: run.request.isSetup ? "Quick setup" : run.request.session)
                         LabeledContent("Project", value: URL(filePath: run.request.project).lastPathComponent)
                         if run.device != nil { LabeledContent("Tracked files", value: String(run.scratch.count)) }
                     }.textSelection(.enabled)
@@ -97,6 +97,7 @@ struct RunInspector: View {
             .padding(.horizontal, 16).padding(.vertical, 19)
             .background(.primary.opacity(0.026)).runSurface()
             HStack {
+                Button("Open Simulator") { model.openSimulator() }.runButton()
                 if run.pairID != nil {
                     Label {
                         Text("Paired at launch")

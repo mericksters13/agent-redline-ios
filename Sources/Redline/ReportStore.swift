@@ -33,11 +33,29 @@ struct ReportStore: Sendable {
     let root: URL
 
     static let standard: ReportStore = {
+        #if REDLINE_FIRST_REPORT_UI_TEST && targetEnvironment(simulator)
+        // The demo's loopback test must never read the address or reports of a running hub.
+        let store = ReportStore(root: URL.temporaryDirectory.appending(path: UUID().uuidString))
+        let env = ProcessInfo.processInfo.environment
+        if let port = env["REDLINE_TEST_PORT"].flatMap(UInt16.init), let token = env["REDLINE_TEST_TOKEN"] {
+            let address = HubLink.Address(
+                device: "demo",
+                hosts: ["127.0.0.1"],
+                port: port,
+                token: token,
+                firstReportChatID: "test-chat"
+            )
+            try? FileManager.default.createDirectory(at: store.root, withIntermediateDirectories: true)
+            try? HubLink.encode(address).write(to: store.hubAddressFile)
+        }
+        return store
+        #else
         let store = ReportStore(
             root: URL.applicationSupportDirectory.appending(path: "Redline", directoryHint: .isDirectory)
         )
         store.moveFromOldName()
         return store
+        #endif
     }()
 
     /// Moves what an earlier version kept under its old name, iOSAgenticDebuggingKit, here, so the
@@ -182,7 +200,8 @@ struct ReportStore: Sendable {
     ///
     /// If the move fails, the draft stays as it was and no report folder is left behind. Returns
     /// the report's id, its folder and where the draft now is.
-    func beginReport(date: Date) throws -> (id: String, folder: URL, draft: URL) {
+    /// A test starts with an empty folder so the user's draft stays where it is.
+    func beginReport(date: Date, takingDraft: Bool = true) throws -> (id: String, folder: URL, draft: URL) {
         let files = FileManager.default
         let stamp = Self.timestampFormatter.string(from: date)
         try files.createDirectory(at: reportsDirectory, withIntermediateDirectories: true)
@@ -204,7 +223,11 @@ struct ReportStore: Sendable {
         }
         let draft = folder.appending(path: "draft", directoryHint: .isDirectory)
         do {
-            try files.moveItem(at: draftDirectory, to: draft)
+            if takingDraft {
+                try files.moveItem(at: draftDirectory, to: draft)
+            } else {
+                try files.createDirectory(at: draft, withIntermediateDirectories: false)
+            }
         } catch {
             try? files.removeItem(at: folder)
             throw error
@@ -317,6 +340,10 @@ struct ReportStore: Sendable {
             do {
                 if isFinished {
                     try files.removeItem(at: old)
+                    continue
+                }
+                if try files.contentsOfDirectory(atPath: old.path(percentEncoded: false)).isEmpty {
+                    discardReport(folder)
                     continue
                 }
                 let annotations =

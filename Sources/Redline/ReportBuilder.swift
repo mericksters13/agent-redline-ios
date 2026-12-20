@@ -19,6 +19,8 @@ enum ReportBuilder {
         /// Where the report's snapshots go.
         var folder: URL
         var destination: Report.Destination? = nil
+        /// A test has a single capture held in memory, independent of the user's draft.
+        var firstReportCapture: UIImage? = nil
     }
 
     /// A snapshot that couldn't be made, because an image it needs couldn't be read or it couldn't
@@ -63,9 +65,10 @@ enum ReportBuilder {
                 var images: [UUID: UIImage] = [:]
                 for capture in group {
                     guard
-                        let image = UIImage(
-                            contentsOfFile: input.draft.appending(path: capture.file).path(percentEncoded: false)
-                        )
+                        let image = input.firstReportCapture
+                            ?? UIImage(
+                                contentsOfFile: input.draft.appending(path: capture.file).path(percentEncoded: false)
+                            )
                     else {
                         Log.report.error("Couldn't load capture \(capture.file, privacy: .public)")
                         throw SnapshotFailed(file: capture.file)
@@ -216,7 +219,8 @@ enum ReportBuilder {
             device: input.device,
             screens: screens,
             items: items.keys.sorted().compactMap { items[$0] },
-            destination: input.destination
+            destination: input.destination,
+            firstReportTest: input.firstReportCapture == nil ? nil : true
         )
     }
 

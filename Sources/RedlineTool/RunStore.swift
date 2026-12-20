@@ -128,6 +128,8 @@ struct RunLimits: Codable, Equatable {
 struct RunLedger: Codable, Equatable {
     var setupDismissed: Bool?
     var setupPending: Bool?
+    var setupIntent: SetupIntent?
+    var setupLimitsReviewed: Bool?
     var limits = RunLimits()
     var devices: [ManagedSimulator] = []
     var runs: [SimulatorRun] = []

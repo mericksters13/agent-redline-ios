@@ -145,6 +145,7 @@ struct ReportListing: Decodable {
     }
 
     var app: App?
+    var firstReportTest: Bool?
     var destination: Pick?
     var screens: [Screen]?
     var items: [Item]?

@@ -98,7 +98,7 @@ enum ProjectApps {
     }
 
     /// The parts of a `project.pbxproj` that settings are read from.
-    private struct PBXProject {
+    struct PBXProject {
         let objects: [String: [String: Any]]
         /// Each file and group's group.
         let parents: [String: String]

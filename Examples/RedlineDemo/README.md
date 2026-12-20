@@ -1,8 +1,8 @@
 # Redline Demo
 
-Redline Demo is an iOS app for trying Redline end to end: a recipe browser with `.redline()` on its root view, sample tabs to annotate and three planted UI bugs to find. It references the Redline package in this repository by local path (`../..`), so every build compiles the kit from your checkout.
+Redline Demo is a recipe browser with `.redline()` on its root view, sample tabs to annotate and three planted UI bugs to find. It uses a local copy of the Redline package (`../..`).
 
-The npm package doesn't include the demo. Clone the repository to get it.
+The Mac installer includes this demo and the matching package. In **Quick setup**, choose **Try the demo**, then **Run demo**. Redline builds a writable copy on a dedicated simulator. You do not need a clone, an agent or a project. If there is no compatible iOS runtime, review the download first.
 
 | Tab | Screen | Built with |
 |---|---|---|
@@ -12,23 +12,23 @@ The npm package doesn't include the demo. Clone the repository to get it.
 | UIKit | A shopping list built from `UILabel`, `UITextField`, `UISegmentedControl`, `UISwitch` and `UIButton`, in a `UIViewController` hosted with `UIViewControllerRepresentable`. | UIKit |
 | Layout (Debug) | Fixed, flexible, nested, and default-padding samples for trying the captured component and constraint visualizer. | SwiftUI |
 
-## Run it
+## Run from a checkout and test reports
 
-1. **Install the Mac side**, so reports reach your session:
+1. **Install Redline** from the root of your checkout.
 
    ```sh
-   npx agent-redline-ios@latest
+   bash install.sh --goal report --project Examples/RedlineDemo
    ```
 
-   [Install on the Mac](../../README.md#install-on-the-mac) covers the other install options and the steps the installer leaves to you.
+   For a physical iPhone, replace `report` with `phone`. See [Install on the Mac](../../README.md#install-on-the-mac) for other install options.
 
-2. **Open `RedlineDemo.xcodeproj`** in Xcode 26 or later and choose the RedlineDemo scheme. A simulator build needs no team. For a device build, select your team under Signing & Capabilities for the RedlineDemo target. If Xcode reports that the bundle ID `com.agentredline.demo` isn't available, change it there to one under your own prefix.
-3. **Open a Claude Code or Codex session** in your clone. Redline reads the demo's bundle ID from `RedlineDemo.xcodeproj` when the session registers, so finish any bundle ID change first. A Codex session registers on your next message to it.
-4. **Run the demo** on a device or simulator. Run builds the Debug configuration, the only one that includes the kit.
+2. **For a physical iPhone**, pair the phone with Xcode and open `RedlineDemo.xcodeproj`. Select your team under Signing & Capabilities for the RedlineDemo target. If Xcode reports that `com.agentredline.demo` is unavailable, use your own prefix.
+3. **Open a project chat** in Codex or Claude Code in your checkout. Select it in Quick setup. Check that Redline shows the intended app and chat.
+4. **Run the Debug build** and follow [Send your first report](../../README.md#send-your-first-report). The Release build has no annotation tools.
 
 For a managed simulator, follow the [local run example](../../docs/SIMULATOR-RUNS.md#connect-an-agent) from the repository root. Finish the run after saving your notes. Redline erases the managed simulator on release.
 
-On an iPhone, Redline checks for a watched build 20 and 90 seconds after Xcode builds it. It also scans every 30 minutes. To scan now, press Command-Q in Redline and reopen the app. The first report sent over the local network can trigger the iOS local network prompt; allow it for local delivery.
+For local iPhone delivery, keep the phone on the Mac's network and approve Local Network access when prompted.
 
 To check delivery from another network, connect Tailscale on the Mac and the iPhone with the same account. Run the Debug demo on the Xcode-paired iPhone while it is near the Mac, and wait until **Connections** says "and over Tailscale" and shows the iPhone as Ready. Keep the Mac awake with Redline running, turn off Wi-Fi on the iPhone, then send a short demo note. Check that the report arrives in the intended session, and that its row in **Reports** says "over Tailscale". If the Mac can't be reached, the iPhone keeps the report and says so; turn Wi-Fi back on after the check.
 

@@ -14,6 +14,11 @@ struct RunSettings: View {
         model.page == .limits ? draft.applying(to: limits) : limits
     }
 
+    private var reviewingSuggestion: Bool {
+        model.page == .limits && model.ledger.setupPending == true
+            && model.ledger.startingLimits(free: model.free) != model.ledger.limits
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
@@ -30,7 +35,9 @@ struct RunSettings: View {
                         Button("Save settings") {
                             if let proposed { model.update(proposed) { saved = true } }
                         }
-                        .runButton(primary: true).disabled(proposed == nil || proposed == model.ledger.limits)
+                        .runButton(primary: true).disabled(
+                            proposed == nil || (proposed == model.ledger.limits && !reviewingSuggestion)
+                        )
                     }
                     .animation(motion.change, value: saved)
                 }
@@ -57,7 +64,7 @@ struct RunSettings: View {
         }
         .onChange(of: model.ledger.limits, initial: true) { _, new in
             limits = new
-            draft = RunLimitDraft(new)
+            draft = RunLimitDraft(reviewingSuggestion ? model.ledger.startingLimits(free: model.free) : new)
         }
         .onChange(of: proposed) { saved = false }
         .task(id: saved) {

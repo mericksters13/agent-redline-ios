@@ -331,6 +331,28 @@ struct ReportStoreTests {
         )
     }
 
+    @Test func firstReportLeavesTheOriginalDraftAloneEvenAfterInterruption() throws {
+        defer { removeStore() }
+        let draft = [annotation("Keep this note")]
+        try store.saveDraft(draft)
+        let capture = store.draftDirectory.appending(path: draft[0].attachments[0])
+        try Data([7]).write(to: capture)
+        let interrupted = try store.beginReport(date: .now, takingDraft: false)
+        #expect(try store.loadDraft() == draft)
+        store.recoverInterruptedReports()
+        #expect(!FileManager.default.fileExists(atPath: interrupted.folder.path()))
+        let started = try store.beginReport(date: .now, takingDraft: false)
+        var report = Fixtures.report(id: started.id)
+        report.firstReportTest = true
+        try store.finishReport(report, in: started.folder)
+        let data = try Data(contentsOf: started.folder.appending(path: "report.json"))
+        let json = String(decoding: data, as: UTF8.self)
+        #expect(json.contains(#""firstReportTest" : true"#))
+        #expect(!json.contains("Keep this note"))
+        #expect(try store.loadDraft() == draft)
+        #expect(try Data(contentsOf: capture) == Data([7]))
+    }
+
     @Test func reportFieldsKeepTheirNamesOnDisk() throws {
         defer { removeStore() }
         try store.saveDraft([])
@@ -339,6 +361,7 @@ struct ReportStoreTests {
         let json = try String(decoding: Data(contentsOf: started.folder.appending(path: "report.json")), as: UTF8.self)
         #expect(json.contains(#""bundleIdentifier" : "com.example.app""#))
         #expect(json.contains(#""earlierState" : false"#))
+        #expect(!json.contains("firstReportTest"))
         #expect(!json.contains("isEarlierState"))
         store.recordDelivery(.refused, at: Date(timeIntervalSince1970: 1_791_000_000))
         let delivery = try String(

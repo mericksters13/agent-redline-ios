@@ -45,6 +45,8 @@ enum HubLink {
         /// False in a simulator, where the hub takes reports from the app's folder: the app only
         /// asks which chats a report can go to.
         var uploads: Bool? = nil
+        /// Set only while the Mac has a test ready for this app.
+        var firstReportChatID: String? = nil
 
         /// Whether the app sends the hub its reports' files.
         ///
@@ -298,7 +300,21 @@ enum HubLink {
         /// Nil when the worktree is on a branch, the Mac can't tell the worktree or start new chats,
         /// or the Mac is older.
         var buildCommit: String? = nil
+        var firstReportChatID: String? = nil
         var refused: String?
+
+        /// Both the address and the current answer for this build must name one eligible chat.
+        func firstReportDestination(for address: Address) -> Report.Destination? {
+            guard let id = address.firstReportChatID, !id.isEmpty, firstReportChatID == id,
+                refused == nil
+            else { return nil }
+            let matches = chats.filter { $0.id == id }
+            guard matches.count == 1, let chat = matches.first, chat.isSameWorktree,
+                agents.contains(chat.agent), Report.Destination.supportedAgents.contains(chat.agent),
+                !chat.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else { return nil }
+            return Report.Destination(agent: chat.agent, chat: id, title: chat.title)
+        }
 
         func startsNewChats(_ agent: String) -> Bool { newChats?.contains(agent) ?? true }
 

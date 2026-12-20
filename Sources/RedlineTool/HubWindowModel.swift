@@ -65,7 +65,7 @@ final class HubWindowModel {
     private(set) var reach = "Starting"
     /// The Tailscale row: whether reports reach this Mac from other networks, and what to do next.
     private(set) var tailscale = TailscaleSetup.row(mac: .notInstalled, phones: [])
-    private let hub: Hub
+    let hub: Hub
     /// The refresh under way; one at a time, cancelled when the dashboard closes.
     private var refreshing: Task<Void, Never>?
     /// The check of the agents under way; one at a time.

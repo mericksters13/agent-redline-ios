@@ -10,6 +10,43 @@ import Testing
 struct HubLinkTests {
     private let finishedAt = Date(timeIntervalSince1970: 1_791_000_000)
 
+    @Test func firstTestNeedsTheSameUniqueChatForThisBuild() throws {
+        var address = HubLink.Address(device: "D", hosts: [], port: 1234, token: "token", firstReportChatID: "chosen")
+        let chat = HubLink.Chat(
+            id: "chosen",
+            agent: "codex",
+            title: "Review",
+            folder: "Demo",
+            isSameWorktree: true,
+            lastActive: .now
+        )
+        let list = HubLink.ChatList(agents: ["codex"], chats: [chat], worktree: "Demo", firstReportChatID: "chosen")
+        let reply = try HubLink.decode(HubLink.ChatList.self, from: HubLink.encode(list))
+        #expect(reply.firstReportDestination(for: address) == .init(agent: "codex", chat: "chosen", title: "Review"))
+        var unavailable = list
+        unavailable.refused = "disabled"
+        #expect(unavailable.firstReportDestination(for: address) == nil)
+        unavailable = list
+        unavailable.chats.append(chat)
+        #expect(unavailable.firstReportDestination(for: address) == nil)
+        unavailable = list
+        unavailable.chats[0].isSameWorktree = false
+        #expect(unavailable.firstReportDestination(for: address) == nil)
+        unavailable = list
+        unavailable.chats[0].id = "different"
+        #expect(unavailable.firstReportDestination(for: address) == nil)
+        unavailable = list
+        unavailable.agents = []
+        #expect(unavailable.firstReportDestination(for: address) == nil)
+        unavailable = list
+        unavailable.firstReportChatID = nil
+        #expect(unavailable.firstReportDestination(for: address) == nil)
+        address.firstReportChatID = "different"
+        #expect(list.firstReportDestination(for: address) == nil)
+        address.firstReportChatID = nil
+        #expect(list.firstReportDestination(for: address) == nil)
+    }
+
     @Test func helloEncodesAndChallengeDecodes() throws {
         let hello = HubLink.Hello(device: "D", bundleID: "com.example.app", nonce: "a")
         let line = String(decoding: try HubLink.encode(hello), as: UTF8.self)

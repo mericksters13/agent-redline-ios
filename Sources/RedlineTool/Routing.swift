@@ -55,6 +55,15 @@ enum Routing {
             listing?.app?.sourceFile == nil
             ? "The report doesn't say which worktree the app was built from"
             : "The worktree the report names doesn't build \(bundleID)"
+        if listing?.firstReportTest == true {
+            guard let pick = listing?.destination, let id = pick.chat, let agent = Agent(rawValue: pick.agent),
+                worktree != nil,
+                list(bundleID, listing?.app?.sourceFile).chats.contains(where: {
+                    $0.id == id && $0.agent == pick.agent && $0.isSameWorktree
+                })
+            else { return .undecided(reason: "The selected test chat is unavailable.") }
+            return .chat(agent, id: id)
+        }
         if let pick = listing?.destination, let agent = Agent(rawValue: pick.agent) {
             if let chat = pick.chat { return .chat(agent, id: chat) }
             guard let worktree else { return .undecided(reason: unknown) }

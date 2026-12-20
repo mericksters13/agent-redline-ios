@@ -55,10 +55,8 @@ jobs:
       - name: Test the Mac tool with the thread sanitizer
         run: swift test --sanitize=thread --filter RedlineToolTests
 
-      # Builds the release `redline` command and the menu bar app around it, into a folder of its
-      # own, without opening it.
-      - name: Build Redline.app
-        run: scripts/build-hub-app.sh "$RUNNER_TEMP/app" --no-start --keep-earlier-app
+      - name: Install and update the packaged Mac app in an isolated home
+        run: bash scripts/test-onboarding-install.sh
 
   ios:
     name: iOS
@@ -147,6 +145,8 @@ jobs:
           xcodebuild -project Examples/RedlineDemo/RedlineDemo.xcodeproj -scheme RedlineDemo -configuration Debug \
             -destination "platform=iOS Simulator,id=$simulator" -derivedDataPath .build/demo \
             -parallel-testing-enabled NO -maximum-concurrent-test-simulator-destinations 1 \
+            'OTHER_SWIFT_FLAGS=$(inherited) -DREDLINE_FIRST_REPORT_UI_TEST' \
+            -only-testing:RedlineDemoUITests/LayoutPrototypeTests/testFirstReportInThreeTaps \
             -only-testing:RedlineDemoUITests/LayoutPrototypeTests/testLayoutTabOnNormalLaunch \
             -only-testing:RedlineDemoUITests/LayoutPrototypeTests/testPlainButtonLayoutInspection \
             -only-testing:RedlineDemoUITests/LayoutPrototypeTests/testLocalizedTextLayoutInspection \
@@ -164,7 +164,7 @@ jobs:
 
       # Warnings and errors only: info notes differ between shellcheck versions.
       - name: Check the installer
-        run: shellcheck --severity=warning install.sh
+        run: shellcheck --severity=warning install.sh scripts/test-onboarding-install.sh
 
       - name: Check the npm entry point
         run: node --check bin/agent-redline-ios.js

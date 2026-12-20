@@ -241,6 +241,13 @@ final class DebugSession {
     private(set) var sendsAfterChoosingDestination = false
     private var modeBeforeDestinations: Mode = .picking
 
+    private(set) var firstReportPreview: UIImage?
+    private(set) var firstReportDestination: Report.Destination?
+    private(set) var isCheckingFirstReport = false
+    private(set) var isSendingFirstReport = false
+    @ObservationIgnored private var firstReportRequest: Task<Void, Never>?
+    @ObservationIgnored private var firstReportChatID: String?
+
     /// The hub's address, read from disk at set points (install, activation, opening the notes,
     /// Send and the picker) rather than on every redraw.
     ///
@@ -494,6 +501,8 @@ final class DebugSession {
 
     func enterPicking() {
         guard mode == .idle, window != nil else { return }
+        refreshHubAddress()
+        firstReportChatID = hubAddress?.firstReportChatID
         // A list still moving would leave every outline behind once the screen is read. A fling
         // the user started is stopped where it is. A scroll the app animates itself is left to
         // reach the place the app sent it, so wait, up to half a second, until no scroll view
@@ -596,7 +605,20 @@ final class DebugSession {
         noteText = ""
         pending = nil
         notingReturnMode = .picking
+        if firstReportChatID != nil, let screenImage {
+            let capture = Capture(id: UUID(), file: "", size: readSize, scroll: nil, elements: [], group: 0)
+            if let plan = ScreenComposition.plan(for: [capture]) {
+                firstReportPreview = ReportRenderer.render(
+                    plan,
+                    captures: [capture.id: screenImage],
+                    outlines: [.init(number: 1, rect: selected.frame, style: .normal)],
+                    scale: ReportRenderer.sendScale
+                )
+                noteText = "This is a Redline test. Please confirm receipt without changing any files."
+            }
+        }
         beginNoting()
+        if firstReportPreview != nil { checkFirstReport() }
     }
 
     func selectHierarchyElement(_ index: Int) {
@@ -688,7 +710,96 @@ final class DebugSession {
 
     // MARK: - Notes
 
+    /// The first check prepares the preview.
+    ///
+    /// Only the button on that preview may request a send.
+    private func checkFirstReport(sendingTo confirmed: Report.Destination? = nil) {
+        guard !isCheckingFirstReport, !isSendingFirstReport else { return }
+        refreshHubAddress()
+        guard let address = hubAddress, let id = firstReportChatID, address.firstReportChatID == id,
+            let bundleID = Bundle.main.bundleIdentifier
+        else {
+            firstReportDestination = nil
+            noteError = "The test changed. Start it again on your Mac."
+            return
+        }
+        noteError = nil
+        isCheckingFirstReport = confirmed == nil
+        isSendingFirstReport = confirmed != nil
+        firstReportRequest = Task {
+            let answer = await HubLink.requestChats(
+                bundleID: bundleID,
+                address: address,
+                sourceFile: sourceFile,
+                patience: ReportDelivery.patience
+            )
+            guard !Task.isCancelled else { return }
+            isCheckingFirstReport = false
+            defer { isSendingFirstReport = false }
+            guard firstReportPreview != nil, mode == .noting, store.hubAddress() == address,
+                let target = answer.list?.firstReportDestination(for: address),
+                confirmed == nil || confirmed == target
+            else {
+                firstReportDestination = nil
+                noteError = "Check the test chat on your Mac, then try again."
+                return
+            }
+            firstReportDestination = target
+            if confirmed != nil { await sendFirstReport(to: target) }
+        }
+    }
+
+    /// Keep every other note, capture and saved chat selection out of this report.
+    private func sendFirstReport(to target: Report.Destination) async {
+        guard let image = screenImage, let selected else { return }
+        let date = Date.now
+        let capture = Capture(id: UUID(), file: "", size: readSize, scroll: nil, elements: [], group: 0)
+        let note = Annotation(
+            id: UUID(),
+            createdAt: date,
+            note: noteText,
+            kind: .element,
+            element: selected,
+            ancestors: Array(levels.dropFirst()),
+            screen: screen,
+            attachments: [],
+            captureID: capture.id
+        )
+        do {
+            let started = try store.beginReport(date: date, takingDraft: false)
+            let input = ReportBuilder.Input(
+                id: started.id,
+                date: date,
+                app: .current(sourceFile: sourceFile),
+                device: .current,
+                annotations: [note],
+                screens: [.init(id: UUID(), info: screen, captures: [capture])],
+                draft: started.draft,
+                folder: started.folder,
+                destination: target,
+                firstReportCapture: image
+            )
+            let outcome: HubLink.Outcome?
+            do {
+                outcome = try await Self.finishAndDeliver(input, folder: started.folder, store: store, logger: logger)
+            } catch {
+                store.discardReport(started.folder)
+                throw error
+            }
+            let received = outcome == .delivered || store.isDelivered(started.folder)
+            endNoting(returningTo: .picking)
+            exitPicking()
+            show(Toast(message: received ? "Received on Mac. Check your chat." : "Test saved. Waiting for your Mac."))
+        } catch {
+            noteError = "Couldn't save the test. Try again."
+        }
+    }
+
     func saveNote() {
+        if firstReportPreview != nil {
+            checkFirstReport(sendingTo: firstReportDestination)
+            return
+        }
         let note = noteText.trimmingCharacters(in: .whitespacesAndNewlines)
         if let pending {
             guard !pending.isSaving else { return }
@@ -782,6 +893,7 @@ final class DebugSession {
     }
 
     func cancelNote() {
+        guard !isSendingFirstReport else { return }
         levels = []
         captureFlight = nil
         pending?.loading?.cancel()
@@ -2087,7 +2199,7 @@ final class DebugSession {
         selectedPadding = []
         selectedDetails = []
         noteError = nil
-        isAwaitingKeyboard = keyboardTop == .infinity
+        isAwaitingKeyboard = firstReportPreview == nil && keyboardTop == .infinity
         logUnmeasuredLayout()
         noteBackground = pending == nil ? screenImage : nil
         setMode(.noting)
@@ -2107,6 +2219,14 @@ final class DebugSession {
     }
 
     private func endNoting(returningTo next: Mode) {
+        if firstReportPreview != nil {
+            firstReportRequest?.cancel()
+            firstReportRequest = nil
+            firstReportChatID = nil
+            firstReportPreview = nil
+            firstReportDestination = nil
+            isCheckingFirstReport = false
+        }
         selectedPadding = []
         selectedDetails = []
         noteText = ""

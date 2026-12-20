@@ -6,9 +6,8 @@
 const { spawnSync } = require('node:child_process');
 const path = require('node:path');
 
-const root = path.join(__dirname, '..');
-const result = spawnSync('/bin/bash', [path.join(root, 'install.sh'), ...process.argv.slice(2)], {
-  cwd: root,
+// Keep the caller's working folder so a relative --project names their app.
+const result = spawnSync('/bin/bash', [path.join(__dirname, '..', 'install.sh'), ...process.argv.slice(2)], {
   stdio: 'inherit',
 });
 if (result.error) {

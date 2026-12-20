@@ -5,7 +5,8 @@ extension SimulatorProfile {
     static func preferred(in installed: [Self], managed: [ManagedSimulator]) -> Self? {
         if let existing = managed.first(where: { installed.contains($0.profile) }) { return existing.profile }
         let phones = installed.filter { $0.type.hasPrefix("iPhone-") }
-        return phones.max { a, b in
+        let numbered = phones.filter { $0.phoneNumber > 0 }
+        return (numbered.isEmpty ? phones : numbered).max { a, b in
             if a.runtime != b.runtime {
                 return a.runtime.localizedStandardCompare(b.runtime) == .orderedAscending
             }

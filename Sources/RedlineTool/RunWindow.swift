@@ -141,6 +141,14 @@ final class RunModel {
     var dashboardVisible = true
     var checkedWelcome = false
     var showingSetup = false
+    var setupIntent = SetupIntent()
+    var demoRoot = Bundle.main.resourceURL?.appending(component: "Demo")
+
+    func beginSetup(_ goal: SetupIntent.Goal) {
+        setupIntent = SetupIntent(goal: goal, project: setupIntent.project, scheme: setupIntent.scheme)
+        error = nil
+        showingSetup = true
+    }
 
     func startDashboard() async {
         if !checkedWelcome {
@@ -148,6 +156,7 @@ final class RunModel {
                 let (state, welcome) = try await Self.firstVisit(store)
                 guard !Task.isCancelled else { return }
                 ledger = state
+                setupIntent = state.setupIntent ?? SetupIntent()
                 showingSetup = welcome && page == .runs
             } catch { self.error = error.localizedDescription }
             checkedWelcome = true
@@ -155,8 +164,9 @@ final class RunModel {
     }
 
     @concurrent private static func firstVisit(_ store: RunStore) async throws -> (RunLedger, Bool) {
+        let hint = try store.takeSetupHint()
         let ledger = try store.read()
-        return (ledger, store.needsWelcome(ledger))
+        return (ledger, hint != nil || store.needsWelcome(ledger))
     }
 
     var selection: UUID?
@@ -178,6 +188,18 @@ final class RunModel {
     }
 
     var belowMinimum: Bool { ledger.limits.belowMinimum(free) }
+
+    func openSimulator() {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.iphonesimulator") else {
+            error = "Open Simulator from the Xcode developer tools."
+            return
+        }
+        Task {
+            do { _ = try await NSWorkspace.shared.openApplication(at: url, configuration: .init()) } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
 
     func show(_ run: SimulatorRun) {
         selection = run.id
@@ -306,6 +328,7 @@ final class RunModel {
             try store.change { ledger in
                 guard ledger.limits == previous else { throw RunProblem("The settings changed. Try again.") }
                 ledger.limits = limits
+                ledger.setupLimitsReviewed = true
             }
             try store.relieveDisk()
         }

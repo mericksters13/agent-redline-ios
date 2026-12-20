@@ -74,6 +74,8 @@ final class Hub: @unchecked Sendable {
 
     private struct State {
         var currentApps: [String] = []
+        var firstReport: FirstReportCheck?
+        var reportReady = false
         var sources: [String: SourceState] = [:]
         var tokens: [String: String] = [:]
         var links: [String: PhoneLink] = [:]
@@ -291,8 +293,51 @@ final class Hub: @unchecked Sendable {
 
     // MARK: - Discovery
 
-    /// Gives every paired phone's watched apps the hub's current address. `includingNewApps` also
-    /// looks again for newly paired phones' apps and simulator apps installed since the last look.
+    /// Fresh installations postpone phone discovery until the user enables it.
+    var localOnly: Bool {
+        FileManager.default.fileExists(atPath: paths.root.appending(component: "local-only").path)
+    }
+
+    func enablePhoneReports() throws {
+        try lifecycle.withLock {
+            guard !isStopped, localOnly else { return }
+            try FileManager.default.removeItem(at: paths.root.appending(component: "local-only"))
+            listener?.watchForWakingPhones()
+        }
+    }
+
+    func refreshReportDevices() {
+        queue.async { [weak self] in self?.discover(includingNewApps: true) }
+    }
+
+    func setFirstReport(_ check: FirstReportCheck?) {
+        state.withLock {
+            $0.firstReport = check
+            $0.reportReady = false
+        }
+        refreshReportDevices()
+    }
+
+    func installed(_ address: HubMessage.Address, for bundle: String) {
+        state.withLock {
+            guard let check = $0.firstReport, check.matches(device: address.device, bundle: bundle),
+                address.firstReportChatID == check.chat.id
+            else { return }
+            $0.reportReady = true
+        }
+    }
+
+    func readyToSend(_ check: FirstReportCheck) -> Bool {
+        state.withLock { $0.firstReport == check && $0.reportReady }
+    }
+
+    func firstReportChat(device: String, bundleID: String) -> String? {
+        state.withLock { state in
+            guard let target = state.firstReport, target.matches(device: device, bundle: bundleID) else { return nil }
+            return target.chat.id
+        }
+    }
+
     private func discover(includingNewApps: Bool) {
         let hosts = Self.addresses()
         let remoteHost = Self.tailscaleAddress()
@@ -301,6 +346,10 @@ final class Hub: @unchecked Sendable {
             state.remoteHost = remoteHost
         }
         if includingNewApps { simulators?.rescan() }
+        if localOnly {
+            writeStatus()
+            return
+        }
         // Phones already known still get the new address when the paired list can't be read.
         let links: [PhoneLink]
         do {
@@ -383,7 +432,7 @@ final class Hub: @unchecked Sendable {
     /// can start a new chat. When they change after the start, looks for the new apps on phones and
     /// simulators.
     func updateApps(isStarting: Bool) {
-        noteClaudeChats()
+        if !localOnly { noteClaudeChats() }
         let open = Chats.removeClosedChats(paths).flatMap(\.bundleIDs)
         let apps = Array(Set(fixedApps + open + ProjectHistory.all(paths).keys)).sorted()
         let changed = state.withLock { state in
@@ -558,7 +607,13 @@ final class Hub: @unchecked Sendable {
             )
             return HubMessage.ChatList(agents: [], chats: [], refused: "The app needs this Mac's address again.")
         }
-        return ChatDirectory.list(bundleID: request.bundleID, sourceFile: request.sourceFile, paths: paths)
+        var result = ChatDirectory.list(bundleID: request.bundleID, sourceFile: request.sourceFile, paths: paths)
+        if let target = state.withLock({ $0.firstReport }),
+            target.matches(device: request.device, bundle: request.bundleID)
+        {
+            result.firstReportChatID = target.suggestedChat(in: result, source: request.sourceFile)
+        }
+        return result
     }
 
     /// Files a report the hub asked for.

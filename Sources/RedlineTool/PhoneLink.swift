@@ -119,6 +119,7 @@ final class PhoneLink: @unchecked Sendable {
         let addresses = Dictionary(
             uniqueKeysWithValues: apps.map { bundleID in
                 var app = address
+                app.firstReportChatID = hub.firstReportChat(device: phone.udid, bundleID: bundleID)
                 app.token = hub.issueToken(device: phone.udid, bundleID: bundleID)
                 return (bundleID, app)
             }
@@ -134,6 +135,7 @@ final class PhoneLink: @unchecked Sendable {
                 _ = hub.devicectl.write(data, to: HubMessage.earlierAddressPath, of: bundleID, on: phone.udid)
                 if !isRechecking { hub.log("Gave \(bundleID) on \(phone.name) the hub's address") }
                 given[bundleID] = address
+                hub.installed(address, for: bundleID)
                 continue
             }
             // Either the app isn't installed, or the phone can't be reached right now.

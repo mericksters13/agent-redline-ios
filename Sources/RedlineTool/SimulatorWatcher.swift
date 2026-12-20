@@ -240,13 +240,19 @@ final class SimulatorWatcher: @unchecked Sendable {
             hosts: ["127.0.0.1"],
             port: HubListener.port,
             token: hub.issueToken(device: device, bundleID: bundleID),
-            uploads: false
+            uploads: false,
+            firstReportChatID: hub.firstReportChat(device: device, bundleID: bundleID)
         )
         let data = HubMessage.encode(address)
-        for file in Self.addressFiles(in: container) where (try? Data(contentsOf: file)) != data {
+        for file in Self.addressFiles(in: container) {
+            if (try? Data(contentsOf: file)) == data {
+                hub.installed(address, for: bundleID)
+                continue
+            }
             do {
                 try Self.makeFolder(file.deletingLastPathComponent(), inside: container)
                 try data.write(to: file, options: .atomic)
+                hub.installed(address, for: bundleID)
             } catch {
                 // An install moved the container meanwhile; the look its move starts writes it there.
                 guard FileManager.default.fileExists(atPath: container) else { continue }

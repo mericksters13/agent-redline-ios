@@ -10,27 +10,40 @@ The agent still runs its own tools. A project can still download its package dep
 
 ## Guided setup
 
-The installer starts Redline in the background. Open its window to see **Welcome to Redline**.
-If you already have managed simulators, runs, custom limits or an inbox with reports, Redline opens the dashboard.
-**Finish later** opens the dashboard and leaves setup incomplete. Choose **Resume setup** in the sidebar to return.
-You can also reopen the guide under **Agent workflow > Guided setup**.
+A fresh install opens **Quick setup**. You can run the bundled demo or your own app without connecting an agent.
+**Finish later** opens the dashboard. Choose **Resume setup** in the sidebar to return.
+You can also reopen Quick setup from **Agent workflow > Guided setup**.
 
-![Welcome to Redline offers agent setup or manual steps.](images/redline-welcome.png)
+### First run
 
-1. Choose **Use an agent** or **Set up manually**. Both paths include the same permission checks.
-2. Select **Connect** for Codex, Claude Code or both. Complete the [permission checks](#track-sessions-and-temporary-files)
-   for every connected agent. To continue with just one, disconnect the other.
-   Copy the setup prompt into a project chat or open the manual command reference.
-   **View instructions** lets you copy optional project rules into AGENTS.md or CLAUDE.md.
-3. Review the current limits. **Use suggested** fills in starting values based on memory, CPU cores and free space.
-   Select **Save and continue** to apply edits. Redline keeps your existing cleanup settings.
-4. Select a runtime and model from Xcode. The guide prefers a matching managed device.
-   **Create simulator** adds one dedicated simulator. It uses disk space. For a pair, add the second device in **Simulators**.
-5. Choose **Run checks**. For Codex, Redline checks the app or CLI sign-in. For Claude Code, it checks sign-in for the selected profile.
-   Each must respond. To retry a failed check, follow the advice and click **Check again**.
-   The test briefly claims one device under the queue lock, checks its ownership and releases it before unlocking.
-   It respects earlier requests and resource limits. It leaves no job, boots no device and erases no data.
-   It does not test a build, a specific chat, a Watch pair or report delivery. Use `redline doctor` in the project for report checks.
+Choose your starting point.
+
+- **Try the demo** uses the bundled recipe app and matching local package. Redline builds a writable copy.
+- **Run my app** lets you drop in an Xcode project, workspace or folder. You can also use **Choose project**. If several apps match, choose the app. Check the project and scheme. For an unrecognized layout, choose the project directly or use the [command guide](#connect-an-agent).
+
+1. Review the suggested simulator and limits. If the runtime is missing, **Download iOS runtime** asks Xcode to install it. Allow several gigabytes of disk space. If Xcode needs attention, finish its setup and select **Check again**.
+2. Select **Run demo** or **Run my app**. Redline applies the displayed limits, reuses a matching dedicated simulator or creates one, and builds the app. If you see a queue reason, wait or choose **Cancel request**.
+3. Check the app in **Runs**. Finish the run when you are done. Redline saves drafts and reports before erasing the reserved simulator. Your own simulators stay separate.
+
+Redline aims for at most three actions per instruction. Starting a complete project can take several instructions.
+Use a drop or the installer’s `--project` option to skip browsing folders. A deeply nested folder, a sign-in,
+a manual Xcode fix or an external permission review can take more actions.
+
+### Run a pair
+
+Choose **Run on two devices** and select a project. Check the first simulator, then choose **Second device**.
+For a Watch companion, use an iPhone app with an embedded Watch app. Install watchOS if prompted.
+Use **Edit limits** if you only have one simulator slot. Choose **Run on both devices** to approve the run.
+Xcode checks whether the two devices can pair. See [supported combinations and recovery](#two-devices-in-one-run).
+
+### Optional setup
+
+- **Send a report** checks your app before proposing changes. Review the changes and choose the project chat yourself. Follow [the first report guide](../README.md#send-your-first-report) to verify delivery.
+- **Use my iPhone** requires a physical phone paired with Xcode. You approve device trust, signing, Developer Mode and Local Network access as needed. A simulator run cannot verify this.
+- **Connect an agent** adds [session tracking hooks](#track-sessions-and-temporary-files) only for the selected agent.
+- **Manage cleanup** offers file review and optional cleanup when space runs low. Check the setting before saving. If space is already low, saving can remove eligible builds immediately.
+
+### Suggested limits
 
 The suggestions are starting points. Redline suggests one simulator by default, two with at least 16 GB of memory,
 six cores and 35 GB free, or three with at least 32 GB of memory, ten cores and 80 GB free.
@@ -41,11 +54,13 @@ is 75% below eight cores and 85% otherwise. A paired run needs at least two slot
 
 ## Track sessions and temporary files
 
-Choose **Connect** in guided setup or **Connections**. Redline adds session hooks to the selected agent’s user settings.
-It keeps other hooks and settings. You grant permissions inside each agent. Redline checks again when you return.
-You can keep using your usual app or terminal. Report delivery has separate settings.
+Choose **Connect an agent** in Quick setup or open **Connections**. Select **Connect** for each agent you want to use.
+Redline adds hooks to that agent’s user settings. It keeps other hooks and settings. You grant permissions inside each agent.
+Redline checks again when you return. A pending connection does not block local runs.
 
-![Setup waits for Codex review even when Claude Code has passed.](images/redline-session-setup.png)
+Codex uses nine tracking hooks. Claude Code uses eleven. Codex may ask you to review each hook separately.
+A single review can be short, while the complete set takes more than three clicks.
+The optional Codex **Report delivery** hook is separate. It lets Codex receive a report on the next message.
 
 1. Review permissions in each agent you connect.
    - In [Codex](https://developers.openai.com/codex/hooks/#review-and-trust-hooks), open **Settings > Hooks** or use
@@ -229,7 +244,7 @@ Existing report delivery from physical devices continues separately.
 
 ## Two devices in one run
 
-Add `--companion-type` and `--companion-runtime` to the run command.
+For Quick setup, use [Run a pair](#run-a-pair). For a command-line run, add `--companion-type` and `--companion-runtime` to the run command.
 Create both simulators first. If the agent cannot reserve both, neither becomes busy.
 A run supports one device or a pair. Use separate runs for three or more devices. A pair uses two simulator slots and one build. A second run can use two other slots if the
 limit allows it. A single iPhone Duo uses one slot.
@@ -399,6 +414,17 @@ unregistered files stay available. If safe cleanup cannot meet the minimum, new 
 ## Verification
 
 Run `swift test --filter RunStoreTests` for concurrency, ownership, failure, report and cleanup cases.
+
+### Check Quick setup on a Mac
+
+Run `swift test --filter firstLaunchProof` from a graphical login with `REDLINE_SETUP_PROOF` set to an empty, absolute output directory. Without that variable the interactive test exits. It sends mouse events to a 1120 by 760 point window and checks the resulting setup choices. It writes screenshots in the output directory. Use an English system with an installed iPhone simulator runtime.
+
+- For the test chat and both agent connections, set `HOME` to a new directory named `Sandbox-1` inside the output directory. Set `CLAUDE_CONFIG_DIR` to its empty `.claude` folder. Set `REDLINE_KIT_PROOF` to the packaged app’s `Contents/Resources/Demo` folder. The test writes disposable agent settings and simulates a device and chat receipt. It never sends a real message.
+- In a separate run, set `REDLINE_DEMO_PROOF` to that packaged demo folder. The test launches the demo and checks both reset buttons. To run a local fixture instead, also set `REDLINE_PROJECT_PROOF` to a trusted sample folder containing one supported Xcode project. Set `REDLINE_PAIR_PROOF=1` for two iPhone simulators. These tests create and reset disposable simulators.
+- For the first report, the demo UI test `testFirstReportInThreeTaps` uses an isolated local server. Build the demo and its tests with `-DREDLINE_FIRST_REPORT_UI_TEST` in the Swift flags. Check real device pairing and live chat delivery separately.
+
+### Check independent runs
+
 For a live check, create disposable devices, start two requests and queue a third. Record both run
 folders. Finish one, check that the app data container disappeared, then verify the other run still
 owns its simulator. Check the copied report before removing your test fixtures.
