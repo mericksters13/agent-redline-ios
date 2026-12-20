@@ -1,8 +1,50 @@
 #if REDLINE
 import XCTest
+#if REDLINE_FIRST_REPORT_UI_TEST && targetEnvironment(simulator)
+import CryptoKit
+import Network
+#endif
 
 @MainActor
 final class LayoutPrototypeTests: XCTestCase {
+    #if REDLINE_FIRST_REPORT_UI_TEST && targetEnvironment(simulator)
+    /// Build the demo and tests with -DREDLINE_FIRST_REPORT_UI_TEST for the isolated loopback hub.
+    func testFirstReportInThreeTaps() throws {
+        continueAfterFailure = false
+        let hub = try FirstReportHub()
+        defer { hub.stop() }
+        let app = XCUIApplication()
+        app.launchEnvironment["REDLINE_TEST_PORT"] = try String(XCTUnwrap(hub.listener.port).rawValue)
+        app.launchEnvironment["REDLINE_TEST_TOKEN"] = hub.token
+        app.launch()
+        let redline = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Report a UI issue")).firstMatch
+        XCTAssertTrue(redline.waitForExistence(timeout: 12))
+        // The toolbar sits over the navigation buttons in pick mode. Pick a visible recipe instead.
+        let recipe = app.coordinate(withNormalizedOffset: CGVector(dx: 0.33, dy: 0.32))
+        attach("Fresh demo", in: app)
+
+        redline.tap()
+        recipe.tap()
+        let send = app.buttons["Send test"]
+        XCTAssertTrue(send.waitForExistence(timeout: 10))
+        XCTAssertTrue(send.isHittable && send.isEnabled)
+        let recipient = app.staticTexts["RedlineTestRecipient"]
+        XCTAssertTrue(recipient.exists)
+        XCTAssertEqual(recipient.label, "Codex · Local test chat")
+        XCTAssertTrue(app.descendants(matching: .any)["RedlineTestSnapshot"].firstMatch.exists)
+        let note = app.descendants(matching: .any)["RedlineNoteText"].firstMatch
+        XCTAssertTrue((note.value as? String)?.hasPrefix("This is a Redline test.") == true)
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        attach("Two taps show the note, marked screenshot and chat", in: app)
+
+        send.tap()
+        let receipt = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Received on Mac. Check your chat.")).firstMatch
+        XCTAssertTrue(receipt.waitForExistence(timeout: 10))
+        attach("Three taps confirm Mac receipt", in: app)
+    }
+    #endif
+
     private func launch(_ activation: String, largeText: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-RedlineLayoutPrototype", "YES", "-RedlineLayoutActivation", activation]
@@ -829,4 +871,145 @@ final class LayoutPrototypeTests: XCTestCase {
     }
 
 }
+
+#if REDLINE_FIRST_REPORT_UI_TEST && targetEnvironment(simulator)
+/// Exercise the real protocol on loopback.
+///
+/// All mutable state runs on one queue.
+private final class FirstReportHub: @unchecked Sendable {
+    let token = UUID().uuidString
+    let listener: NWListener
+    private let queue = DispatchQueue(label: "RedlineDemo.FirstReport")
+    private var checks = 0
+    private var received = false
+    private typealias Message = [String: Any]
+
+    init() throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        listener = try NWListener(using: parameters)
+        let ready = DispatchSemaphore(value: 0)
+        listener.stateUpdateHandler = { state in
+            if case .ready = state { ready.signal() }
+        }
+        listener.newConnectionHandler = { [weak self] connection in
+            guard let self else { return }
+            connection.start(queue: queue)
+            read(connection) { hello in
+                let nonce = UUID().uuidString
+                let appNonce = try XCTUnwrap(hello["nonce"] as? String)
+                func proof(_ side: String) -> String {
+                    let mac = HMAC<SHA256>.authenticationCode(
+                        for: Data("\(side)|\(appNonce)|\(nonce)".utf8),
+                        using: SymmetricKey(data: Data(self.token.utf8))
+                    )
+                    return Data(mac).map { String(format: "%02x", $0) }.joined()
+                }
+                try self.send(["nonce": nonce, "proof": proof("hub")], to: connection)
+                let expected = proof("app")
+                self.read(connection) { request in
+                    guard request["proof"] as? String == expected, request["device"] as? String == "demo",
+                        request["bundleID"] as? String == "com.agentredline.demo"
+                    else {
+                        XCTFail("Wrong test app or proof")
+                        connection.cancel()
+                        return
+                    }
+                    try self.reply(to: request, on: connection)
+                }
+            }
+        }
+        listener.start(queue: queue)
+        XCTAssertEqual(ready.wait(timeout: .now() + 5), .success)
+    }
+
+    func stop() {
+        listener.cancel()
+        queue.sync {
+            XCTAssertEqual(checks, 2)
+            XCTAssertTrue(received)
+        }
+    }
+
+    private func read(
+        _ connection: NWConnection,
+        buffer: Data = Data(),
+        then body: @escaping @Sendable (Message) throws -> Void
+    ) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, error in
+            guard let data, error == nil, buffer.count < 8_000_000 else {
+                XCTFail("Missing or oversized message")
+                connection.cancel()
+                return
+            }
+            let line = buffer + data
+            if line.last != 10 {
+                self.read(connection, buffer: line, then: body)
+                return
+            }
+            do {
+                try body(XCTUnwrap(JSONSerialization.jsonObject(with: line) as? Message))
+            } catch {
+                XCTFail("Invalid message \(error)")
+                connection.cancel()
+            }
+        }
+    }
+
+    private func send(_ response: Message, to connection: NWConnection, last: Bool = false) throws {
+        let data = try JSONSerialization.data(withJSONObject: response) + Data([10])
+        connection.send(
+            content: data,
+            completion: .contentProcessed { error in
+                XCTAssertNil(error)
+                if last { connection.cancel() }
+            }
+        )
+    }
+
+    private func reply(to request: Message, on connection: NWConnection) throws {
+        if request["kind"] as? String == "chats" {
+            checks += 1
+            let chat: Message = [
+                "id": "test-chat", "title": "Local test chat", "agent": "codex", "folder": "Demo",
+                "sameWorktree": true, "lastActive": "2026-01-01T12:00:00Z",
+            ]
+            try send(
+                ["firstReportChatID": "test-chat", "agents": ["codex"], "chats": [chat]],
+                to: connection,
+                last: true
+            )
+            return
+        }
+        XCTAssertEqual(checks, 2)
+        XCTAssertFalse(received)
+        let reports = try XCTUnwrap(request["reports"] as? [Message])
+        XCTAssertEqual(reports.count, 1)
+        let id = try XCTUnwrap(reports.first?["id"] as? String)
+        try send(["want": [id], "delivered": []], to: connection)
+        read(connection) { upload in
+            let files = try XCTUnwrap(upload["files"] as? [String: String])
+            let json = try XCTUnwrap(Data(base64Encoded: files["report.json"] ?? ""))
+            let report = try XCTUnwrap(JSONSerialization.jsonObject(with: json) as? Message)
+            XCTAssertEqual(report["firstReportTest"] as? Bool, true)
+            XCTAssertEqual(
+                report["destination"] as? [String: String],
+                [
+                    "agent": "codex", "chat": "test-chat", "title": "Local test chat",
+                ]
+            )
+            let notes = try XCTUnwrap(report["items"] as? [Message])
+            XCTAssertEqual(notes.count, 1)
+            let note = try XCTUnwrap(notes.first)
+            XCTAssertTrue((note["note"] as? String)?.hasPrefix("This is a Redline test.") == true)
+            let outline = try XCTUnwrap(note["outline"] as? [String: Int])
+            XCTAssertGreaterThan(outline["width"] ?? 0, 0)
+            let image = try XCTUnwrap(Data(base64Encoded: files[note["snapshot"] as? String ?? ""] ?? ""))
+            XCTAssertTrue(image.starts(with: [0xFF, 0xD8]))
+            self.received = true
+            try self.send(["delivered": [id]], to: connection, last: true)
+        }
+    }
+}
+#endif
 #endif

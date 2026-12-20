@@ -15,15 +15,12 @@ struct RunList: View {
                     Label("No runs yet", systemImage: "square.stack.3d.up")
                 } description: {
                     Text(
-                        ledger.devices.isEmpty
-                            ? "Check your simulators, then start a run from your agent."
-                            : "Start a Redline run from your agent or Terminal. It will appear here."
+                        "Try the demo or run a project on a dedicated simulator."
                     )
                 } actions: {
-                    if ledger.devices.isEmpty {
-                        Button("Set up an agent") { model.page = .workflow }.runButton(primary: true)
-                    } else {
-                        Button("View simulators") { model.page = .simulators }.runButton(primary: true)
+                    HStack {
+                        Button("Try the demo") { model.beginSetup(.demo) }.runButton()
+                        Button("Run my app") { model.beginSetup(.run) }.runButton(primary: true)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

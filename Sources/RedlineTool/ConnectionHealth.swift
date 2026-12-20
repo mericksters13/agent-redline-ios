@@ -87,7 +87,7 @@ enum ConnectionHealth: Equatable {
                 names.count == SessionLink.installedEvents(.codex).count
                 ? "all Redline session hooks" : "Redline’s " + names.joined(separator: ", ")
             return
-                "In Codex Settings > Hooks or /hooks in the CLI, review \(which). Trust only commands you recognize."
+                "Review \(which) in Codex Settings > Hooks. In the CLI, choose Review hooks at startup or type /hooks. Trust only commands you recognize."
         case .waiting(let names):
             if names == ["SessionEnd"] {
                 return "You can leave the chat open. Redline checks the session end when the chat closes."

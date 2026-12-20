@@ -134,6 +134,8 @@ struct Report: Codable, Sendable {
     var items: [Item]
     /// Nil when the user didn't pick: the Mac sends it to the chat working in the worktree.
     var destination: Destination? = nil
+    /// Only an explicitly confirmed first report carries this flag.
+    var firstReportTest: Bool? = nil
     /// The version of this format, raised when a field changes meaning, is renamed or is removed.
     ///
     /// Nil in reports written before the format had a version, which read as version 1.

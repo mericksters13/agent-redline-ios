@@ -47,14 +47,20 @@ struct RunSnapshot: View {
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
-        .task(id: member) { await snapshot() }
+        .task(id: member) {
+            if run.request.isSetup, let started = run.phaseStartedAt {
+                let delay = 2 - Date.now.timeIntervalSince1970 + started
+                if delay > 0 { try? await Task.sleep(for: .seconds(min(delay, 2))) }
+            }
+            if !Task.isCancelled { await snapshot(waitForLaunch: run.request.isSetup) }
+        }
     }
 
-    private func snapshot() async {
+    private func snapshot(waitForLaunch: Bool = false) async {
         loading = true
         defer { loading = false }
         do {
-            let data = try await Self.capture(store, run, member)
+            let data = try await Self.capture(store, run, member, retry: waitForLaunch)
             guard let picture = NSImage(data: data) else { throw RunProblem("Cannot read this snapshot.") }
             image = picture
             problem = nil
@@ -64,9 +70,39 @@ struct RunSnapshot: View {
         }
     }
 
-    @concurrent private static func capture(_ store: RunStore, _ run: SimulatorRun, _ member: UUID) async throws -> Data
+    @concurrent private static func capture(_ store: RunStore, _ run: SimulatorRun, _ member: UUID, retry: Bool)
+        async throws -> Data
     {
-        try RunXcode(store: store).snapshot(run, member: member)
+        let xcode = RunXcode(store: store)
+        var image = try xcode.snapshot(run, member: member)
+        if retry {
+            for _ in 0..<8 {
+                guard isBlank(image) else { break }
+                try await Task.sleep(for: .seconds(2))
+                image = try xcode.snapshot(run, member: member)
+            }
+        }
+        return image
+    }
+
+    /// A new simulator can report a successful launch while the screen is still black.
+    nonisolated static func isBlank(_ data: Data) -> Bool {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+            let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+            let context = CGContext(
+                data: nil,
+                width: 32,
+                height: 32,
+                bitsPerComponent: 8,
+                bytesPerRow: 32,
+                space: CGColorSpaceCreateDeviceGray(),
+                bitmapInfo: CGImageAlphaInfo.none.rawValue
+            ),
+            let pixels = context.data
+        else { return false }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: 32, height: 32))
+        let values = UnsafeBufferPointer(start: pixels.assumingMemoryBound(to: UInt8.self), count: 32 * 32)
+        return (values.max() ?? 0) - (values.min() ?? 0) <= 2
     }
 }
 #endif

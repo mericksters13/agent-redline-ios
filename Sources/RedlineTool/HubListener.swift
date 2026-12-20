@@ -6,7 +6,7 @@ import Network
 /// app's token, then an offer, the hub's answer, the reports it asked for, and its reply, one line
 /// of JSON each, over the local network or over Tailscale.
 ///
-/// Thread safety: `listener` and `browser` are written once in `start()` and read only in `stop()`.
+/// Thread safety: the hub serializes listener and browser changes under its lifecycle lock.
 final class HubListener: @unchecked Sendable {
     static let port: UInt16 = 47361
     /// The listener's queue, and the one every connection's queue targets.
@@ -48,7 +48,7 @@ final class HubListener: @unchecked Sendable {
         }
         listener.start(queue: queue)
         self.listener = listener
-        watchForWakingPhones()
+        if !hub.localOnly { watchForWakingPhones() }
     }
 
     /// Stops listening and watching.
@@ -131,7 +131,8 @@ final class HubListener: @unchecked Sendable {
     ///
     /// The announcement doesn't say which paired phone it is, so every phone still waiting for its
     /// address gets a try.
-    private func watchForWakingPhones() {
+    func watchForWakingPhones() {
+        guard browser == nil else { return }
         let browser = NWBrowser(for: .bonjour(type: "_remotepairing._tcp", domain: "local."), using: .tcp)
         browser.browseResultsChangedHandler = { [weak self] _, changes in
             let woke = changes.contains { change in

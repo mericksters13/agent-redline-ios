@@ -26,6 +26,7 @@ enum HubMessage {
         /// False in a simulator app, whose reports the hub takes from its folder: the app only
         /// asks which chats a report can go to.
         var uploads: Bool? = nil
+        var firstReportChatID: String? = nil
     }
 
     /// The app's first line on every connection: which phone and app, so the hub knows whose
@@ -103,6 +104,7 @@ enum HubMessage {
         var proof: String
         /// The project file that attached the kit, naming the worktree the app was built from.
         var sourceFile: String?
+        var firstReportChatID: String? = nil
     }
 
     /// Sent by the app when the hub opened it to check Tailscale, in place of an offer.
@@ -169,6 +171,7 @@ enum HubMessage {
         ///
         /// Nil when the worktree is on a branch or can't be told, or no agent starts new chats.
         var buildCommit: String? = nil
+        var firstReportChatID: String? = nil
         /// Why the request was turned down, when it was.
         var refused: String?
     }

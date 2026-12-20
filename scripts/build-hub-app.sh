@@ -34,6 +34,16 @@ trap 'rm -rf "$work"' EXIT
 staging="$work/Redline.app"
 mkdir -p "$staging/Contents/MacOS" "$staging/Contents/Resources"
 cp "$binary" "$staging/Contents/MacOS/redline"
+# The demo points two levels up to this package. Keep that layout and the same
+# manifest, including its local target directories. Exclude personal Xcode state.
+demo="$staging/Contents/Resources/Demo"
+mkdir -p "$demo/Examples"
+cp Package.swift LICENSE "$demo/"
+rsync -r --exclude='.*' --exclude='*.docc' --include='*/' --include='*.swift' --include='*.svg' --exclude='*' Sources Tests "$demo/"
+rsync -r --exclude='.*' --exclude=xcuserdata --include='*/' --include='*.swift' --include='*.strings' \
+    --include=project.pbxproj --include=contents.xcworkspacedata --include=RedlineDemo.xcscheme \
+    --exclude='*' Examples/RedlineDemo "$demo/Examples/"
+test -f "$demo/Examples/RedlineDemo/RedlineDemo.xcodeproj/xcshareddata/xcschemes/RedlineDemo.xcscheme"
 iconset="$work/AppIcon.iconset"
 swift scripts/hub-app-icon.swift "$iconset"
 iconutil --convert icns --output "$staging/Contents/Resources/AppIcon.icns" "$iconset"
@@ -119,7 +129,8 @@ mv "$staging" "$app"
 if $reopen; then
     /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app" || true
 fi
-if $running; then
+# The installer reopens the app itself once setup is ready.
+if $running && [[ "${REDLINE_DEFER_OPEN:-0}" != 1 ]]; then
     if $reopen; then open -g "$app" --args app --background; else echo "Stopped the running Redline to replace it; not opened again (--no-start)"; fi
 fi
 echo "Built $app"

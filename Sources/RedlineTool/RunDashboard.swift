@@ -12,7 +12,7 @@ struct RunDashboard: View {
             if !model.checkedWelcome {
                 ProgressView("Opening Redline…").frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if model.showingSetup {
-                GuidedSetup(model: model)
+                GuidedSetup(model: model, hub: connections.hub)
             } else {
                 dashboard
             }
@@ -116,6 +116,7 @@ struct RunDashboard: View {
             Spacer(minLength: 4)
             if model.busy { ProgressView().controlSize(.small) }
             if model.page == .reports {
+                Button("Set up reports") { model.beginSetup(.report) }.runButton()
                 Button(action: model.openInbox) {
                     Label {
                         Text("Open inbox")
@@ -126,6 +127,7 @@ struct RunDashboard: View {
                     .help("Show the inbox in Finder")
             }
             if model.page == .runs {
+                Button("Start a run") { model.beginSetup(.run) }.runButton()
                 let used = model.ledger.simulatorCount
                 let limit = model.ledger.limits.parallel
                 HStack(spacing: 3) {
@@ -138,15 +140,17 @@ struct RunDashboard: View {
                 .accessibilityHidden(true)
                 Text("\(used) of \(limit) in use").font(.subheadline).foregroundStyle(.secondary)
                     .help("Each simulator uses one slot. Redline starts one build at a time.")
-                Button {
-                    model.page = .simulators
-                } label: {
-                    Label {
-                        Text("Simulators")
-                    } icon: {
-                        RunIcon.phoneSmall
-                    }
-                }.runButton()
+                if model.selected == nil {
+                    Button {
+                        model.page = .simulators
+                    } label: {
+                        Label {
+                            Text("Simulators").fixedSize()
+                        } icon: {
+                            RunIcon.phoneSmall
+                        }
+                    }.runButton()
+                }
             }
         }
         .runPanelBar(horizontalInset: 22)

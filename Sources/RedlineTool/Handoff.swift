@@ -755,9 +755,7 @@ final class Handoff: Sendable {
     /// through osascript.
     static func notify(title: String, message: String) {
         if Bundle.main.bundleURL.pathExtension == "app" {
-            // The app asks for permission when it starts, but a report can arrive before the
-            // user answers. Asking again waits for that answer (macOS shows the prompt only
-            // once), so the notification is added only once it's allowed and isn't lost.
+            // Ask only when there is a report to announce.
             UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { isGranted, _ in
                 guard isGranted else { return }
                 let content = UNMutableNotificationContent()

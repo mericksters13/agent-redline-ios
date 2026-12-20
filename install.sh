@@ -9,6 +9,7 @@
 #   bash install.sh uninstall     remove Redline and keep saved reports
 #   bash install.sh --no-input    never wait for input; list what needs you instead
 #   bash install.sh --no-start    install without starting Redline or adding the login item
+#   bash install.sh --goal run --project .   show the requested setup in Redline
 #   bash install.sh --help
 #
 # Written for the bash 3.2 that ships with macOS. Everything runs from main, called on the last
@@ -38,6 +39,10 @@ CLAUDE_INSTALL="curl -fsSL https://claude.ai/install.sh | bash"
 ACTION="install"
 NO_START=false
 NO_INPUT=false
+SETUP_AGENTS=false
+ADD_LOGIN=false
+GOAL=""
+PROJECT=""
 CHECKLIST=""
 NEEDS_YOU=0
 SOURCE=""
@@ -51,6 +56,7 @@ TMP_BIN=""
 TMP_PLIST=""
 TMP_REPORT=""
 TMP_ZPROFILE=""
+TMP_HINT=""
 
 # The paths in the home folder, set once HOME is checked.
 set_paths() {
@@ -70,13 +76,16 @@ set_paths() {
 
 usage() {
     cat <<'USAGE'
-Installs Redline on this Mac: the redline command, the Redline Mac app, the Codex hook and
-Claude Code's MCP server. Running it again updates Redline, as redline update does with the latest
-release. The Mac app also updates itself once a day.
+Installs the redline command and Mac app with an offline demo. Running it again updates Redline.
+The first install opens Redline. Connect agents only when needed.
 
 Usage:
   install.sh                install or update
   install.sh uninstall      remove Redline; saved reports stay
+  install.sh --goal TASK    show setup for demo, run, pair, report, phone, track or clean
+  install.sh --project DIR  suggest a project, workspace or folder for setup (default task: run)
+  install.sh --login        also start Redline at login
+  install.sh --setup-agents also configure Codex report delivery and the Claude Code MCP server
   install.sh --no-input     never wait for input: don't run claude update or ask about
                             Claude Code's permission rule for redline update; list them instead. On by default when a coding agent or CI runs it,
                             and with REDLINE_NO_INPUT=1.
@@ -123,6 +132,7 @@ cleanup() {
     if [ -n "$TMP_PLIST" ]; then rm -f "$TMP_PLIST"; fi
     if [ -n "$TMP_REPORT" ]; then rm -f "$TMP_REPORT"; fi
     if [ -n "$TMP_ZPROFILE" ]; then rm -f "$TMP_ZPROFILE"; fi
+    if [ -n "$TMP_HINT" ]; then rm -f "$TMP_HINT"; fi
 }
 
 # Prints the checklist and saves it, with the date, to the report file.
@@ -584,7 +594,7 @@ add_to_path() {
         if [ -s "$ZPROFILE" ] && [ -n "$(tail -c 1 "$ZPROFILE")" ]; then printf '\n' >>"$ZPROFILE"; fi &&
             printf '%s\n' "$PATH_LINE" >>"$ZPROFILE"
     } 2>/dev/null; then
-        item "Needs you" "PATH: added $BIN_DIR to your PATH in $ZPROFILE." "Open a new terminal window to use the redline command."
+        item "Done" "PATH: added $BIN_DIR to your PATH in $ZPROFILE. New terminals find redline."
     else
         item "Needs you" "PATH: couldn't write $ZPROFILE, so $BIN_DIR isn't on your PATH." \
             "Add this line to your shell profile, then open a new terminal window: $PATH_EXPORT"
@@ -611,7 +621,8 @@ install_app() {
     # earlier version's app is left to move_old_data and remove_old_install, which stop it only
     # once Redline is installed and move its data first.
     if $NO_START; then start="--no-start"; fi
-    if ! output="$(/bin/zsh "$SOURCE/scripts/build-hub-app.sh" "$HOME/Applications" --keep-earlier-app ${start:+"$start"} 2>&1)"; then
+    # Let start_redline reopen the app after the setup choice has been saved.
+    if ! output="$(REDLINE_DEFER_OPEN=1 /bin/zsh "$SOURCE/scripts/build-hub-app.sh" "$HOME/Applications" --keep-earlier-app ${start:+"$start"} 2>&1)"; then
         printf '%s\n' "$output" >>"$LOG"
         show_log_errors
         stop "Building Redline.app failed. The full log is $LOG." "Fix the error above; an Xcode update or opening Xcode once often does."
@@ -706,9 +717,9 @@ check_claude() {
     if [ -z "$CLAUDE" ]; then
         if [ -d "$HOME/.claude" ] || [ -d /Applications/Claude.app ]; then
             item "Needs you" "Claude Code: the claude command isn't installed. It starts new chats for reports and runs Redline's MCP server." \
-                "Run: $CLAUDE_INSTALL" "Then run the installer again to add the MCP server."
+                "Run: $CLAUDE_INSTALL" "Then run the installer with --setup-agents to add the MCP server."
         else
-            item "Skipped" "Claude Code: not used on this Mac. To use it later, install it ($CLAUDE_INSTALL) and run the installer again."
+            item "Skipped" "Claude Code: not used on this Mac. To use it later, install it ($CLAUDE_INSTALL) and run the installer with --setup-agents."
         fi
         return
     fi
@@ -747,7 +758,7 @@ register_mcp() {
     step "Adding Redline's MCP server to Claude Code"
     if ! old="$(mcp_entry agentic-debugging)" || ! have="$(mcp_entry redline)"; then
         item "Needs you" "MCP server: couldn't read $(claude_config) as JSON, so Redline's MCP server wasn't added." \
-            "Fix that file, then run the installer again."
+            "Fix that file, then run the installer with --setup-agents."
         return
     fi
     if [ -n "$old" ] && mcp_entry_is_ours agentic-debugging "$old"; then
@@ -764,7 +775,7 @@ register_mcp() {
     fi
     if [ -n "$have" ] && ! mcp_entry_is_ours redline "$have"; then
         item "Needs you" "MCP server: Claude Code already has another MCP server named redline, which runs $have, so Redline's wasn't added." \
-            "If you no longer need it, run: claude mcp remove --scope user redline" "Then run the installer again."
+            "If you no longer need it, run: claude mcp remove --scope user redline" "Then run the installer with --setup-agents."
         return
     fi
     [ -z "$have" ] || "$CLAUDE" mcp remove --scope user redline >>"$LOG" 2>&1
@@ -808,13 +819,10 @@ write_launch_agent_plist() {
     plutil -insert EnvironmentVariables.PATH -string "$path:/usr/bin:/bin:/usr/sbin:/sbin" "$1"
 }
 
-start_redline() {
-    local domain loaded=false opened=false try pattern
-    if $NO_START; then
-        item "Skipped" "Login item and start (--no-start). To start Redline, run: open $APP"
-        return
-    fi
-    step "Opening Redline at login and now"
+# Registration can itself start Redline. Return success only for a new bootstrap.
+register_login_item() {
+    local domain loaded=false try
+    step "Opening Redline at login"
     domain="gui/$(id -u)"
     mkdir -p "$(dirname "$LAUNCH_AGENT")"
     # Written next to the report, not in LaunchAgents, so an interrupted run leaves nothing there.
@@ -841,6 +849,41 @@ start_redline() {
     fi
     rm -f "$TMP_PLIST"
     TMP_PLIST=""
+    $loaded
+}
+
+# A hint only selects setup. The app still asks before building or editing.
+save_onboarding_hint() {
+    [ -n "$GOAL" ] || return 0
+    TMP_HINT="$(mktemp "$DATA/onboarding.XXXXXX")" &&
+        plutil -create xml1 "$TMP_HINT" &&
+        plutil -insert goal -string "$GOAL" "$TMP_HINT" &&
+        { [ -z "$PROJECT" ] || plutil -insert project -string "$PROJECT" "$TMP_HINT"; } &&
+        plutil -convert json "$TMP_HINT" &&
+        mv -f "$TMP_HINT" "$DATA/onboarding.json" || return 1
+    TMP_HINT=""
+}
+
+start_redline() {
+    local foreground="$1" loaded=false opened=false try pattern
+    save_onboarding_hint >>"$LOG" 2>&1 ||
+        item "Needs you" "Could not save your setup choice. Choose the task in Redline."
+    if $NO_START; then
+        item "Skipped" "Login item and start (--no-start). To start Redline, run: open $APP"
+        return
+    fi
+    if $ADD_LOGIN; then
+        find_claude
+        if register_login_item; then loaded=true; fi
+    fi
+    # Do not steal focus on a background update or re-enable a disabled login item.
+    if $foreground || [ -n "$GOAL" ]; then
+        if open "$APP" >>"$LOG" 2>&1; then
+            opened=true
+        else
+            item "Needs you" "Open Redline from Applications."
+        fi
+    fi
 
     # A login item just loaded starts Redline by itself. Otherwise, or when it hasn't after three
     # seconds, open starts it.
@@ -876,7 +919,7 @@ check_codex() {
 }
 
 install() {
-    local summary
+    local summary fresh=false
     # The earlier version's data moves only after the build (move_old_data). Until then nothing is
     # written to Redline's folder, because the move needs it not to exist.
     if [ -d "$OLD_DATA" ] && [ ! -e "$DATA" ]; then
@@ -887,27 +930,42 @@ install() {
     start_log
     preflight
     check_paths
+    if [ ! -e "$APP" ] && [ ! -e "$COMMAND" ] && ! $MOVE_OLD_DATA && ! old_app_is_ours; then fresh=true; fi
     find_source
     build_command
     install_command
     install_app
     move_old_data
-    run_setup
+    # Preserve existing integrations on update. Only migrate pre-rename hooks
+    # automatically when replacing the old command that those hooks still use.
+    if $SETUP_AGENTS || { [ -f "$OLD_COMMAND" ] && old_command_is_ours; }; then
+        run_setup
+        if $SETUP_OK; then
+            rm -f "$DATA/local-only" || item "Needs you" "Choose the report task in Redline to enable reports."
+        fi
+        check_claude
+        check_update_rule
+        register_mcp
+        check_codex
+    elif $fresh && [ ! -e "$DATA/local-only" ]; then
+        # Keep report discovery off until the user chooses it in the app.
+        (set -C; : >"$DATA/local-only") ||
+            stop "Could not save local setup." "Check that you can write to $DATA."
+    fi
     remove_old_install
-    check_claude
-    check_update_rule
-    register_mcp
-    start_redline
-    check_codex
+    start_redline "$fresh"
     if [ "$NEEDS_YOU" -eq 0 ]; then
         summary="Redline is installed. Nothing needs you."
     else
         summary="Redline is installed. $NEEDS_YOU $([ "$NEEDS_YOU" -eq 1 ] && echo "item needs" || echo "items need") you: see Needs you above."
     fi
-    summary="$summary
-Next: open Redline from Applications for guided simulator setup.
-For in-app reports, add the package https://github.com/mericksters13/agent-redline-ios
-(product Redline) and .redline() on the root view; INSTALL.md and the README show how."
+    if [ -n "$GOAL" ]; then
+        summary="$summary
+Next: review the selected task in Redline."
+    elif $fresh; then
+        summary="$summary
+Next: choose a task in Redline. You can try the demo without changing your project or connecting an agent."
+    fi
     finish "Redline install checklist" "$summary"
 }
 
@@ -1112,6 +1170,7 @@ uninstall() {
     fi
 
     rm -rf "$CACHE"
+    rm -f "$DATA/onboarding.json" "$DATA/local-only"
     defaults delete "$SETUP_DOMAIN" >/dev/null 2>&1 || true
     item "Done" "Kept your reports in $DATA. Delete that folder to remove them."
     if [ -d "$OLD_DATA" ] && [ ! -L "$OLD_DATA" ]; then item "Done" "Kept the earlier version's reports in $OLD_DATA"; fi
@@ -1127,11 +1186,29 @@ uninstall() {
 
 main() {
     local argument
-    for argument in "$@"; do
+    while [ "$#" -gt 0 ]; do
+        argument="$1"
+        shift
         case "$argument" in
             uninstall) ACTION="uninstall" ;;
             --no-start) NO_START=true ;;
             --no-input) NO_INPUT=true ;;
+            --setup-agents) SETUP_AGENTS=true ;;
+            --login) ADD_LOGIN=true ;;
+            --goal)
+                case "${1:-}" in
+                    demo | run | pair | report | phone | track | clean) GOAL="$1" ;;
+                    *) echo "Choose demo, run, pair, report, phone, track or clean for --goal." >&2; exit 64 ;;
+                esac
+                shift
+                ;;
+            --project)
+                if [ -z "${1:-}" ] || [ "$1" = "-" ] || ! PROJECT="$(CDPATH='' cd -P -- "$1" 2>/dev/null && pwd -P)"; then
+                    echo "Use an existing project, workspace or folder for --project." >&2
+                    exit 64
+                fi
+                shift
+                ;;
             -h | --help)
                 usage
                 exit 0
@@ -1143,6 +1220,11 @@ main() {
                 ;;
         esac
     done
+    if [ -n "$PROJECT" ] && [ -z "$GOAL" ]; then GOAL=run; fi
+    if [ "$ACTION" = uninstall ] && { [ -n "$GOAL" ] || $SETUP_AGENTS || $ADD_LOGIN; }; then
+        echo "Setup options cannot be used with uninstall." >&2
+        exit 64
+    fi
     # Before anything is written: files made by root in the home folder would break later runs.
     if [ "$(id -u)" -eq 0 ]; then
         printf 'The installer is running as root. Run it as yourself, without sudo.\n' >&2

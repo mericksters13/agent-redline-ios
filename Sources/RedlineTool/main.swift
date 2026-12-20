@@ -336,10 +336,8 @@ case "app":
     }
     HubAppContext.hub = hub
     updates.start()
-    // Report notifications come from Redline; macOS asks the user once. They show while the
-    // dashboard is open too.
+    // Handoff requests access when there is a report to announce.
     UNUserNotificationCenter.current().delegate = ForegroundNotifications.shared
-    UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     let desktop = DesktopApp(hub: hub, background: given.first == "--background")
     desktop.run()
 
