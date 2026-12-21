@@ -51,7 +51,6 @@ struct IdleSimulatorTests {
                     owner: owner,
                     agent: agent,
                     ledger: &ledger,
-                    free: 90,
                     cpu: 0,
                     memory: false
                 ).0

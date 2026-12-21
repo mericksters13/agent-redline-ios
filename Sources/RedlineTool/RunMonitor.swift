@@ -4,9 +4,7 @@ import Foundation
 import notify
 
 extension RunLimits {
-    func pauseReason(free: Int?, cpu: Int?, memory: Bool) -> String? {
-        guard let free else { return "Cannot check free disk space." }
-        if belowMinimum(free) { return "Below the \(minimumGB) GB disk minimum." }
+    func pauseReason(cpu: Int?, memory: Bool) -> String? {
         if memory { return "macOS reported memory pressure." }
         guard let cpu else { return "Cannot check CPU use." }
         if cpu >= cpuPercent { return "CPU use reached the \(cpuPercent)% limit." }
@@ -54,7 +52,7 @@ extension RunStore {
 
 /// The hub receives live macOS warnings and checks the disk once a minute on a utility queue.
 ///
-/// The CLI also checks the disk before admitting work, including when the hub is closed.
+/// The CLI also attempts cleanup before a build, even when the hub is closed.
 final class RunMonitor {
     static let bootQueueChanged = "com.agentredline.hub.bootQueueChanged"
     private var notification: Int32 = -1

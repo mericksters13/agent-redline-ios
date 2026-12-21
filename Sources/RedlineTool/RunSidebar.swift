@@ -92,7 +92,7 @@ struct RunSidebar: View {
             LabeledContent("CPU use", value: model.cpu.map { "\($0)%" } ?? "Sampling")
             LabeledContent("Free space", value: model.free.map { "\($0) GB" } ?? "Unknown")
                 .foregroundStyle(model.belowMinimum ? Color.orange : .primary)
-            LabeledContent("Minimum", value: "\(model.ledger.limits.minimumGB) GB")
+            LabeledContent("Cleanup target", value: "\(model.ledger.limits.minimumGB) GB")
             if model.memoryWarning { Text("Memory pressure").foregroundStyle(.red) }
             Divider()
             HStack {

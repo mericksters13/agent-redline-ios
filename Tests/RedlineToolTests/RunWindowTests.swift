@@ -137,7 +137,7 @@ struct RunWindowTests {
         #expect(try store.read().limits == limits)
     }
 
-    @Test @MainActor func diskWarningMatchesTheAdmissionThreshold() {
+    @Test @MainActor func diskWarningMatchesTheCleanupTarget() {
         let folder = TemporaryFolder("DashboardDisk")
         let model = RunModel(store: RunStore(HubPaths(root: folder.url)))
         model.ledger.limits.minimumGB = 25
@@ -188,6 +188,9 @@ struct RunWindowTests {
         window.setContentSize(NSSize(width: 1280, height: 800))
         let host = try #require(window.contentView?.superview)
         for page in RunModel.Page.allCases {
+            // Load the cleanup list even when another window covers the capture.
+            model.dashboardVisible = true
+            if page == .cleanup { window.setContentSize(NSSize(width: 1280, height: 1100)) }
             model.page = page
             try await Task.sleep(for: .seconds(page == .runs && demo.phase == .running ? 10 : 1))
             host.layoutSubtreeIfNeeded()

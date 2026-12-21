@@ -95,7 +95,6 @@ extension RunStore {
         owner: AgentSession,
         agent: Agent,
         ledger: inout RunLedger,
-        free: Int?,
         cpu: Int?,
         memory: Bool
     ) throws -> (SimulatorRun, ManagedSimulator, Bool) {
@@ -139,14 +138,9 @@ extension RunStore {
         }) {
             return (waiting, device, false)
         }
-        // Never queue an initial request with unknown health, low disk or a memory warning.
         // CPU spikes are transient. A full pool reports the occupied slots first.
-        let pressure = ledger.limits.pauseReason(free: free, cpu: cpu, memory: memory)
-        if let pressure {
-            guard let free, !ledger.limits.belowMinimum(free), !memory, cpu != nil else {
-                throw RunProblem(pressure)
-            }
-        }
+        let pressure = ledger.limits.pauseReason(cpu: cpu, memory: memory)
+        if let pressure, memory || cpu == nil { throw RunProblem(pressure) }
         let full = ledger.simulatorCount >= ledger.limits.parallel
         let request = RunRequest(
             key: UUID().uuidString,
@@ -191,7 +185,6 @@ extension RunStore {
                 owner: owner,
                 agent: agent,
                 ledger: &ledger,
-                free: freeGB(),
                 cpu: cpu,
                 memory: memoryWarning
             )
@@ -221,7 +214,7 @@ extension RunStore {
                     let reason =
                         ledger.simulatorCount > ledger.limits.parallel
                         ? "Waiting for simulator capacity."
-                        : ledger.limits.pauseReason(free: freeGB(), cpu: cpu, memory: memoryWarning)
+                        : ledger.limits.pauseReason(cpu: cpu, memory: memoryWarning)
                     if let reason {
                         ledger.runs[i].phase = .queued
                         ledger.runs[i].reason = reason

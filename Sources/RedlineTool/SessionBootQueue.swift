@@ -17,7 +17,7 @@ extension RunLedger {
     }
 
     /// Save the reservation under the pool lock before the app leaves it to start Xcode.
-    mutating func nextBoot(log: SessionLog, free: Int?, cpu: Int?, memory: Bool) throws -> (
+    mutating func nextBoot(log: SessionLog, cpu: Int?, memory: Bool) throws -> (
         SimulatorRun, ManagedSimulator
     )? {
         for i in runs.indices where runs[i].waitingForBoot {
@@ -37,7 +37,7 @@ extension RunLedger {
                 continue
             }
             guard simulatorCount < limits.parallel, !runs.contains(where: { $0.phase == .building }) else { continue }
-            let pressure = limits.pauseReason(free: free, cpu: cpu, memory: memory)
+            let pressure = limits.pauseReason(cpu: cpu, memory: memory)
             let acquired = try claim(run.request, pressure: pressure, preferredDevice: run.requestedDevice)
             guard acquired.phase == .building else { continue }
             let devices = try reservation(run.id, phase: .building)
@@ -60,7 +60,7 @@ extension RunStore {
         else { return }
         let cpu = Self.cpuLoad()
         let next = try change { ledger in
-            try ledger.nextBoot(log: activeSessions(), free: freeGB(), cpu: cpu, memory: memoryWarning)
+            try ledger.nextBoot(log: activeSessions(), cpu: cpu, memory: memoryWarning)
         }
         if let (run, device) = next {
             _ = try completeBoot(run, device: device, start: true, cpu: cpu)

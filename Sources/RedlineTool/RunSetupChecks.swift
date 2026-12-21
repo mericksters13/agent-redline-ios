@@ -5,8 +5,8 @@ extension RunLimits {
     /// Suggest starting limits without changing cleanup preferences.
     func suggested(memoryGB: Int, cores: Int, freeGB: Int?) -> Self {
         var result = self
-        let roomy = memoryGB >= 32 && cores >= 10 && (freeGB ?? 0) >= 80
-        let standard = memoryGB >= 16 && cores >= 6 && (freeGB ?? 0) >= 35
+        let roomy = memoryGB >= 32 && cores >= 10
+        let standard = memoryGB >= 16 && cores >= 6
         result.parallel = roomy ? 3 : (standard ? 2 : 1)
         result.minimumGB = (freeGB ?? 0) >= 100 ? 30 : 20
         result.cpuPercent = cores >= 8 ? 85 : 75
@@ -31,7 +31,6 @@ extension RunStore {
     func testReservation(
         _ profile: SimulatorProfile,
         inventory: RunXcode.Inventory,
-        free: Int?,
         cpu: Int?,
         memory: Bool
     ) throws -> ManagedSimulator {
@@ -49,7 +48,7 @@ extension RunStore {
             profile: profile
         )
         return try change { ledger in
-            let pressure = ledger.limits.pauseReason(free: free, cpu: cpu, memory: memory)
+            let pressure = ledger.limits.pauseReason(cpu: cpu, memory: memory)
             let run = try ledger.claim(request, pressure: pressure)
             defer { ledger.runs.removeAll { $0.id == run.id } }
             guard run.phase == .building, let device = try ledger.reservation(run.id, phase: .building).first else {
@@ -66,7 +65,7 @@ extension RunStore {
     @concurrent func checkReservation(_ profile: SimulatorProfile) async throws -> ManagedSimulator {
         let cpu = Self.cpuLoad()
         let inventory = try RunXcode(store: self).inventory()
-        return try testReservation(profile, inventory: inventory, free: freeGB(), cpu: cpu, memory: memoryWarning)
+        return try testReservation(profile, inventory: inventory, cpu: cpu, memory: memoryWarning)
     }
 
     @concurrent func saveSetupLimits(_ limits: RunLimits, replacing previous: RunLimits) async throws {

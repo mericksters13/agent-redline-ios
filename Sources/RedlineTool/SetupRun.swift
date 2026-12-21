@@ -110,16 +110,10 @@ extension RunStore {
         guard suggested.parallel >= job.profiles.count else {
             throw RunProblem("Two devices need two simulator slots.")
         }
-        guard let free = freeGB(), free >= suggested.minimumGB else {
-            throw RunProblem("Check free space before creating a simulator.")
-        }
         if original != suggested { try await saveSetupLimits(suggested, replacing: original) }
         let xcode = RunXcode(store: self)
         try job.validateCombination()
         for profile in try read().neededProfiles(job.profiles) {
-            guard let space = freeGB(), space >= suggested.minimumGB else {
-                throw RunProblem("Check free space before creating another simulator.")
-            }
             _ = try xcode.create(profile)
         }
         if let demo { job.project = try copyDemo(from: demo).path }

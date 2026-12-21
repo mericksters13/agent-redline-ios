@@ -51,8 +51,8 @@ struct RunSettings: View {
                     HStack {
                         RunIcon.warning.foregroundStyle(.orange)
                         RunDetail(
-                            "Low disk space",
-                            "\(free) GB free is below your \(model.ledger.limits.minimumGB) GB minimum. Active runs can finish."
+                            "Below cleanup target",
+                            "You have \(free) GB free. The \(model.ledger.limits.minimumGB) GB target only affects automatic cleanup."
                         )
                         if model.page == .limits {
                             Button("Review cleanup") { model.page = .cleanup }.runButton()
@@ -88,7 +88,7 @@ struct RunSettings: View {
 
     private var thresholds: some View {
         Group {
-            Text("Before a run starts").font(.headline).padding(.bottom, 10)
+            Text("Run limits and cleanup").font(.headline).padding(.bottom, 10)
             RunLimitFields(draft: $draft)
             Text("Redline starts one build at a time. It also waits when macOS reports memory pressure.")
                 .foregroundStyle(.secondary).padding(.top, 16)
@@ -132,7 +132,7 @@ struct RunSettings: View {
                 }
                 .animation(motion.change, value: model.lastCleanupCount)
                 Text(
-                    "Remove unchanged temporary files from ended sessions now, regardless of the disk limit or automatic settings."
+                    "Remove unchanged temporary files from ended sessions now, regardless of the cleanup target or automatic settings."
                 )
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
@@ -160,7 +160,7 @@ struct RunSettings: View {
                 Toggle(isOn: $limits.cleanLowDisk) {
                     RunDetail(
                         "Below \(limits.minimumGB) GB free",
-                        "Remove the oldest eligible builds first. If space stays low, new runs wait."
+                        "Remove the oldest eligible builds first. New runs can start even if space stays low."
                     )
                 }
                 Divider()
@@ -231,8 +231,8 @@ struct RunLimitFields: View {
             limit("Simulator limit", "An iPhone and a Watch use two slots.", RunIcon.phoneDetail, $draft.parallel)
             Divider()
             limit(
-                "Minimum free space",
-                "Wait when free space falls below this amount.",
+                "Cleanup target",
+                "Start optional cleanup below this amount of free space.",
                 RunIcon.diskDetail,
                 $draft.minimumGB,
                 unit: "GB"

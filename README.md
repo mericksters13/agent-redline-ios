@@ -85,7 +85,7 @@ The design target is at most three actions for each instruction in Redline. A fu
 You can run an app without an agent, tracking hooks or changes to your source. See [guided setup](docs/SIMULATOR-RUNS.md#guided-setup) for runtime downloads and suggested limits.
 
 1. **Choose a project.** Drop in an Xcode project, workspace or folder. If Redline finds several apps, pick one.
-2. **Review the run.** Redline suggests a compatible simulator and checks free space. Use **Edit limits** to adjust the limits first.
+2. **Review the run.** Redline suggests a compatible simulator. Use **Edit limits** to adjust simulator slots, CPU use and the cleanup target. The disk target only controls optional cleanup.
 3. **Start the run.** Redline reuses a matching dedicated simulator or creates one for you. Personal simulators stay separate.
 4. **Inspect the run.** Open **Runs** to see each screen or find out why a job has to wait. [Connected chats](docs/SIMULATOR-RUNS.md#simulator-starts-in-connected-chats) can also request simulators.
 5. **Finish the run.** Redline saves reports and drafts, then erases all apps and data on the reserved simulators. A device that fails twice stays out of the queue. A clean matching spare can take the next job.
