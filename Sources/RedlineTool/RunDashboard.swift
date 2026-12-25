@@ -4,7 +4,6 @@ import SwiftUI
 struct RunDashboard: View {
     let model: RunModel
     let connections: HubWindowModel
-    var motion = RunMotion()
     @State private var highlighted = Set<UUID>()
 
     var body: some View {
@@ -128,18 +127,6 @@ struct RunDashboard: View {
             }
             if model.page == .runs {
                 Button("Start a run") { model.beginSetup(.run) }.runButton()
-                let used = model.ledger.simulatorCount
-                let limit = model.ledger.limits.parallel
-                HStack(spacing: 3) {
-                    ForEach(0..<limit, id: \.self) { slot in
-                        RoundedRectangle(cornerRadius: 2).fill(.primary.opacity(slot < used ? 0.8 : 0.16))
-                            .frame(width: 12, height: 5)
-                            .animation(motion.change, value: slot < used)
-                    }
-                }
-                .accessibilityHidden(true)
-                Text("\(used) of \(limit) in use").font(.subheadline).foregroundStyle(.secondary)
-                    .help("Each simulator uses one slot. Redline starts one build at a time.")
                 if model.selected == nil {
                     Button {
                         model.page = .simulators

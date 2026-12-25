@@ -136,6 +136,21 @@ struct RunXcode {
                 "-scheme", request.scheme, "-configuration", "Debug", "-derivedDataPath",
                 store.build(run.id).path(percentEncoded: false),
             ] + args
+        try Self.runBuildProcess(process, output: output)
+        return output
+    }
+
+    /// Give large builds time to finish.
+    ///
+    /// Stop only the process this run launched, and only after its log has
+    /// stopped growing for the entire interval.
+    static func runBuildProcess(
+        _ process: Process,
+        output: URL,
+        idleLimit: TimeInterval = 30 * 60,
+        grace: TimeInterval = 5
+    ) throws {
+        let log = output.lastPathComponent
         guard FileManager.default.createFile(atPath: output.path(percentEncoded: false), contents: nil)
         else { throw RunProblem("Cannot write the build log.") }
         let handle = try FileHandle(forWritingTo: output)
@@ -143,10 +158,29 @@ struct RunXcode {
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = handle
         process.standardError = handle
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
         try process.run()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else { throw RunProblem("Xcode failed. See \(log) in the run folder.") }
-        return output
+        var deadline = ContinuousClock.now + .seconds(idleLimit)
+        var size: off_t = 0
+        while exited.wait(timeout: .now() + min(1, idleLimit / 4)) == .timedOut {
+            var info = stat()
+            if fstat(handle.fileDescriptor, &info) == 0, size != info.st_size {
+                size = info.st_size
+                deadline = .now + .seconds(idleLimit)
+            }
+            if !process.isRunning { break }
+            guard ContinuousClock.now >= deadline else { continue }
+            process.terminate()
+            if exited.wait(timeout: .now() + grace) == .timedOut, process.isRunning {
+                kill(process.processIdentifier, SIGKILL)
+                _ = exited.wait(timeout: .now() + grace)
+            }
+            throw RunProblem("Xcode stopped producing output. See \(log) in the run folder.")
+        }
+        guard process.terminationReason == .exit, process.terminationStatus == 0 else {
+            throw RunProblem("Xcode failed. See \(log) in the run folder.")
+        }
     }
 
     func snapshot(_ run: SimulatorRun, member: UUID) throws -> Data {

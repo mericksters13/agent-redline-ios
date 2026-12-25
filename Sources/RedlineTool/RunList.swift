@@ -10,9 +10,11 @@ struct RunList: View {
         let ledger = model.ledger
         let selected = model.selected?.id
         VStack(spacing: 0) {
+            VerificationPanel(model: model)
+            Divider()
             if ledger.runs.isEmpty {
                 ContentUnavailableView {
-                    Label("No runs yet", systemImage: "square.stack.3d.up")
+                    Label("No simulator runs yet", systemImage: "square.stack.3d.up")
                 } description: {
                     Text(
                         "Try the demo or run a project on a dedicated simulator."

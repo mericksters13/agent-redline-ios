@@ -17,7 +17,6 @@ struct SimulatorInterceptTests {
         _ intent: SimulatorIntent,
         _ ledger: inout RunLedger,
         as session: AgentSession? = nil,
-        free: Int? = 100,
         cpu: Int? = 10,
         memory: Bool = false
     ) throws -> SimulatorRun {
@@ -26,7 +25,6 @@ struct SimulatorInterceptTests {
             owner: session ?? owner,
             agent: .claude,
             ledger: &ledger,
-            free: free,
             cpu: cpu,
             memory: memory
         ).0
@@ -98,18 +96,17 @@ struct SimulatorInterceptTests {
             sessions: [owner]
         )
         ledger.runs[0].phase = .resetting
-        #expect(try ledger.nextBoot(log: log, free: 100, cpu: 0, memory: false) == nil)
+        #expect(try ledger.nextBoot(log: log, cpu: 0, memory: false) == nil)
         ledger.runs[0].phase = .finished
-        #expect(try ledger.nextBoot(log: log, free: 100, cpu: 85, memory: false) == nil)
+        #expect(try ledger.nextBoot(log: log, cpu: 85, memory: false) == nil)
         #expect(ledger.runs[2].reason == "CPU use reached the 85% limit.")
-        #expect(try ledger.nextBoot(log: log, free: 100, cpu: 0, memory: true) == nil)
-        #expect(try ledger.nextBoot(log: log, free: 10, cpu: 0, memory: false) == nil)
-        let resultClaim = try ledger.nextBoot(log: log, free: 100, cpu: 10, memory: false)
+        #expect(try ledger.nextBoot(log: log, cpu: 0, memory: true) == nil)
+        let resultClaim = try ledger.nextBoot(log: log, cpu: 10, memory: false)
         let result = try #require(resultClaim)
         #expect(result.0.id == request.id && result.1.id == third.id)
         #expect(result.0.phase == .building && result.0.reason == nil)
         #expect(ledger.simulatorCount == 2 && ledger.runs[1].phase == .running)
-        #expect(try ledger.nextBoot(log: log, free: 100, cpu: 10, memory: false) == nil)
+        #expect(try ledger.nextBoot(log: log, cpu: 10, memory: false) == nil)
     }
 
     private func waitingSession() throws -> SimulatorRun {
@@ -148,7 +145,7 @@ struct SimulatorInterceptTests {
         var ledger = try store.read()
         #expect(ledger.runs[1].phase == .cancelled && ledger.runs[0].phase == .running)
         ledger.runs[0].phase = .finished
-        #expect(try ledger.nextBoot(log: store.activeSessions(), free: 100, cpu: 0, memory: false) == nil)
+        #expect(try ledger.nextBoot(log: store.activeSessions(), cpu: 0, memory: false) == nil)
     }
 
     @Test func olderWaiterGetsFirstFreeSlotAcrossModels() throws {
@@ -164,13 +161,78 @@ struct SimulatorInterceptTests {
         let later = try claim(.boot(pad.id.uuidString), &ledger)
         #expect(later.waitingForBoot)
         let log = try store.activeSessions()
-        let firstClaim = try ledger.nextBoot(log: log, free: 100, cpu: 0, memory: false)
+        let firstClaim = try ledger.nextBoot(log: log, cpu: 0, memory: false)
         let first = try #require(firstClaim)
         #expect(first.0.id == waiting.id)
         ledger.runs[1].phase = .finished
-        let nextClaim = try ledger.nextBoot(log: log, free: 100, cpu: 0, memory: false)
+        let nextClaim = try ledger.nextBoot(log: log, cpu: 0, memory: false)
         let next = try #require(nextClaim)
         #expect(next.0.id == later.id && next.1.id == pad.id)
+    }
+
+    @Test(arguments: [true, false]) func anyPhoneKeepsItsPlaceWhenADifferentModelBecomesFree(ownIsolated: Bool) throws {
+        let second = ManagedSimulator(
+            id: UUID(),
+            name: "Redline " + UUID().uuidString,
+            profile: .init(type: "iPhone-17", runtime: phone.profile.runtime)
+        )
+        let other = AgentSession(link: owner.link, agent: "claude", key: "two", project: "Demo")
+        var ledger = RunLedger(devices: [phone, second])
+        _ = try claim(.boot(phone.id.uuidString), &ledger, as: ownIsolated ? owner : other)
+        ledger.runs[0].phase = .isolated
+        _ = try claim(.boot(second.id.uuidString), &ledger, as: other)
+        ledger.runs[1].phase = .running
+        let any = try claim(.attach(nil), &ledger)
+        let specific = try claim(.attach(phone.profile.modelName), &ledger, as: ownIsolated ? other : owner)
+        #expect(any.waitingForBoot && specific.waitingForBoot && any.id != specific.id)
+        ledger = try HubPaths.decoder.decode(RunLedger.self, from: HubPaths.encoder.encode(ledger))
+        ledger.runs[1].phase = .finished
+        #expect(try claim(.attach(nil), &ledger).id == any.id)
+        #expect(ledger.runs.count == 4)
+        let later = try claim(.boot(second.id.uuidString), &ledger, as: other)
+        #expect(later.waitingForBoot)
+        let log = SessionLog(
+            links: ["claude": SessionLink(id: owner.link, executable: "/usr/bin/true")],
+            sessions: [owner, other]
+        )
+        let first = try ledger.nextBoot(log: log, cpu: 0, memory: false)
+        #expect(first?.0.id == any.id && first?.1 == second)
+        #expect(first?.0.request.profile == second.profile)
+        #expect(first?.0.request.task == "Open " + second.profile.modelName)
+        ledger.runs[2].phase = .finished
+        let next = try ledger.nextBoot(log: log, cpu: 0, memory: false)
+        #expect(next?.0.id == later.id && next?.1 == second)
+        #expect(ledger.runs[3].waitingForBoot && ledger.runs[3].request.profile == phone.profile)
+    }
+
+    @Test func queuedBootYieldsToOtherChecksAfterHubStops() throws {
+        let waiting = try waitingSession()
+        try store.startWaitingBoot()
+        var ledger = try store.read()
+        let until = try #require(ledger.runs[1].waitingUntil)
+        #expect(until > Date.now)
+        ledger.runs[0].phase = .finished
+        var check = waiting.request
+        check.key = UUID().uuidString
+        check.session = "other"
+        check.profile = .init(type: "iPad-Pro", runtime: phone.profile.runtime)
+        let pad = ManagedSimulator(id: UUID(), name: "Redline " + UUID().uuidString, profile: check.profile)
+        ledger.devices.append(pad)
+        let held = try ledger.claim(check, pressure: nil, now: until.addingTimeInterval(-1))
+        #expect(held.phase == .queued && held.reason == "An earlier request is waiting for a slot.")
+        let started = try ledger.claim(check, pressure: nil, now: until.addingTimeInterval(1))
+        #expect(started.phase == .building && started.device == pad.id)
+        #expect(ledger.runs[1].waitingForBoot && ledger.runs[1].id == waiting.id)
+    }
+
+    @Test func interruptedTurnCannotStartAQueuedBoot() throws {
+        _ = try waitingSession()
+        var ledger = try store.read()
+        ledger.runs[0].phase = .finished
+        var log = try store.activeSessions()
+        log.sessions[0].activity = SimulatorActivity(lastEvent: 0, interrupted: true)
+        #expect(try ledger.nextBoot(log: log, cpu: 0, memory: false) == nil)
+        #expect(ledger.runs[1].phase == .cancelled)
     }
 
     @Test func missingDeviceOrStaleOwnerCancelsAfterRestart() throws {
@@ -180,7 +242,7 @@ struct SimulatorInterceptTests {
             var log = try store.activeSessions()
             ledger.runs[0].phase = .finished
             if missing { ledger.devices.removeLast() } else { log.links.removeAll() }
-            #expect(try ledger.nextBoot(log: log, free: 100, cpu: 10, memory: false) == nil)
+            #expect(try ledger.nextBoot(log: log, cpu: 10, memory: false) == nil)
             #expect(ledger.runs[1].phase == .cancelled)
         }
     }
@@ -202,18 +264,15 @@ struct SimulatorInterceptTests {
         #expect(try store.activeSessions().sessions[0].simulatorBlock == nil)
     }
 
-    @Test func pressureAndUnknownCapacityDenyBeforeClaim() {
+    @Test func memoryPressureAndUnknownCPUDenyBeforeClaim() {
         var ledger = RunLedger(devices: [phone])
-        #expect(throws: RunProblem.self) { try claim(.attach(nil), &ledger, free: 19) }
-        #expect(throws: RunProblem.self) { try claim(.attach(nil), &ledger, free: nil) }
-        #expect(throws: RunProblem.self) { try claim(.attach(nil), &ledger, free: 19, cpu: 85) }
         #expect(throws: RunProblem.self) { try claim(.attach(nil), &ledger, cpu: nil) }
         #expect(throws: RunProblem.self) { try claim(.attach(nil), &ledger, memory: true) }
         #expect(ledger.runs.isEmpty)
     }
 
-    @Test func cpuPressureAloneWaitsAndResumesWithoutASecondRequest() throws {
-        var ledger = RunLedger(devices: [phone])
+    @Test func belowCleanupTargetCPUStillQueuesAndResumesTheSameBoot() throws {
+        var ledger = RunLedger(limits: RunLimits(minimumGB: Int.max), devices: [phone])
         let log = SessionLog(
             links: ["claude": SessionLink(id: owner.link, executable: "/usr/bin/true")],
             sessions: [owner]
@@ -221,19 +280,20 @@ struct SimulatorInterceptTests {
         let pending = try claim(.attach(nil), &ledger, cpu: 85)
         #expect(pending.waitingForBoot && pending.reason == "CPU use reached the 85% limit.")
         #expect(ledger.simulatorCount == 0)
-        let admitted = try ledger.nextBoot(log: log, free: 100, cpu: 84, memory: false)
+        let admitted = try ledger.nextBoot(log: log, cpu: 84, memory: false)
         #expect(admitted?.0.id == pending.id && admitted?.1.id == phone.id)
     }
 
     @Test func onlyTheOwnerCanReuseTheReservation() throws {
         var ledger = RunLedger(devices: [phone])
         let second = AgentSession(link: owner.link, agent: "claude", key: "two", project: "Demo")
-        let run = try claim(.attach(nil), &ledger, free: 20)
+        ledger.limits.minimumGB = Int.max
+        let run = try claim(.attach(nil), &ledger)
         #expect(run.trackingSession == owner.id && run.sessionBoot == true)
         #expect(run.phase == .building)
         #expect(throws: RunProblem.self) { try claim(.attach(nil), &ledger) }
         ledger.runs[0].phase = .running
-        let again = try claim(.attach(nil), &ledger, free: 0)
+        let again = try claim(.attach(nil), &ledger)
         #expect(again.id == run.id)
         #expect(try claim(.requireOwned(phone.id.uuidString), &ledger).id == run.id)
         let waiting = try claim(.attach(nil), &ledger, as: second)

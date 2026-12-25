@@ -65,6 +65,7 @@ final class RunModel {
 
     let store: RunStore
     var ledger = RunLedger()
+    var simlessCounts: (builds: Int, hosts: Int)?
     var sessionLog = SessionLog()
     var hookIssues: [Agent: ConnectionHealth] = [:]
     var codexIssue: ConnectionHealth? = .checking
@@ -222,6 +223,7 @@ final class RunModel {
             if ledger != snapshot.0 { ledger = snapshot.0 }
             if let previousTicks { cpu = RunStore.cpuPercent(since: previousTicks) }
             previousTicks = RunStore.ticks()
+            simlessCounts = snapshot.6
             free = snapshot.1
             memoryWarning = snapshot.2
             if let sessions = snapshot.3 {
@@ -233,6 +235,7 @@ final class RunModel {
                 }
             }
         } catch {
+            simlessCounts = nil
             connectionReadFailed = true
             checkedLink = nil
             self.error = error.localizedDescription
@@ -240,9 +243,10 @@ final class RunModel {
     }
 
     @concurrent private static func load(_ store: RunStore, includeSessions: Bool) async throws -> (
-        RunLedger, Int?, Bool, SessionLog?, [Agent: ConnectionHealth], [Date?]
+        RunLedger, Int?, Bool, SessionLog?, [Agent: ConnectionHealth], [Date?], (builds: Int, hosts: Int)?
     ) {
-        if !includeSessions { return (try store.read(), store.freeGB(), store.memoryWarning, nil, [:], []) }
+        let used = try? store.simlessCounts()
+        if !includeSessions { return (try store.read(), store.freeGB(), store.memoryWarning, nil, [:], [], used) }
         let sessions = try store.sessions()
         var issues: [Agent: ConnectionHealth] = [:]
         for agent in Agent.allCases {
@@ -253,7 +257,7 @@ final class RunModel {
         let date = [config, AgentSettings.fileURL(for: .codex)].map {
             try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
         }
-        return (try store.read(), store.freeGB(), store.memoryWarning, sessions, issues, date)
+        return (try store.read(), store.freeGB(), store.memoryWarning, sessions, issues, date, used)
     }
 
     func catalog() async {
@@ -329,6 +333,9 @@ final class RunModel {
                 guard ledger.limits == previous else { throw RunProblem("The settings changed. Try again.") }
                 ledger.limits = limits
                 ledger.setupLimitsReviewed = true
+            }
+            if previous.simlessBuilds != limits.simlessBuilds || previous.simlessHosts != limits.simlessHosts {
+                store.maintainSimless()
             }
             try store.relieveDisk()
         }

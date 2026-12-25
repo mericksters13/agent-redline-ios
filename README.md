@@ -85,7 +85,7 @@ The design target is at most three actions for each instruction in Redline. A fu
 You can run an app without an agent, tracking hooks or changes to your source. See [guided setup](docs/SIMULATOR-RUNS.md#guided-setup) for runtime downloads and suggested limits.
 
 1. **Choose a project.** Drop in an Xcode project, workspace or folder. If Redline finds several apps, pick one.
-2. **Review the run.** Redline suggests a compatible simulator and checks free space. Use **Edit limits** to adjust the limits first.
+2. **Review the run.** Redline suggests a compatible simulator. Use **Edit limits** to adjust simulator slots, CPU use and the cleanup target. The disk target only controls optional cleanup.
 3. **Start the run.** Redline reuses a matching dedicated simulator or creates one for you. Personal simulators stay separate.
 4. **Inspect the run.** Open **Runs** to see each screen or find out why a job has to wait. [Connected chats](docs/SIMULATOR-RUNS.md#simulator-starts-in-connected-chats) can also request simulators.
 5. **Finish the run.** Redline saves reports and drafts, then erases all apps and data on the reserved simulators. A device that fails twice stays out of the queue. A clean matching spare can take the next job.
@@ -98,6 +98,8 @@ You can run an app without an agent, tracking hooks or changes to your source. S
 </p>
 
 **Idle simulators.** After a completed turn and at least 30 minutes of inactivity, Redline can reset a simulator it started for a connected chat. The chat stays open. [See when Redline keeps the simulator reserved](docs/SIMULATOR-RUNS.md#idle-simulators).
+
+**Route agent checks automatically.** Connected Codex and Claude Code sessions and subagents get the same [routing rules](docs/SIMULATOR-RUNS.md#automatic-checks). Redline tries Simless or a managed simulator for compatible unit tests and single screenshots. If one is busy or unavailable, it tries the other before waiting. No project prompt is required.
 
 **Track agent sessions.** Choose **Connect an agent** in Quick setup or open **Connections**. Connect only the agents you want to track. Redline checks their permissions and recent activity. See [how to review hooks and test each connection](docs/SIMULATOR-RUNS.md#track-sessions-and-temporary-files).
 
@@ -326,7 +328,7 @@ With the optional login item, Redline starts in the background at login. An agen
 - **Runs** shows active and waiting jobs. **Simulators** lists the simulators Redline manages.
 - **Reports** lists the 30 newest reports with their screenshots, notes and destinations. Click one to review it or open its chat. **Open inbox** opens the folder in Finder.
 - **Connections** shows recent agent sessions, paired iPhones, running simulators with watched builds, Tailscale setup and agent delivery checks. If a device or agent needs attention, its row explains what to do.
-- **Agent workflow** has a prompt to copy and instructions for manual setup.
+- **Agent workflow** links to Connections and includes optional instructions for manual setup.
 - **Limits** and **Cleanup** control new runs and optional file removal.
 
 Use the **View** menu or Command-1 through Command-7 to switch pages. Command-0 brings back the dashboard.

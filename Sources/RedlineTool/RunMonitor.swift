@@ -4,9 +4,7 @@ import Foundation
 import notify
 
 extension RunLimits {
-    func pauseReason(free: Int?, cpu: Int?, memory: Bool) -> String? {
-        guard let free else { return "Cannot check free disk space." }
-        if belowMinimum(free) { return "Below the \(minimumGB) GB disk minimum." }
+    func pauseReason(cpu: Int?, memory: Bool) -> String? {
         if memory { return "macOS reported memory pressure." }
         guard let cpu else { return "Cannot check CPU use." }
         if cpu >= cpuPercent { return "CPU use reached the \(cpuPercent)% limit." }
@@ -54,7 +52,7 @@ extension RunStore {
 
 /// The hub receives live macOS warnings and checks the disk once a minute on a utility queue.
 ///
-/// The CLI also checks the disk before admitting work, including when the hub is closed.
+/// The CLI also attempts cleanup before a build, even when the hub is closed.
 final class RunMonitor {
     static let bootQueueChanged = "com.agentredline.hub.bootQueueChanged"
     private var notification: Int32 = -1
@@ -78,16 +76,14 @@ final class RunMonitor {
             }
         }
         pressure.resume()
-        // Pool changes wake the app across CLI processes. Only retry while a slot is available.
+        // Keep priority for queued boots while the hub is open, even when all slots are busy.
         boots.setEventHandler { [weak self] in
             let store = RunStore(paths)
             guard let self, !self.boots.isCancelled, FileManager.default.fileExists(atPath: store.root.path) else {
                 return
             }
             try? store.startWaitingBoot()
-            if let state = try? store.read(), state.runs.contains(where: \.waitingForBoot),
-                state.simulatorCount < state.limits.parallel
-            {
+            if let state = try? store.read(), state.runs.contains(where: \.waitingForBoot) {
                 self.boots.schedule(deadline: .now() + 10, leeway: .seconds(1))
             }
         }
@@ -116,6 +112,7 @@ final class RunMonitor {
                 try? store.finishSessionBoots()
                 boots.schedule(deadline: .now())
                 try? store.relieveDisk()
+                store.maintainSimless()
             }
         }
         timer.resume()

@@ -252,6 +252,10 @@ extension RunStore {
             }
             guard let index else { return }
             log.sessions[index].observe(event, agent: agent, now: now)
+            // Stop pending launches before an interrupted turn can resume or a later prompt clears the flag.
+            if event.agentID == nil, event.hookEventName == "Interrupt" || event.hookEventName == "StopFailure" {
+                runs.cancelBoots(for: log.sessions[index].id)
+            }
             if event.agentID == nil, SessionLink.events.contains(event.hookEventName) {
                 log.links[agent.rawValue]?.record(event.hookEventName)
             }

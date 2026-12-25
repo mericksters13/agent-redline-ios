@@ -1,0 +1,2073 @@
+diff --git a/Runtime/Runtime.swift b/Runtime/Runtime.swift
+index d452c88..da47b7e 100644
+--- a/Runtime/Runtime.swift
++++ b/Runtime/Runtime.swift
+@@ -31,9 +31,25 @@ func runtimeLog(_ s: String) {
+     FileHandle.standardError.write(Data(("simless-runtime: " + s + "\n").utf8))
+ }
+
++// The render listener also checks for this entry point. A launcher that
++// drops the managed runtime cannot start a second, uncounted render service.
++@_cdecl("simless_redline_managed")
++public func simlessRedlineManaged() -> Int32 { 1 }
++
+ @_cdecl("simless_runtime_start")
+ public func simlessRuntimeStart() {
+     let env = ProcessInfo.processInfo.environment
++    raiseOpenFileLimit()
++    if env["SIMLESS_WIPE"] != "1" {
++        consumeSandboxTokens(env["SIMLESS_POOL_TOKEN"])
++        guard RedlineHost.admit(env) else {
++            runtimeLog("Redline refused the host reservation.")
++            exit(75)
++        }
++        if ProcessInfo.processInfo.arguments.contains("--simless-port"), env["SIMLESS_RUNTIME_PORT"] == nil {
++            RedlineHost.watchRenderLoop()
++        }
++    }
+     // simless removing a slot: the app empties its own data container (macOS
+     // lets nothing else touch it) and quits before anything else runs.
+     // A native host on a shared machine: its own sandbox first, before any of the app's code.
+@@ -51,7 +67,6 @@ public func simlessRuntimeStart() {
+     }
+     // A test run starts with an empty tmp, so what tests leave there doesn't pile up.
+     if env["SIMLESS_CLEAN_TMP"] == "1", Housekeeping.isAppData(NSTemporaryDirectory()) { Housekeeping.empty(NSTemporaryDirectory()) }
+-    raiseOpenFileLimit()
+     // Render hosts (and test hosts when the project asks): no network, before the app's startup makes calls.
+     if let network = env["SIMLESS_NETWORK"] { NetworkGuard.install(network) }
+     // No macOS permission or review dialogs from a host (SIMLESS_PERMISSIONS=ask lets them through).
+diff --git a/Sources/simless/Budget.swift b/Sources/simless/Budget.swift
+index 2a7a38e..250f500 100644
+--- a/Sources/simless/Budget.swift
++++ b/Sources/simless/Budget.swift
+@@ -42,7 +42,7 @@ enum Budget {
+     /// Marks this worktree's run until the process exits.
+     static func start(_ ws: Workspace, kind: String, hosts: Int) {
+         let run = Run(pid: getpid(), kind: kind, worktree: ws.root, started: Date().timeIntervalSinceReferenceDate, hosts: hosts)
+-        try? JSONEncoder().encode(run).write(to: URL(fileURLWithPath: "\(ws.work)/run.json"))
++        try? JSONEncoder().encode(run).write(to: URL(fileURLWithPath: "\(ws.work)/run.json"), options: .atomic)
+     }
+
+     static func finish(_ ws: Workspace) {
+diff --git a/Sources/simless/Cleanup.swift b/Sources/simless/Cleanup.swift
+index 17f1274..60ada83 100644
+--- a/Sources/simless/Cleanup.swift
++++ b/Sources/simless/Cleanup.swift
+@@ -181,10 +181,9 @@ enum Cleanup {
+         return try build()
+     }
+
+-    /// Everything simless keeps, across worktrees, in GB: SIMLESS_DISK_LIMIT_GB,
+-    /// then the project's `diskLimitGB`, then 25.
++    /// Managed commands cannot raise the shared disk target.
+     static func diskLimitGB(_ ws: Workspace? = nil) -> Double {
+-        env("SIMLESS_DISK_LIMIT_GB") ?? (ws ?? (try? Workspace.load()))?.config.diskLimitGB ?? 25
++        min(25, (ws ?? (try? Workspace.load()))?.config.diskLimitGB ?? 25)
+     }
+
+     static func sizeGB(_ path: String) -> Double {
+@@ -201,25 +200,9 @@ enum Cleanup {
+         let limit = diskLimitGB(current)
+         var total = sizeGB(Paths.cache)
+         guard total > limit else { return }
+-        _ = try? withLock("state") {
+-            var state = GlobalState.load()
+-            let work = "\(Paths.cache)/work"
+-            let dirs = ((try? FileManager.default.contentsOfDirectory(atPath: work)) ?? []).map { "\(work)/\($0)" }
+-                // Not one in use: another session may be testing there right now.
+-                .filter { $0 != current.work && Date().timeIntervalSinceReferenceDate - lastUsed($0) > 3600 }
+-                .sorted { lastUsed($0) < lastUsed($1) }
+-            for dir in dirs where total > limit {
+-                let owner = (try? String(contentsOfFile: "\(dir)/worktree.txt", encoding: .utf8)) ?? dir
+-                let slots = state.slots.filter { Paths.workDir(forWorktree: $0.worktree) == dir }
+-                let freed = sizeGB(dir) + slots.reduce(0) { $0 + sizeGB("\(Paths.slots)/\($1.slotID)") }
+-                for slot in slots { removeSlot(slot) }
+-                state.slots.removeAll { s in slots.contains { $0.slotID == s.slotID } }
+-                try? FileManager.default.removeItem(atPath: dir)
+-                total -= freed
+-                Log.step(String(format: "disk: simless was over %.0f GB, freed %.1f GB of builds for %@ (used least recently)", limit, freed, owner))
+-            }
+-            try state.save()
+-        }
++        // Age alone does not prove that a direct render client has finished.
++        try? RedlinePool.reserve(nil, prune: true)
++        total = sizeGB(Paths.cache)
+         if total > limit {
+             let freed = sizeGB("\(Paths.cache)/CompilationCache")
+             try? FileManager.default.removeItem(atPath: "\(Paths.cache)/CompilationCache")
+diff --git a/Sources/simless/JSONReport.swift b/Sources/simless/JSONReport.swift
+index dce2290..3f125a0 100644
+--- a/Sources/simless/JSONReport.swift
++++ b/Sources/simless/JSONReport.swift
+@@ -10,7 +10,8 @@ import Foundation
+ /// or the patch.
+ enum JSONReport {
+     static func up(_ args: Args) -> Never {
+-        report(args) { _ in
++        report(args) { ws in
++            try RedlinePool.reserve(ws.root, mutating: true, replacingRenderHost: true)
+             try cmdUp(args)
+             return ["mode": "build"]
+         }
+@@ -18,6 +19,7 @@ enum JSONReport {
+
+     static func reload(_ args: Args) -> Never {
+         report(args) { ws in
++            try RedlinePool.reserve(ws.root, create: false, mutating: true)
+             let before = try currentSlot(ws)
+             let files = ws.changedSources().map { relative($0, ws) }
+             try cmdReload(args)
+@@ -36,12 +38,14 @@ enum JSONReport {
+         let stdoutCopy = dup(1)
+         dup2(2, 1)
+         var out: [String: Any]
++        var code: Int32 = 1
+         var ok = true
+         let ws = try? Workspace.load()
+         do {
+             guard let ws else { throw SimlessError("no \(Workspace.configName) here; run `simless init`") }
+             out = try body(ws)
+         } catch {
++            if error is RedlineBusy { code = 75 }
+             ok = false
+             out = ["error": "\(error)"]
+         }
+@@ -67,7 +71,7 @@ enum JSONReport {
+         // `current` is true only when the host reflects the sources on disk and
+         // the fixtures rendered aren't stale. A failed build leaves the host on
+         // the last one that worked.
+-        if let ws, let slot = try? currentSlot(ws) {
++        if code != 75, let ws, let slot = try? currentSlot(ws) {
+             let sources = ws.currentSourcesID(), stale = slot.stale ?? []
+             out["build"] = slot.build ?? NSNull()
+             out["hostSources"] = slot.sources ?? slot.build ?? NSNull()
+@@ -83,7 +87,7 @@ enum JSONReport {
+         }
+         let data = (try? JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys])) ?? Data("{\"ok\":false}".utf8)
+         print(String(decoding: data, as: UTF8.self))
+-        exit(ok ? 0 : 1)
++        exit(ok ? 0 : code)
+     }
+
+     private static let line = try! NSRegularExpression(
+diff --git a/Sources/simless/Native.swift b/Sources/simless/Native.swift
+index a5af674..3b2bd77 100644
+--- a/Sources/simless/Native.swift
++++ b/Sources/simless/Native.swift
+@@ -359,6 +359,22 @@ enum Native {
+         return p.hasPrefix("/private/") && !Paths.slots.hasPrefix("/private/") ? String(p.dropFirst("/private".count)) : p
+     }
+
++    /// Only the child we launched may be retired after a failed startup.
++    /// Layout helpers can be running the same executable on different ports.
++    static func stopUnready(_ pid: pid_t, directory: String) {
++        func matches() -> Bool {
++            guard pid > 0, getpgid(pid) == pid, let executable = path(of: pid) else { return false }
++            return executable.hasPrefix(directory + "/")
++        }
++        guard matches() else { return }
++        kill(pid, SIGTERM)
++        for _ in 0..<20 {
++            if !matches() { return }
++            usleep(50_000)
++        }
++        if matches() { kill(pid, SIGKILL) }
++    }
++
+     /// Terminates every process of the slot, escalating to SIGKILL.
+     static func terminate(_ slot: SlotRecord) {
+         var running = pids(slot)
+diff --git a/Sources/simless/Patch.swift b/Sources/simless/Patch.swift
+index 34fb1b7..62c801d 100644
+--- a/Sources/simless/Patch.swift
++++ b/Sources/simless/Patch.swift
+@@ -47,6 +47,7 @@ enum Patch {
+         }
+         if mode == .warm, Native.isNative(slot) {
+             // No warm mode natively: start the host again and load the patch into it.
++            try RedlinePool.protectClients(ws.root)
+             Slots.stop(slot)
+             try Slots.launch(slot, idleMinutes: ws.idleMinutes)
+             if let why = try live(dylib: dylib, slot: slot) { throw SimlessError("could not load the patch: \(why)") }
+diff --git a/Sources/simless/Project.swift b/Sources/simless/Project.swift
+index a97982f..b715033 100644
+--- a/Sources/simless/Project.swift
++++ b/Sources/simless/Project.swift
+@@ -278,6 +278,25 @@ struct Workspace {
+
+     // MARK: - Build
+
++    /// Keep the admission check in the managed product even if a launcher
++    /// forgets the runtime. The project and its other builds are unchanged.
++    func managedListener() throws -> [String] {
++        let source = "\(Paths.toolRoot)/Templates/ManagedHost.c"
++        let object = "\(work)/ManagedHost.o"
++        if !exists(object) || mtime(source) > mtime(object) {
++            try Shell.check(["xcrun", "--sdk", "iphoneos", "clang", "-target", "arm64-apple-ios15.0",
++                             "-Os", "-c", source, "-o", object], what: "compile managed host check")
++        }
++        // A scheme may also build watchOS and macOS companions. Only the
++        // iOS device slice can load the managed host object.
++        let config = "\(work)/ManagedHost.xcconfig"
++        let line = #"OTHER_LDFLAGS[sdk=iphoneos*] = $(inherited) "$(REDLINE_HOST_OBJECT)""# + "\n"
++        if (try? String(contentsOfFile: config, encoding: .utf8)) != line {
++            try line.write(toFile: config, atomically: true, encoding: .utf8)
++        }
++        return ["-xcconfig", config, "REDLINE_HOST_OBJECT=\(object)"]
++    }
++
+     /// Full build of the app + unit-test bundle, unsigned (slots are signed by
+     /// simless: ad hoc in the native mode, with the team wildcard profile in dfi).
+     func build() throws {
+@@ -285,6 +304,7 @@ struct Workspace {
+         try mkdirp(work)
+         // Lets garbage collection find build caches whose worktree is gone.
+         try root.write(toFile: "\(work)/worktree.txt", atomically: true, encoding: .utf8)
++        let listener = try managedListener()
+         let tokens = config.buildConcurrency ?? max(1, ProcessInfo.processInfo.activeProcessorCount / 5)
+         try withBuildFolder { try withBuildToken(count: tokens) {
+             let t = now()
+@@ -293,7 +313,7 @@ struct Workspace {
+                 try Cleanup.retryingPoisonedCache {
+                     try Shell.run(["xcodebuild", action,
+                                  "-project", project, "-scheme", config.scheme, "-configuration", "Debug",
+-                                 "-destination", destination, "-derivedDataPath", derivedData] + Self.buildSettings,
++                                 "-destination", destination, "-derivedDataPath", derivedData] + Self.buildSettings + listener,
+                                 cwd: root, logPath: buildLog)
+                 }
+             }
+diff --git a/Sources/simless/RuntimeBuild.swift b/Sources/simless/RuntimeBuild.swift
+index 2eac74b..6b6b5e2 100644
+--- a/Sources/simless/RuntimeBuild.swift
++++ b/Sources/simless/RuntimeBuild.swift
+@@ -47,10 +47,13 @@ enum RuntimeBuild {
+
+     /// The runtime compiled for this simless and Xcode, not yet signed.
+     static func compiled() throws -> String {
++        guard exists("\(Paths.toolRoot)/Runtime/RedlineHost.swift") else {
++            throw SimlessError("The managed Simless runtime is missing.")
++        }
+         let sources = ((try? FileManager.default.contentsOfDirectory(atPath: "\(Paths.toolRoot)/Runtime")) ?? [])
+             .filter { $0.hasSuffix(".swift") || $0.hasSuffix(".c") || $0.hasSuffix(".m") }.sorted().map { "\(Paths.toolRoot)/Runtime/\($0)" }
+         let xcode = (try? Shell.run(["xcodebuild", "-version"]).out) ?? ""
+-        let stamp = shortHash(([version, xcode] + sources.map { "\($0) \(mtime($0))" }).joined(separator: "|"))
++        let stamp = shortHash(([version, xcode, RedlinePool.root] + sources.map { "\($0) \(mtime($0))" }).joined(separator: "|"))
+         let dir = "\(Paths.cache)/runtime/\(stamp)"
+         let out = "\(dir)/SimlessRuntime.dylib"
+         if exists(out) { return out }
+@@ -59,6 +62,9 @@ enum RuntimeBuild {
+             let t = now()
+             try mkdirp(dir)
+             let sdk = try Shell.check(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"]).trimmingCharacters(in: .whitespacesAndNewlines)
++            let managed = "\(dir)/ManagedRoot.swift"
++            let constant = "let redlineManagedRoot = " + String(reflecting: RedlinePool.root)
++            try constant.write(toFile: managed, atomically: true, encoding: .utf8)
+             var objects: [String] = []
+             for c in sources where c.hasSuffix(".c") || c.hasSuffix(".m") {
+                 let o = "\(dir)/\(((c as NSString).lastPathComponent as NSString).deletingPathExtension).o"
+@@ -70,7 +76,7 @@ enum RuntimeBuild {
+                              "-target", "arm64-apple-ios17.0", "-sdk", sdk, "-swift-version", "5",
+                              "-Xlinker", "-undefined", "-Xlinker", "dynamic_lookup", "-framework", "IOKit", "-framework", "Security",
+                              "-o", out + ".tmp"]
+-                            + sources.filter { $0.hasSuffix(".swift") } + objects, what: "build SimlessRuntime")
++                            + [managed] + sources.filter { $0.hasSuffix(".swift") } + objects, what: "build SimlessRuntime")
+             try FileManager.default.moveItem(atPath: out + ".tmp", toPath: out)
+             Log.step("built SimlessRuntime in \(secs(t))")
+             // Older builds of the runtime are no use once this one exists.
+diff --git a/Sources/simless/RuntimeHost.swift b/Sources/simless/RuntimeHost.swift
+index 908c4a7..b8a7f42 100644
+--- a/Sources/simless/RuntimeHost.swift
++++ b/Sources/simless/RuntimeHost.swift
+@@ -36,7 +36,7 @@ enum RuntimeHost {
+     static func refreshRuntime(_ slot: SlotRecord, team: String) throws {
+         let runtime = Native.isNative(slot) ? try RuntimeBuild.nativeDylib() : try RuntimeBuild.dylib(team: team)
+         let copy = "\(slot.dir)/SimlessRuntime.dylib"
+-        if mtime(copy) < mtime(runtime) || (try? FileManager.default.attributesOfItem(atPath: copy)[.size] as? Int) != (try? FileManager.default.attributesOfItem(atPath: runtime)[.size] as? Int) {
++        if !FileManager.default.contentsEqual(atPath: copy, andPath: runtime) {
+             try? FileManager.default.removeItem(atPath: copy)
+             try FileManager.default.copyItem(atPath: runtime, toPath: copy)
+         }
+@@ -61,12 +61,16 @@ enum RuntimeHost {
+
+     /// Environment every simless launch gets: the runtime, the original bundle
+     /// id, and read access to the repository.
+-    static func baseEnvironment(_ slot: SlotRecord) -> [String: String] {
++    static func baseEnvironment(_ slot: SlotRecord) throws -> [String: String] {
+         var env: [String: String] = ["SIMLESS_HEADLESS": "1", "SIMLESS_SLOT_ID": slot.slotID]
+         // The device the canvas stands for, as UIDevice.model reports it.
+         if let ws = try? Workspace.load(at: slot.worktree) { env["SIMLESS_DEVICE_MODEL"] = ws.config.device == "ipad" ? "iPad" : "iPhone" }
+         let runtime = "\(slot.dir)/SimlessRuntime.dylib"
+-        if exists(runtime) { env["DYLD_INSERT_LIBRARIES"] = runtime }
++        guard exists(runtime) else { throw SimlessError("Cannot launch a host without the managed runtime.") }
++        env["DYLD_INSERT_LIBRARIES"] = runtime
++        let pool = RedlinePool.environment(slot)
++        guard pool["SIMLESS_BUILD_SLOT"] != nil else { throw RedlineBusy() }
++        env.merge(pool) { $1 }
+         if let original = try? String(contentsOfFile: "\(slot.dir)/original-id.txt", encoding: .utf8) {
+             env["SIMLESS_ORIGINAL_BUNDLE_ID"] = original
+         }
+@@ -124,6 +128,16 @@ enum RuntimeHost {
+             + "; .simless.json \"network.allow\" lets a host through"
+     }
+
++    /// Admission also runs inside the process to cover races and direct copies.
++    static func checkAdmission(_ slot: SlotRecord) throws {
++        guard let log = FileHandle(forReadingAtPath: "\(slot.dir)/host.log") else { return }
++        defer { try? log.close() }
++        if let prefix = try? log.read(upToCount: 4096),
++           String(decoding: prefix, as: UTF8.self).contains("simless-runtime: Redline refused the host reservation.") {
++            throw RedlineBusy()
++        }
++    }
++
+     /// Launches the host with the runtime listening on the slot's port.
+     /// Returns once the runtime answers.
+     static func launch(_ slot: SlotRecord, env extra: [String: String], args: [String] = [], timeout: Double = 120) throws {
+@@ -142,7 +156,8 @@ enum RuntimeHost {
+     private static func launchOnce(_ slot: SlotRecord, env extra: [String: String], args: [String], timeout: Double) throws {
+         terminateAll(slot)
+         let app = try installedApp(slot)
+-        var env = baseEnvironment(slot)
++        try RedlinePool.requireHost()
++        var env = try baseEnvironment(slot)
+         env["SIMLESS_RUNTIME_PORT"] = String(slot.port)
+         for (k, v) in extra { env[k] = v }
+         try? FileManager.default.removeItem(atPath: "\(slot.dir)/host.log")
+@@ -161,6 +176,7 @@ enum RuntimeHost {
+             if let c = try? LineClient(port: slot.port, timeout: 2), let h = try? c.call(["cmd": "hello"]), h["ok"] as? Bool == true {
+                 return
+             }
++            try checkAdmission(slot)
+             if now() > deadline - timeout + 5, !hasProcess(slot) {
+                 if let trap = CrashReport.hostTrap(slot) {
+                     throw SimlessError("\(slot.slotID) exited while starting: \(trap); log: \(slot.dir)/host.log")
+diff --git a/Sources/simless/Slots.swift b/Sources/simless/Slots.swift
+index 160b384..31a29f2 100644
+--- a/Sources/simless/Slots.swift
++++ b/Sources/simless/Slots.swift
+@@ -13,6 +13,9 @@ enum Slots {
+     /// watch app stay (tests look for them) under ids within the slot's, unless
+     /// `embedded` is false.
+     static func prepare(_ slot: SlotRecord, ws: Workspace, settings: Workspace.Settings, embedded: Bool = true) throws {
++        // A helper can start copies during compilation. Check again before
++        // replacing the executable used by the render host and its copies.
++        if slot.kind == nil { try RedlinePool.protectClients(ws.root) }
+         if ws.native { return try Native.prepare(slot, ws: ws, settings: settings, embedded: embedded) }
+         let t = now()
+         try? FileManager.default.removeItem(atPath: Native.appDir(slot))   // a native build of this slot
+@@ -233,7 +236,9 @@ enum Slots {
+     /// Launches the host headless and waits until it answers. `locale` (e.g.
+     /// "hr" or "pt-BR") sets the app's language and region for the whole process.
+     static func launch(_ slot: SlotRecord, idleMinutes: Int = 30, locale: String? = nil) throws {
+-        if let team = try? Workspace.load(at: slot.worktree).settings().team { try RuntimeHost.refreshRuntime(slot, team: team) }
++        let idleMinutes = max(1, min(idleMinutes, 2))
++        let team = Native.isNative(slot) ? "" : try Workspace.load(at: slot.worktree).settings().team
++        try RuntimeHost.refreshRuntime(slot, team: team)
+         var extra: [String] = []
+         if let locale {
+             extra += ["--simless-locale", locale, "-AppleLanguages", "(\(locale))",
+@@ -286,7 +291,8 @@ enum Slots {
+                 // The host's stderr names a trap (`Fatal error: ...`) when macOS
+                 // writes no crash report (it limits repeated ones).
+                 try? FileManager.default.removeItem(atPath: "\(slot.dir)/host.log")
+-                let env = RuntimeHost.baseEnvironment(slot).sorted { $0.key < $1.key }.flatMap { ["--env", "\($0.key)=\($0.value)"] }
++                try RedlinePool.requireHost()
++                let env = try RuntimeHost.baseEnvironment(slot).sorted { $0.key < $1.key }.flatMap { ["--env", "\($0.key)=\($0.value)"] }
+                 _ = try? Shell.run(["/usr/bin/open", "-g", "-j", "--stderr", "\(slot.dir)/host.log"] + env + [
+                                     "\(installed)/\(wrapper)", "--args",
+                                     "--simless-port", String(slot.port),
+@@ -298,6 +304,7 @@ enum Slots {
+                 try reapplyPatch(slot, hostPatch: stats["patch"] as? Int ?? 0)
+                 return
+             }
++            try RuntimeHost.checkAdmission(slot)
+             Thread.sleep(forTimeInterval: 0.1)
+         }
+         throw SimlessError("host \(slot.slotID) did not start; see \(slot.dir)/install.log")
+@@ -307,13 +314,14 @@ enum Slots {
+     /// start that doesn't answer is retried with growing patience, like `open`.
+     private static func launchNative(_ slot: SlotRecord, idleMinutes: Int, extra: [String]) throws {
+         let t = now()
+-        if slot.stats() == nil { terminateAll(slot) }
++        if slot.stats() != nil { return }
+         let args = ["--simless-port", String(slot.port), "--simless-idle", String(idleMinutes * 60)] + extra
+         let deadline = now() + 60
+         let patience: [Double] = [10, 20, 30]
+         var restarts = 0
+         var started = 0.0
+         var pid: pid_t = 0
++        defer { Native.stopUnready(pid, directory: Native.appDir(slot)) }
+         var exits = 0
+         while now() < deadline {
+             let alive = pid > 0 && kill(pid, 0) == 0
+@@ -325,18 +333,24 @@ enum Slots {
+             if started == 0 || !alive || now() - started > patience[min(restarts, patience.count - 1)] {
+                 if started > 0 {
+                     Log.debug(alive ? "host process not serving after \(Int(now() - started))s; restarting it" : "host exited while starting; starting it again")
+-                    terminateAll(slot)
++                    // A layout script can have live copies of this executable
++                    // serving other ports. Retire only our failed launch.
++                    if alive { Native.stopUnready(pid, directory: Native.appDir(slot)) }
++                    pid = 0
+                     restarts += 1
+                 }
++                try RedlinePool.requireHost()
+                 started = now()
+                 pid = try Native.launch(slot, env: RuntimeHost.baseEnvironment(slot), args: args, log: "\(slot.dir)/host.log")
+             }
+-            if let stats = slot.stats() {
++            if let stats = slot.stats(), stats["pid"] as? Int == Int(pid) {
++                pid = 0
+                 Log.step("host \(slot.slotID) up on :\(slot.port) in \(secs(t))")
+                 Previews.load(slot)
+                 try reapplyPatch(slot, hostPatch: stats["patch"] as? Int ?? 0)
+                 return
+             }
++            try RuntimeHost.checkAdmission(slot)
+             Thread.sleep(forTimeInterval: 0.05)
+         }
+         throw SimlessError("host \(slot.slotID) did not start\(CrashReport.hostTrap(slot).map { ": \($0)" } ?? ""); log: \(slot.dir)/host.log")
+diff --git a/Sources/simless/Support.swift b/Sources/simless/Support.swift
+index 48c73f8..670ca1b 100644
+--- a/Sources/simless/Support.swift
++++ b/Sources/simless/Support.swift
+@@ -23,7 +23,12 @@ func secs(_ since: Double) -> String { String(format: "%.1fs", now() - since) }
+ // MARK: - Paths
+
+ enum Paths {
++    #if DEBUG
+     static let home = FileManager.default.homeDirectoryForCurrentUser.path
++    #else
++    // Child processes changing HOME must share their user's managed pool.
++    static let home = String(cString: getpwuid(getuid()).pointee.pw_dir)
++    #endif
+     /// Everything simless builds or caches. The agent only accepts patches from here.
+     static let cache = "\(home)/Library/Caches/simless"
+     static let support = "\(home)/Library/Application Support/Simless"
+@@ -37,8 +42,11 @@ enum Paths {
+     /// else the checkout the running binary sits in (so a checkout moved or
+     /// restored from a CI cache still works), else where it was compiled.
+     static let toolRoot: String = {
+-        func isRoot(_ dir: String) -> Bool { exists("\(dir)/Templates/SimlessKit.swift") && exists("\(dir)/Runtime") }
++        func isRoot(_ dir: String) -> Bool { exists("\(dir)/Templates/SimlessKit.swift") && exists("\(dir)/Runtime/RedlineHost.swift") }
++        // Keep the runtime paired with the managed executable.
++        #if DEBUG
+         if let env = ProcessInfo.processInfo.environment["SIMLESS_ROOT"], isRoot(env) { return env }
++        #endif
+         if let exe = Bundle.main.executableURL?.resolvingSymlinksInPath() {
+             var dir = exe.deletingLastPathComponent()
+             for _ in 0..<6 {
+@@ -98,11 +106,21 @@ struct Shell {
+
+     struct Result { let code: Int32; let out: String }
+
++    private static func stop(_ child: Process, exited: DispatchSemaphore, grace: TimeInterval) {
++        guard child.isRunning else { return }
++        child.terminate()
++        if exited.wait(timeout: .now() + grace) == .timedOut, child.isRunning {
++            kill(child.processIdentifier, SIGKILL)
++            _ = exited.wait(timeout: .now() + grace)
++        }
++    }
++
+     /// Runs a command, capturing stdout+stderr (into `logPath` too, if given).
+     @discardableResult
+     /// `stdoutOnly`: discard stderr (for commands whose stdout is JSON).
+     static func run(_ args: [String], cwd: String? = nil, env: [String: String] = [:],
+-                    logPath: String? = nil, useXcode: Bool = true, stdoutOnly: Bool = false) throws -> Result {
++                    logPath: String? = nil, useXcode: Bool = true, stdoutOnly: Bool = false,
++                    idleLimit: TimeInterval = 1800, grace: TimeInterval = 5) throws -> Result {
+         let p = Process()
+         p.executableURL = URL(fileURLWithPath: args[0].hasPrefix("/") ? args[0] : "/usr/bin/env")
+         p.arguments = args[0].hasPrefix("/") ? Array(args.dropFirst()) : args
+@@ -116,13 +134,30 @@ struct Shell {
+         try mkdirp((out as NSString).deletingLastPathComponent)
+         FileManager.default.createFile(atPath: out, contents: nil)
+         let handle = try FileHandle(forWritingTo: URL(fileURLWithPath: out))
++        defer {
++            try? handle.close()
++            if logPath == nil { try? FileManager.default.removeItem(atPath: out) }
++        }
+         p.standardOutput = handle
+         p.standardError = stdoutOnly ? FileHandle.nullDevice : handle
++        let exited = DispatchSemaphore(value: 0)
++        p.terminationHandler = { _ in exited.signal() }
+         try p.run()
+-        p.waitUntilExit()
+-        try handle.close()
++        // A stalled subprocess must not hold the checkout or a compiler token forever.
++        var deadline = ContinuousClock.now + .seconds(idleLimit)
++        var size: off_t = 0
++        while exited.wait(timeout: .now() + min(1, idleLimit / 4)) == .timedOut {
++            var info = stat()
++            if fstat(handle.fileDescriptor, &info) == 0, size != info.st_size {
++                size = info.st_size
++                deadline = .now + .seconds(idleLimit)
++            }
++            if !p.isRunning { break }
++            guard ContinuousClock.now >= deadline else { continue }
++            stop(p, exited: exited, grace: grace)
++            throw SimlessError("The Simless subprocess stopped producing output.")
++        }
+         let text = (try? String(contentsOfFile: out, encoding: .utf8)) ?? ""
+-        if logPath == nil { try? FileManager.default.removeItem(atPath: out) }
+         Log.debug("$ \(args.joined(separator: " ")) -> \(p.terminationStatus)")
+         return Result(code: p.terminationStatus, out: text)
+     }
+@@ -131,7 +166,7 @@ struct Shell {
+     /// arrives. `tick` runs about four times a second; returning false
+     /// terminates the command (its result then has exit code 15).
+     static func stream(_ args: [String], cwd: String? = nil, logPath: String, env: [String: String]? = nil,
+-                       onLine: (String) -> Void, tick: () -> Bool) throws -> Result {
++                       grace: TimeInterval = 5, onLine: (String) -> Void, tick: () -> Bool) throws -> Result {
+         let p = Process()
+         p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+         p.arguments = args
+@@ -145,6 +180,7 @@ struct Shell {
+         p.standardOutput = handle
+         p.standardError = handle
+         let reader = try FileHandle(forReadingFrom: URL(fileURLWithPath: logPath))
++        defer { try? reader.close(); try? handle.close() }
+         var pending = Data()
+         func drain() {
+             pending.append(reader.availableData)
+@@ -153,26 +189,23 @@ struct Shell {
+                 pending.removeSubrange(pending.startIndex...nl)
+             }
+         }
++        let exited = DispatchSemaphore(value: 0)
++        p.terminationHandler = { _ in exited.signal() }
+         try p.run()
+-        var stopped = false
+         while p.isRunning {
+             drain()
+-            if !stopped, !tick() {
+-                stopped = true
+-                p.terminate()
+-                let deadline = now() + 5
+-                while p.isRunning && now() < deadline { Thread.sleep(forTimeInterval: 0.1) }
+-                if p.isRunning { kill(p.processIdentifier, SIGKILL) }
++            if p.isRunning, !tick() {
++                stop(p, exited: exited, grace: grace)
++                // Ignore late output after a timeout. Keep the full log on disk.
++                return Result(code: 15, out: "")
+             }
+             Thread.sleep(forTimeInterval: 0.25)
+         }
+-        p.waitUntilExit()
+-        try handle.close()
+         drain()
+         if !pending.isEmpty { onLine(String(decoding: pending, as: UTF8.self)) }
+         Log.debug("$ \(args.joined(separator: " ")) -> \(p.terminationStatus)")
+         let text = (try? String(contentsOfFile: logPath, encoding: .utf8)) ?? ""
+-        return Result(code: stopped ? 15 : p.terminationStatus, out: text)
++        return Result(code: p.terminationStatus, out: text)
+     }
+
+     @discardableResult
+@@ -227,16 +260,23 @@ func withDefaultDerivedDataGuard<T>(projectNames: [String], _ body: () throws ->
+
+ // MARK: - Locks
+
++/// The caller can switch destinations if a previous process stops responding.
++func lockForRedline(_ fd: Int32, seconds: Int) throws {
++    let deadline = ContinuousClock.now + .seconds(seconds)
++    while flock(fd, LOCK_EX | LOCK_NB) != 0 {
++        guard errno == EWOULDBLOCK || errno == EINTR else { throw SimlessError("Cannot acquire the Simless lock.") }
++        guard ContinuousClock.now < deadline else { throw RedlineBusy() }
++        Thread.sleep(forTimeInterval: 0.02)
++    }
++}
++
+ /// flock-based mutual exclusion across every simless process (all agents, all projects).
+ func withLock<T>(_ name: String, _ body: () throws -> T) throws -> T {
+     try mkdirp(Paths.locks)
+-    let fd = open("\(Paths.locks)/\(name).lock", O_CREAT | O_RDWR, 0o644)
++    let fd = open("\(Paths.locks)/\(name).lock", O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o644)
+     guard fd >= 0 else { throw SimlessError("cannot open lock \(name)") }
+     defer { close(fd) }
+-    if flock(fd, LOCK_EX | LOCK_NB) != 0 {
+-        Log.debug("waiting for lock \(name)")
+-        flock(fd, LOCK_EX)
+-    }
++    try lockForRedline(fd, seconds: name == "runtime-build" ? 120 : 2)
+     defer { flock(fd, LOCK_UN) }
+     return try body()
+ }
+@@ -248,16 +288,22 @@ func withBuildToken<T>(count: Int, _ body: () throws -> T) throws -> T {
+
+ /// Takes one of `count` tokens named `name`, so at most `count` of those run at once.
+ func withToken<T>(_ name: String, count: Int, _ body: () throws -> T) throws -> T {
++    guard count > 0 else { throw SimlessError("The \(name) concurrency must be positive.") }
+     try mkdirp(Paths.locks)
++    let deadline = ContinuousClock.now + .seconds(name == "build" ? 2 : 30)
+     while true {
+-        for i in 0..<count {
+-            let fd = open("\(Paths.locks)/\(name)-\(i).lock", O_CREAT | O_RDWR, 0o644)
+-            if fd >= 0, flock(fd, LOCK_EX | LOCK_NB) == 0 {
++        for i in 0..<min(count, 32) {
++            let fd = open("\(Paths.locks)/\(name)-\(i).lock", O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o644)
++            guard fd >= 0 else { throw SimlessError("Cannot open the \(name) lock.") }
++            if flock(fd, LOCK_EX | LOCK_NB) == 0 {
+                 defer { flock(fd, LOCK_UN); close(fd) }
+                 return try body()
+             }
+-            if fd >= 0 { close(fd) }
++            let failure = errno
++            close(fd)
++            guard failure == EWOULDBLOCK || failure == EINTR else { throw SimlessError("Cannot acquire the \(name) lock.") }
+         }
++        guard ContinuousClock.now < deadline else { throw RedlineBusy() }
+         Log.debug("all \(count) \(name) tokens busy; waiting")
+         Thread.sleep(forTimeInterval: 0.5)
+     }
+diff --git a/Sources/simless/TestEngine.swift b/Sources/simless/TestEngine.swift
+index a80b617..721b892 100644
+--- a/Sources/simless/TestEngine.swift
++++ b/Sources/simless/TestEngine.swift
+@@ -8,8 +8,7 @@ import Foundation
+ /// The test slot (its own install of the app) is launched with SimlessRuntime,
+ /// which loads the test bundles into that one process and runs them: the app's
+ /// hosted test targets and every local package test target, together. A run
+-/// costs one app startup, and a host for the next run is started in the
+-/// background as soon as this one finishes, so it's usually already up.
++/// costs one app startup. A finished worker releases its slot to other agents.
+ ///
+ /// A test that crashes the host or runs past the time limit doesn't end the
+ /// run: simless notes which test it was (with the crash's frames), starts a
+@@ -65,7 +64,9 @@ enum TestEngine {
+             count += bundles.count
+         }
+         let appTargets = (try? appTestTargets(ws)) ?? []
+-        let hosts = defaultHosts(targetCount: count + appTargets.count, config: ws.config.tests)
++        let requested = defaultHosts(targetCount: count + appTargets.count, config: ws.config.tests)
++        let hosts = min(requested, RedlinePool.availableHosts)
++        guard hosts > 0 else { return }
+         let errors = Locked<[Error]>([])
+         DispatchQueue.concurrentPerform(iterations: hosts) { i in
+             do { _ = try RuntimeHost.slot(kind: i == 0 ? "test" : "test\(i + 1)", ws: ws) }
+@@ -110,7 +111,9 @@ enum TestEngine {
+         let shown = changed.prefix(3).map { $0.hasPrefix(ws.root + "/") ? String($0.dropFirst(ws.root.count + 1)) : $0 }
+         Log.step("\(changed.count) file(s) changed since the last build (\(shown.joined(separator: ", "))\(changed.count > 3 ? ", ..." : "")): building again before testing")
+         do {
+-            try cmdUp(Args([]))
++            try cmdUp(Args([]), forTests: true)
++        } catch let busy as RedlineBusy {
++            throw busy
+         } catch {
+             throw SimlessError("the tests can't run against the files on disk: building them failed, and the last build is older than your edits.\n\(error)")
+         }
+@@ -127,16 +130,20 @@ enum TestEngine {
+             .write(to: URL(fileURLWithPath: "\(ws.work)/\(file)"))
+     }
+
+-    private static func runParts(_ given: Args, ws: Workspace, planned: ([String]) -> Void) throws {
+-        var args = given
++    static func readTestList(_ args: inout Args) throws {
+         // Ids from a file (or stdin with "-"), one per line, as the results JSON writes them.
+-        if let from = args.values["--from"] {
++        if let from = args.values.removeValue(forKey: "--from") {
+             let text = from == "-" ? String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
+                 : try String(contentsOfFile: from, encoding: .utf8)
+             let ids = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !$0.hasPrefix("#") }
+             if ids.isEmpty { throw SimlessError("--from \(from) has no test ids") }
+             args.positional += ids
+         }
++    }
++
++    private static func runParts(_ given: Args, ws: Workspace, planned: ([String]) -> Void) throws {
++        var args = given
++        try readTestList(&args)
+         // UI tests: `simless test ui [selection]`, or UI test targets named.
+         let uiTargets = UITestEngine.targets(ws, includingUnbuilt: true).map(\.name)
+         let isUI = { (f: String) in uiTargets.contains(String(f.split(separator: "/").first ?? "")) }
+@@ -161,7 +168,10 @@ enum TestEngine {
+             ok = try runUnit(unitArgs, ws: ws) && ok
+         }
+         if runsUI {
+-            ok = try UITestEngine.runDevices(args, ws: ws, filters: uiPart) && ok
++            do { ok = try UITestEngine.runDevices(args, ws: ws, filters: uiPart) && ok }
++            catch is RedlineBusy where runsUnit {
++                throw SimlessError("Unit tests ran but there was no host available for UI tests.")
++            }
+         }
+         if !ok { exit(1) }
+     }
+@@ -170,11 +180,7 @@ enum TestEngine {
+         let t = now()
+         let config = ws.config.tests
+
+-        let timeoutArg = args.values["--timeout"]
+-        let timeout = timeoutArg.flatMap(Double.init) ?? config?.timeout ?? defaultTimeout(args)
+-        if (timeoutArg != nil && Double(timeoutArg!) == nil) || timeout <= 0 {
+-            throw SimlessError("--timeout takes seconds per test, e.g. --timeout 120")
+-        }
++        let timeout = try caseTimeout(args, configured: config?.timeout)
+
+         // What to run.
+         let packages = Packages.testTargets(ws: ws)
+@@ -224,14 +230,17 @@ enum TestEngine {
+         if share < 1 { Log.step("sharing the Mac with \(Int((1 / share).rounded()) - 1) other test run(s): using \(cores) of \(ProcessInfo.processInfo.processorCount) cores") }
+         // A big target can be most of a run: its classes are split over hosts too.
+         let splittable = shardableClasses(targets, ws: ws, whole: all || filters.allSatisfy { !$0.contains("/") })
+-        let wantedHosts = args.values["--hosts"].flatMap(Int.init)
++        let requestedHosts = args.values["--hosts"].flatMap(Int.init)
+             ?? defaultHosts(targetCount: targets.count, config: config, share: share, classes: splittable.values.map(\.count).max() ?? 0)
++        let wantedHosts = min(max(1, requestedHosts), RedlinePool.availableHosts)
++        guard wantedHosts > 0 else { throw RedlineBusy() }
+         let groups = partition(targets, into: max(1, min(wantedHosts, targets.count)), weights: lastTargetSeconds(ws))
+         let shards = shard(groups, hosts: wantedHosts, classes: splittable, weights: lastTargetSeconds(ws))
+         var slots = [firstSlot]
+         for i in 1..<max(1, shards.count) { slots.append(try RuntimeHost.slot(kind: "test\(i + 1)", ws: ws)) }
+         // The plan and why, every time: a run on fewer hosts than usual should say so.
+-        let why = args.values["--hosts"] != nil ? "--hosts" : config?.hosts != nil ? "tests.hosts"
++        let why = wantedHosts < requestedHosts ? "Redline host limit"
++            : args.values["--hosts"] != nil ? "--hosts" : config?.hosts != nil ? "tests.hosts"
+             : shards.count > groups.count ? "a target split by class" : targets.count < 4 ? "fewer than 4 targets"
+             : share < 1 ? "sharing the Mac" : "\(ProcessInfo.processInfo.processorCount) cores"
+         Log.step("running on \(shards.count) host(s) (\(why)): " + shards.map { s in
+@@ -255,6 +264,7 @@ enum TestEngine {
+         let errors = Locked<[Error]>([])
+         DispatchQueue.concurrentPerform(iterations: sessions.count) { i in
+             let session = sessions[i]
++            defer { RuntimeHost.terminateAll(session.slot) }
+             let names = Set(session.targets.map(\.name))
+             let include: [String]? = shards[i].classes ?? (all ? nil : filters.filter { names.contains(String($0.split(separator: "/").first ?? "")) })
+             do {
+@@ -271,7 +281,12 @@ enum TestEngine {
+                 if result.failed.count <= 30 { loadSuspects.formUnion(result.failed.keys) }
+                 if !loadSuspects.isEmpty {
+                     Log.step("running \(loadSuspects.count) failed test(s) again, one at a time, to rule out load")
+-                    let again = try session.run(Selection(include: loadSuspects.sorted().map { session.userID($0) }, skip: []), parallel: false)
++                    let again: Result
++                    do {
++                        again = try session.run(Selection(include: loadSuspects.sorted().map { session.userID($0) }, skip: []), parallel: false)
++                    } catch is RedlineBusy {
++                        throw SimlessError("No host was available to retry failed tests.")
++                    }
+                     for id in loadSuspects where again.passed.contains(id) {
+                         result.failed.removeValue(forKey: id)
+                         result.crashes.removeAll { $0.id == id }
+@@ -279,13 +294,16 @@ enum TestEngine {
+                         result.slow.append(id)
+                     }
+                 }
+-                session.standby()
+                 results.mutate { $0.append(result) }
+             } catch {
+                 errors.mutate { $0.append(error) }
+             }
+         }
+-        if let first = errors.value.first { throw first }
++        if let first = errors.value.first(where: { !($0 is RedlineBusy) }) { throw first }
++        if !errors.value.isEmpty {
++            guard results.value.isEmpty else { throw SimlessError("The host limit changed during a test run. Only some tests ran.") }
++            throw RedlineBusy()
++        }
+         var result = TestEngine.Result()
+         for r in results.value {
+             result.passed += r.passed
+@@ -371,6 +389,24 @@ enum TestEngine {
+         args.flags.contains("--agent") || ProcessInfo.processInfo.environment["SIMLESS_AGENT"] == "1" ? 120 : 600
+     }
+
++    static func caseTimeout(_ args: Args, configured: Double?) throws -> Double {
++        let timeout = args.values["--timeout"].map { Double($0) ?? .nan } ?? configured ?? defaultTimeout(args)
++        guard timeout > 0, timeout < Double(Int.max) else {
++            throw SimlessError("--timeout takes seconds per test, e.g. --timeout 120")
++        }
++        return timeout
++    }
++
++    /// The per-test deadline cannot detect a worker stuck in setup or teardown.
++    /// Only a completed case starts a new gap. Unrelated log output cannot extend it.
++    struct CaseGap {
++        var since = ContinuousClock.now
++
++        func stalled(running: Bool, at time: ContinuousClock.Instant = .now) -> Bool {
++            !running && time >= since + .seconds(120)
++        }
++    }
++
+     /// One host's share of a run: its targets, and for a target split over
+     /// hosts, its classes (or everything but the other hosts' classes).
+     struct Shard {
+@@ -765,7 +801,6 @@ final class Session {
+         return env
+     }
+
+-    /// A fresh host: the standby one if it's up and untouched, else a new launch.
+     /// Every run starts from a fresh install's data, like a simulator's clone:
+     /// files, preferences and caches earlier runs saved would make results
+     /// depend on how often the tests ran before.
+@@ -776,19 +811,6 @@ final class Session {
+     }
+
+     private func freshHost() throws -> LineClient {
+-        // Only a standby host this simless started (its token matches) and that hasn't run anything.
+-        // The token file also names the runtime build the standby host loaded: a
+-        // newer simless means a fresh host.
+-        let saved = (try? String(contentsOfFile: "\(slot.dir)/standby-token", encoding: .utf8))?.split(separator: "\n").map(String.init) ?? []
+-        let token = saved.first
+-        let sameRuntime = saved.count > 1 && saved[1] == String(mtime("\(slot.dir)/SimlessRuntime.dylib"))
+-        if sameRuntime, let c = try? LineClient(port: slot.port, timeout: 2), let h = try? c.call(["cmd": "hello"]),
+-           (h["loaded"] as? [String] ?? []).isEmpty, let token, h["token"] as? String == token {
+-            // The standby host's output becomes this run's log.
+-            try? FileManager.default.removeItem(atPath: "\(slot.dir)/host.log")
+-            try? FileManager.default.moveItem(atPath: "\(slot.dir)/standby.log", toPath: "\(slot.dir)/host.log")
+-            return c
+-        }
+         let t = now()
+         RuntimeHost.terminateAll(slot)
+         wipe()
+@@ -804,28 +826,6 @@ final class Session {
+         return try LineClient(port: slot.port, timeout: 30)
+     }
+
+-    /// Leaves a fresh host starting in the background for the next run.
+-    func standby() {
+-        RuntimeHost.terminateAll(slot)
+-        wipe()
+-        let token = UUID().uuidString
+-        try? "\(token)\n\(mtime("\(slot.dir)/SimlessRuntime.dylib"))".write(toFile: "\(slot.dir)/standby-token", atomically: true, encoding: .utf8)
+-        let env = RuntimeHost.baseEnvironment(slot).merging(environment()) { $1 }
+-            .merging(["SIMLESS_RUNTIME_PORT": String(slot.port), "SIMLESS_HOST_TOKEN": token,
+-                      // A standby host runs the app's idle work (animations, timers) for
+-                      // nothing; it goes away after 10 minutes without a run.
+-                      "SIMLESS_IDLE": String(ws.standbyIdleMinutes * 60)]) { $1 }
+-        guard let app = try? RuntimeHost.installedApp(slot) else { return }
+-        if Native.isNative(slot) {
+-            _ = try? Native.launch(slot, env: env, args: [], log: "\(slot.dir)/standby.log")
+-            return
+-        }
+-        var cmd = ["/usr/bin/open", "-g", "-j", "--stderr", "\(slot.dir)/standby.log", "--stdout", "\(slot.dir)/standby.log"]
+-        for (k, v) in env.sorted(by: { $0.key < $1.key }) { cmd += ["--env", "\(k)=\(v)"] }
+-        try? FileManager.default.removeItem(atPath: "\(slot.dir)/standby.log")
+-        _ = try? Shell.run(cmd + [app])
+-    }
+-
+     // MARK: Running
+
+     /// Runs the selection to the end, across host crashes and timeouts.
+@@ -935,6 +935,11 @@ final class Session {
+                     known = (list["swift"] as? [String] ?? []) + (list["xctest"] as? [String] ?? [])
+                 }
+                 break
++            } catch let busy as RedlineBusy {
++                if !result.passed.isEmpty || !result.failed.isEmpty || !result.crashes.isEmpty || !result.timedOut.isEmpty {
++                    throw SimlessError("No host was available to finish the test run.")
++                }
++                throw busy
+             } catch where attempt == 1 {
+                 RuntimeHost.terminateAll(slot)
+             }
+@@ -955,14 +960,15 @@ final class Session {
+         try stream.send(request)
+         var running: [String: Double] = [:]
+         var finished = Set<String>()
++        var gap = TestEngine.CaseGap()
+         while true {
+             switch stream.next() {
+             case .line(let e):
+-                guard let event = e["event"] as? String else { continue }
++                guard let event = e["event"] as? String else { break }
+                 let id = e["id"] as? String ?? ""
+                 switch event {
+                 case "started":
+-                    running[id] = now()
++                    running[id] = ProcessInfo.processInfo.systemUptime
+                     let target = String(userID(id).split(separator: "/").first ?? "")
+                     if result.spans[target] == nil { result.spans[target] = (now(), now()) }
+                 case "issue":
+@@ -973,7 +979,7 @@ final class Session {
+                     fflush(stdout)
+                     if (e["message"] as? String ?? "").contains("Time limit was exceeded") { result.timedOut.append(id) }
+                 case "ended":
+-                    running.removeValue(forKey: id)
++                    if running.removeValue(forKey: id) != nil { gap.since = .now }
+                     let target = String(userID(id).split(separator: "/").first ?? "")
+                     if let span = result.spans[target] { result.spans[target] = (span.start, max(span.end, now())) }
+                     finished.insert(id)
+@@ -998,7 +1004,10 @@ final class Session {
+                 RuntimeHost.terminateAll(slot)
+                 return (.hostDied(running: running.sorted { $0.value > $1.value }.map(\.key), reason: reason), finished)
+             }
+-            if let (id, start) = running.min(by: { $0.value < $1.value }), now() - start > timeout {
++            if gap.stalled(running: !running.isEmpty) {
++                throw SimlessError("The unit test host stalled outside a test for 120 seconds.")
++            }
++            if let (id, start) = running.min(by: { $0.value < $1.value }), ProcessInfo.processInfo.systemUptime - start > timeout {
+                 RuntimeHost.terminateAll(slot)
+                 return (.timedOut(id, others: running.keys.filter { $0 != id }), finished)
+             }
+diff --git a/Sources/simless/UITestEngine.swift b/Sources/simless/UITestEngine.swift
+index 8fbbafe..72249f8 100644
+--- a/Sources/simless/UITestEngine.swift
++++ b/Sources/simless/UITestEngine.swift
+@@ -234,7 +234,7 @@ enum UITestEngine {
+         let config = ws.config.tests
+         let simulatorOnly = config?.simulatorOnly ?? [:]
+         let skips = (config?.skip ?? []) + (args.repeated["--skip"] ?? []) + simulatorOnly.keys.sorted()
+-        let timeout = args.values["--timeout"].flatMap(Double.init) ?? config?.uiTimeout ?? TestEngine.defaultTimeout(args)
++        let timeout = try TestEngine.caseTimeout(args, configured: config?.uiTimeout)
+
+         // Selection.
+         var selected: [TestID] = []
+@@ -312,7 +312,9 @@ enum UITestEngine {
+         // first onto the least busy host), each host keeping the source order.
+         let durations = loadDurations(ws)
+         let share = Budget.share(ws)
+-        let jobs = min(selected.count, args.values["--jobs"].flatMap(Int.init) ?? config?.uiJobs ?? max(1, Int(Double(defaultJobs) * share)))
++        let requested = args.values["--jobs"].flatMap(Int.init) ?? config?.uiJobs ?? max(1, Int(Double(defaultJobs) * share))
++        let jobs = min(selected.count, max(1, requested), RedlinePool.availableHosts)
++        guard jobs > 0 else { throw RedlineBusy() }
+         if share < 1 { Log.step("sharing the Mac with \(Int((1 / share).rounded()) - 1) other test run(s): \(jobs) UI host(s) instead of \(defaultJobs)") }
+         Budget.start(ws, kind: "ui", hosts: jobs)
+         defer { Budget.finish(ws) }
+@@ -368,6 +370,7 @@ enum UITestEngine {
+             }
+         }
+         group.wait()
++        try results.checkWorkers()
+         // A few failures get one more run, alone on a quiet Mac: a timed gesture
+         // or a wait can lose only because every host was busy.
+         var passedAlone: [String] = []
+@@ -386,6 +389,7 @@ enum UITestEngine {
+                 Worker(index: slots.count + 1 + lane, slot: slots[lane], ws: ws, bundles: bundles, tests: mine, timeout: timeout,
+                        artifacts: artifacts, results: again, device: device).run()
+             }
++            try again.checkWorkers()
+             for id in failedIDs where again.passed.contains(id.user) {
+                 results.recover(id.user)
+                 passedAlone.append(id.user)
+@@ -423,6 +427,17 @@ enum UITestEngine {
+
+     final class Results: @unchecked Sendable {
+         private let lock = NSLock()
++        private var stalled = false
++        func workerStalled() {
++            lock.lock()
++            stalled = true
++            lock.unlock()
++        }
++        func checkWorkers() throws {
++            lock.lock()
++            defer { lock.unlock() }
++            if stalled { throw SimlessError("The UI test runner stalled outside a test for 120 seconds.") }
++        }
+         private(set) var passed: [String] = []
+         private(set) var failed: [String: [String]] = [:]
+         private(set) var skipped: [String: String] = [:]
+@@ -449,6 +464,7 @@ enum UITestEngine {
+         }
+
+         func run() {
++            defer { Slots.terminateAll(slot) }
+             var remaining = tests
+             var attempts = 0
+             while !remaining.isEmpty && attempts < 20 {
+@@ -476,7 +492,11 @@ enum UITestEngine {
+             env["SIMLESS_UI_IDIOM"] = canvas.width < 600 ? "phone" : "pad"
+             // The app's real launch, as XCUITest gives it: no SIMLESS_HEADLESS (apps
+             // read it as "render host, skip side effects"); the runtime keeps it hidden.
+-            for (k, v) in RuntimeHost.baseEnvironment(slot) where k != "SIMLESS_HEADLESS" { env["SIMLESS_HOST_ENV_\(k)"] = v }
++            guard let hostEnv = try? RuntimeHost.baseEnvironment(slot) else {
++                for test in batch { results.crash(test.user, "The managed runtime is missing.") }
++                return Set(batch)
++            }
++            for (k, v) in hostEnv where k != "SIMLESS_HEADLESS" { env["SIMLESS_HOST_ENV_\(k)"] = v }
+             if Native.isNative(slot) {
+                 // Started directly, not with `open`: the shim runs the app's executable.
+                 env["SIMLESS_UI_EXEC"] = (try? Native.executable(Native.app(slot))) ?? ""
+@@ -494,6 +514,7 @@ enum UITestEngine {
+             let failRe = try! NSRegularExpression(pattern: #"^(.*?):(\d+): error: -\[(?:[\w.]+\.)?(\w+) (\w+)\] : (.*)$"#)
+             let skipRe = try! NSRegularExpression(pattern: #"-\[(?:[\w.]+\.)?(\w+) (\w+)\] : Test skipped(?: - (.*))?$"#)
+             var skipReasons: [String: String] = [:]
++            var gap = TestEngine.CaseGap()
+             let r = try? Shell.stream(["xcrun", "xctest", "-XCTest", selection, bundle], cwd: ws.root, logPath: log, env: env, onLine: { raw in
+                 let line = visibleText(raw)
+                 let range = NSRange(line.startIndex..., in: line)
+@@ -511,8 +532,9 @@ enum UITestEngine {
+                 if let m = caseRe.firstMatch(in: line, range: range), let c = Range(m.range(at: 1), in: line),
+                    let t = Range(m.range(at: 2), in: line), let e = Range(m.range(at: 3), in: line), let id = byName["\(line[c])/\(line[t])"] {
+                     let secs = Range(m.range(at: 4), in: line).flatMap { Double(line[$0]) } ?? 0
++                    if line[e] != "started", current?.0 == id { gap.since = .now }
+                     switch line[e] {
+-                    case "started": current = (id, now())
++                    case "started": current = (id, ProcessInfo.processInfo.systemUptime)
+                     case "passed": self.results.pass(id.user, secs); done.insert(id); current = nil
+                     case "failed": self.results.failedTest(id.user, secs); done.insert(id); current = nil
+                     default:
+@@ -521,7 +543,13 @@ enum UITestEngine {
+                     }
+                 }
+             }, tick: {
+-                if let (id, start) = current, now() - start > self.timeout {
++                if gap.stalled(running: current != nil) {
++                    self.results.workerStalled()
++                    // End this worker even if the last case already passed.
++                    done = Set(self.tests)
++                    return false
++                }
++                if let (id, start) = current, ProcessInfo.processInfo.systemUptime - start > self.timeout {
+                     self.results.crash(id.user, "ran past the \(Int(self.timeout)) s time limit")
+                     done.insert(id)
+                     current = nil
+diff --git a/Sources/simless/main.swift b/Sources/simless/main.swift
+index ebfa43f..7419272 100644
+--- a/Sources/simless/main.swift
++++ b/Sources/simless/main.swift
+@@ -42,8 +42,8 @@ simless: fast, headless, simulator-free SwiftUI checks for AI agents.
+         [--dark] [--png <dir>]: also dark mode; save both renders of every screen + a side-by-side report.md
+         [--runtime <iOS version, e.g. 26.5>] [--sim-device <name, e.g. "iPhone 16e">]
+   simless status                   hosts, test runs going on and their share of the Mac, disk use
+-  simless down [--all]             stop this worktree's hosts, render, test and UI (or every worktree's); they start again on next use
+-  simless clean [--all]            remove this worktree's host, slot and build cache (--all: everything simless created)
++  simless down                     stop this worktree’s hosts after active clients finish
++  simless clean                    remove this worktree’s inactive Simless cache
+   simless skill install            install the Claude Code skill so agents know how to use simless
+   simless agent install            build + start SimlessAgent (enables ~1.5 s live reload; needs Full Disk Access)
+
+@@ -384,7 +384,7 @@ func runningSlot(_ ws: Workspace) throws -> SlotRecord {
+     return slot
+ }
+
+-func cmdUp(_ args: Args) throws {
++func cmdUp(_ args: Args, forTests: Bool = false) throws {
+     let ws = try Workspace.load()
+     Cleanup.capCompileCache()
+     let t = now()
+@@ -469,6 +469,11 @@ func cmdUp(_ args: Args) throws {
+         try Slots.prepare(slot, ws: ws, settings: settings, embedded: false)
+         try Slots.install(slot, ws: ws)
+     }
++    if forTests {
++        previewsBuilt.wait()
++        testsReady.wait()
++        return
++    }
+     try Slots.launch(slot, idleMinutes: ws.idleMinutes)
+     previewsBuilt.wait()
+     if let previewsError { Log.info("note: fixtures from #Preview blocks weren't built: \(previewsError)") }
+@@ -514,6 +519,7 @@ func render(slot: SlotRecord, target: String, args: Args, ws: Workspace) throws
+             throw SimlessError("--locale needs a newer \(ws.config.kitFile); run `simless init`, then `simless up`")
+         }
+         if locale != nil || stats["locale"] != nil {
++            try RedlinePool.protectClients(ws.root)
+             Slots.stop(slot)
+             try Slots.launch(slot, idleMinutes: ws.idleMinutes, locale: locale)
+             stats = slot.stats() ?? [:]
+@@ -618,6 +624,7 @@ func cmdReload(_ args: Args) throws {
+     if files.isEmpty && slot.patch > 0 {
+         // The edits were undone: the host still runs the last patch, so start it
+         // again from the build, which is what the sources say now.
++        try RedlinePool.protectClients(ws.root)
+         Slots.stop(slot)
+         slot.patch = 0
+         slot.lastPatch = nil
+@@ -860,7 +867,7 @@ func cmdAgent(_ args: Args) throws {
+ var raw = Array(CommandLine.arguments.dropFirst())
+ if raw.contains("-v") || raw.contains("--verbose") { Log.verbose = true; raw.removeAll { $0 == "-v" || $0 == "--verbose" } }
+ guard let command = raw.first else { print(usage); exit(0) }
+-let args = Args(Array(raw.dropFirst()))
++var args = Args(Array(raw.dropFirst()))
+ // `simless <command> --help` prints that command's part of the help and runs nothing.
+ if args.flags.contains("--help") || args.flags.contains("-h") {
+     var lines: [Substring] = []
+@@ -875,19 +882,60 @@ if args.flags.contains("--help") || args.flags.contains("-h") {
+ }
+
+ do {
+-    if !["help", "-h", "--help", "init", "skill", "version", "--version"].contains(command) { Cleanup.collectGarbage() }
++    // Calls from scripts get the same routing, retry and dashboard history
++    // as a direct agent request. The pool also checks every child command.
++    if ["up", "test", "render", "reload", "act", "down"].contains(command),
++       !args.flags.contains("--all"), !args.flags.contains("--simulator-only"),
++       ProcessInfo.processInfo.environment["REDLINE_SIMLESS_CHILD"] != "1" {
++        let redline = "\(Paths.home)/.local/bin/redline"
++        if FileManager.default.isExecutableFile(atPath: redline) {
++            let process = Process()
++            process.executableURL = URL(fileURLWithPath: redline)
++            process.arguments = ["verify", "simless"] + raw
++            var child = ProcessInfo.processInfo.environment
++            child["HOME"] = Paths.home
++            child["CFFIXED_USER_HOME"] = Paths.home
++            child["REDLINE_SIMLESS_CHILD"] = "1"
++            child["PATH"] = "\(Paths.home)/.local/bin:" + (child["PATH"] ?? "/usr/bin:/bin")
++            process.environment = child
++            try process.run()
++            process.waitUntilExit()
++            exit(process.terminationReason == .exit ? process.terminationStatus : 1)
++        }
++    }
++    // A slow producer must not hold a checkout or a host while it writes test IDs.
++    if command == "test", args.values["--from"] == "-" {
++        try TestEngine.readTestList(&args)
++    }
++    // JSON commands reserve inside the reporter so admission failures are JSON too.
++    if args.flags.contains("--json") {
++        if command == "up" { JSONReport.up(args) }
++        if command == "reload" { JSONReport.reload(args) }
++    }
++    if ["up", "reload", "test", "render", "act", "calibrate"].contains(command),
++       !(command == "test" && args.flags.contains("--simulator-only")) {
++        let ws = try Workspace.load()
++        try RedlinePool.reserve(ws.root, create: command == "up" || command == "test",
++                                mutating: ["up", "reload", "test"].contains(command), replacingRenderHost: command == "up")
++    }
++    if command == "clean" || command == "down" {
++        guard !args.flags.contains("--all") else { throw SimlessError("Shared cleanup is managed by Redline.") }
++        try RedlinePool.maintain(try Workspace.load().root, clean: command == "clean")
++        if command == "clean" { exit(0) }
++    }
+     switch command {
+     case "init": try cmdInit(args)
+-    case "up": if args.flags.contains("--json") { JSONReport.up(args) } else { try cmdUp(args) }
++    case "up": try cmdUp(args)
+     case "render": try cmdRender(args)
+-    case "reload": if args.flags.contains("--json") { JSONReport.reload(args) } else { try cmdReload(args) }
++    case "reload": try cmdReload(args)
+     case "act": try Act.run(args)
+     case "test": try cmdTest(args)
+     case "status": try cmdStatus(args)
+     case "doctor": try cmdDoctor(args)
+     case "down": try cmdDown(args)
+     case "agent": try cmdAgent(args)
+-    case "clean": try Cleanup.clean(all: args.flags.contains("--all"))
++    case "redline-maintain": try RedlinePool.reserve(nil)
++    case "redline-version": print("redline-pool-v1")
+     case "calibrate":
+         let ws = try Workspace.load()
+         try Calibrate.run(ws: ws, slot: try currentSlot(ws),
+@@ -905,5 +953,5 @@ do {
+     }
+ } catch {
+     FileHandle.standardError.write(Data("error: \(error)\n".utf8))
+-    exit(1)
++    exit(error is RedlineBusy ? 75 : 1)
+ }
+diff --git a/Runtime/RedlineHost.swift b/Runtime/RedlineHost.swift
+new file mode 100644
+index 0000000..69b054c
+--- /dev/null
++++ b/Runtime/RedlineHost.swift
+@@ -0,0 +1,112 @@
++// SPDX-License-Identifier: Apache-2.0
++
++import Darwin
++import Foundation
++
++/// Runs in the host, including copies a script launches without the Simless CLI.
++enum RedlineHost {
++    /// The normal idle timer is on the main queue. A frozen render host
++    /// must still give back its locks, even if its launcher has gone away.
++    static func watchRenderLoop(interval: TimeInterval = 30, timeout: TimeInterval = 300) {
++        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + interval) {
++            let response = DispatchSemaphore(value: 0)
++            DispatchQueue.main.async { response.signal() }
++            guard response.wait(timeout: .now() + timeout) == .success else {
++                _exit(1)
++            }
++            watchRenderLoop(interval: interval, timeout: timeout)
++        }
++    }
++
++    private struct Limits: Decodable {
++        let simlessHosts: Int
++        let simlessBuilds: Int
++    }
++
++    private struct Build: Decodable {
++        let key: String
++    }
++
++    /// The CLI prepares the files. The host only needs a read grant to this directory.
++    private static func openFile(_ name: String) -> Int32 {
++        let fd = open("\(redlineManagedRoot)/\(name)", O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW)
++        guard fd >= 0 else { return -1 }
++        var info = stat()
++        guard fstat(fd, &info) == 0, info.st_uid == geteuid(),
++              info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1 else {
++            close(fd)
++            return -1
++        }
++        return fd
++    }
++
++    private static func read<T: Decodable>(_ name: String) -> T? {
++        let fd = openFile(name)
++        guard fd >= 0 else { return nil }
++        defer { close(fd) }
++        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
++        guard let data = try? file.readToEnd() else { return nil }
++        return try? JSONDecoder().decode(T.self, from: data)
++    }
++
++    /// Keep both locks until the OS closes them on exit. Use high descriptor
++    /// numbers because some apps close low descriptors during native startup.
++    static func admit(_ env: [String: String]) -> Bool {
++        guard env["SIMLESS_POOL_ROOT"] == redlineManagedRoot,
++              let index = env["SIMLESS_BUILD_SLOT"].flatMap(Int.init), (0..<32).contains(index),
++              let key = env["SIMLESS_BUILD_KEY"], !key.isEmpty else { return false }
++        let gate = openFile("gate.lock")
++        guard gate >= 0 else { return false }
++        defer { close(gate) }
++        let deadline = ContinuousClock.now + .seconds(2)
++        while flock(gate, LOCK_EX | LOCK_NB) != 0 {
++            guard errno == EWOULDBLOCK || errno == EINTR, ContinuousClock.now < deadline else { return false }
++            usleep(20_000)
++        }
++        guard let limits: Limits = read("limits.json"),
++              (1...32).contains(limits.simlessHosts), (1...32).contains(limits.simlessBuilds) else { return false }
++
++        let build = openFile("build-\(index).lock")
++        guard build >= 0 else { return false }
++        defer { close(build) }
++        guard flock(build, LOCK_SH | LOCK_NB) == 0,
++              let owner: Build = read("build-\(index).json"), owner.key == key else { return false }
++
++        // A limit reduction must count hosts in higher slots until they exit.
++        guard let older: Int = read("legacy.json"), older >= 0, older < limits.simlessHosts else { return false }
++        var occupied = older
++        var free: [Int] = []
++        for i in 0..<32 {
++            let fd = openFile("host-\(i).lock")
++            guard fd >= 0 else { return false }
++            defer { close(fd) }
++            if flock(fd, LOCK_SH | LOCK_NB) == 0 {
++                free.append(i)
++            } else {
++                guard errno == EWOULDBLOCK else { return false }
++                occupied += 1
++                if occupied >= limits.simlessHosts { return false }
++            }
++        }
++        // Probes above must not look like extra active hosts to a reader.
++        var candidate: Int32 = -1
++        for i in free {
++            let fd = openFile("host-\(i).lock")
++            guard fd >= 0 else { return false }
++            if flock(fd, LOCK_EX | LOCK_NB) == 0 {
++                candidate = fd
++                break
++            }
++            close(fd)
++        }
++        guard candidate >= 0 else { return false }
++        defer { close(candidate) }
++        let heldBuild = fcntl(build, F_DUPFD_CLOEXEC, 1000)
++        guard heldBuild >= 0 else { return false }
++        guard fcntl(candidate, F_DUPFD_CLOEXEC, 1000) >= 0 else {
++            close(heldBuild)
++            return false
++        }
++        return true
++    }
++}
+diff --git a/Sources/simless/RedlinePool.swift b/Sources/simless/RedlinePool.swift
+new file mode 100644
+index 0000000..1c64eb1
+--- /dev/null
++++ b/Sources/simless/RedlinePool.swift
+@@ -0,0 +1,338 @@
++// SPDX-License-Identifier: Apache-2.0
++
++import Darwin
++import AppKit
++
++struct RedlineBusy: Error, CustomStringConvertible {
++    let description = "Simless is busy. Redline has no free build or host."
++}
++
++/// A build assignment persists after the CLI exits. Writers and running hosts
++/// retain a shared lock. Only an exclusive lock permits reclaiming that build.
++enum RedlinePool {
++    struct Limits: Codable {
++        var simlessBuilds: Int
++        var simlessHosts: Int
++    }
++
++    struct Owner: Codable {
++        let key: String
++        let worktree: String
++        var migrating: Bool?
++        init(_ worktree: String, migrating: Bool = false) {
++            self.migrating = migrating
++            self.worktree = worktree
++            key = shortHash(worktree)
++        }
++    }
++
++    static let root = "\(Paths.home)/Library/Application Support/Redline/runs/simless-v1"
++    private static let fm = FileManager.default
++    private static let range = 0..<32
++    private static func path(_ name: String) -> String { "\(root)/\(name)" }
++    private static func file(_ index: Int) -> String { path("build-\(index).json") }
++
++    private static func descriptor(_ name: String) throws -> Int32 {
++        let fd = open(path(name), O_RDWR | O_CREAT | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW, 0o600)
++        guard fd >= 0 else { throw SimlessError("Cannot open the Redline pool lock.") }
++        var info = stat()
++        guard fstat(fd, &info) == 0, info.st_uid == geteuid(), info.st_nlink == 1,
++              info.st_mode & S_IFMT == S_IFREG else {
++            close(fd)
++            throw SimlessError("Invalid Redline pool lock.")
++        }
++        return fd
++    }
++
++    struct Pool: Decodable {
++        struct Settings: Decodable { var simlessBuilds: Int?; var simlessHosts: Int? }
++        let limits: Settings
++    }
++
++    private static func gate<T>(_ operation: (Limits) throws -> T) throws -> T {
++        try fm.createDirectory(atPath: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
++        let fd = try descriptor("gate.lock")
++        defer { close(fd) }
++        try lockForRedline(fd, seconds: 2)
++        let url = URL(fileURLWithPath: path("limits.json"))
++        if !exists(url.path) {
++            let ledger = URL(fileURLWithPath: root).deletingLastPathComponent().appendingPathComponent("pool.json")
++            let settings = exists(ledger.path) ? try JSONDecoder().decode(Pool.self, from: Data(contentsOf: ledger)).limits : nil
++            let defaults = Limits(simlessBuilds: settings?.simlessBuilds ?? 2, simlessHosts: settings?.simlessHosts ?? 4)
++            try JSONEncoder().encode(defaults).write(to: url, options: .atomic)
++        }
++        let limits = try JSONDecoder().decode(Limits.self, from: Data(contentsOf: url))
++        guard (1...32).contains(limits.simlessBuilds), (1...32).contains(limits.simlessHosts) else {
++            throw SimlessError("Invalid Redline limits.")
++        }
++        for i in range {
++            close(try descriptor("build-\(i).lock"))
++            close(try descriptor("host-\(i).lock"))
++        }
++        return try operation(limits)
++    }
++
++    static var availableHosts: Int {
++        (try? gate(freeHosts)) ?? 0
++    }
++
++    private static func freeHosts(_ limits: Limits) throws -> Int {
++        var used = try migrationCount()
++        for i in range {
++            let fd = try descriptor("host-\(i).lock")
++            defer { close(fd) }
++            if flock(fd, LOCK_SH | LOCK_NB) != 0 { used += 1 }
++        }
++        return max(0, limits.simlessHosts - used)
++    }
++
++    static func requireHost() throws {
++        if availableHosts == 0 { throw RedlineBusy() }
++    }
++
++    private static func read(_ index: Int) throws -> Owner? {
++        guard exists(file(index)) else { return nil }
++        let data = try Data(contentsOf: URL(fileURLWithPath: file(index)))
++        let owner = try JSONDecoder().decode(Owner.self, from: data)
++        guard owner.worktree.hasPrefix("/"), owner.key == shortHash(owner.worktree) else {
++            throw SimlessError("Invalid Simless build assignment.")
++        }
++        return owner
++    }
++
++    static func environment(_ slot: SlotRecord) -> [String: String] {
++        guard let index = range.first(where: { (try? read($0))?.worktree == slot.worktree }) else { return [:] }
++        var env = ["SIMLESS_POOL_ROOT": root, "SIMLESS_BUILD_SLOT": String(index),
++                   "SIMLESS_BUILD_KEY": shortHash(slot.worktree)]
++        if !Native.isNative(slot) { env["SIMLESS_POOL_TOKEN"] = Sandbox.readToken(root) }
++        return env
++    }
++
++    /// Adopt cache folders made by earlier versions. Never trust an arbitrary
++    /// path from a cache file or an owner that does not match the folder name.
++    private static func inventory() throws -> [Int: Owner] {
++        var owners: [Int: Owner] = [:]
++        for i in range { owners[i] = try read(i) }
++        let work = "\(Paths.cache)/work"
++        guard exists(work) else { return owners }
++        for entry in try fm.contentsOfDirectory(atPath: work) {
++            let dir = "\(work)/\(entry)"
++            guard let tree = try? String(contentsOfFile: "\(dir)/worktree.txt", encoding: .utf8),
++                  tree.hasPrefix("/"), Paths.workDir(forWorktree: tree) == dir,
++                  !owners.values.contains(where: { $0.worktree == tree }) else { continue }
++            // An older installation can have more caches than managed slots.
++            // Count overflow in memory until we can retire idle builds. Never
++            // move a published assignment out from under a running host.
++            let i = range.first(where: { owners[$0] == nil }) ?? owners.count
++            let owner = Owner(tree, migrating: true)
++            if range.contains(i) {
++                try JSONEncoder().encode(owner).write(to: URL(fileURLWithPath: file(i)), options: .atomic)
++            }
++            owners[i] = owner
++        }
++        return owners
++    }
++
++    private static func migrationCount() throws -> Int {
++        let data = try Data(contentsOf: URL(fileURLWithPath: path("legacy.json")))
++        return try JSONDecoder().decode(Int.self, from: data)
++    }
++
++    private static func compiling(_ owner: Owner) -> Bool {
++        let fd = open("\(Paths.locks)/build-\(owner.key).lock", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
++        guard fd >= 0 else { return errno != ENOENT }
++        defer { close(fd) }
++        return flock(fd, LOCK_SH | LOCK_NB) != 0
++    }
++
++    static func idleListener(_ pid: pid_t, port: Int) -> Bool {
++        guard let sockets = try? Shell.run(["/usr/sbin/lsof", "-nP", "-a", "-p", String(pid), "-iTCP"],
++                                           useXcode: false, idleLimit: 1, grace: 0.1),
++              sockets.code == 0 else { return false }
++        return sockets.out.contains(":\(port) (LISTEN)") && !sockets.out.contains("(ESTABLISHED)")
++    }
++
++    /// A render client may still be attached to the previous release.
++    /// Ask only the single idle listener for this checkout to exit. Never
++    /// signal processes by bundle ID or terminate helper copies.
++    private static func finishPreviousHost(_ tree: String) {
++        guard !Budget.running().contains(where: { $0.worktree == tree }),
++              !compiling(Owner(tree)),
++              let slot = GlobalState.load().slots.first(where: { $0.worktree == tree && $0.kind == nil }),
++              Native.isNative(slot) else { return }
++        let pids = Native.pids(slot)
++        guard pids.count == 1, let pid = pids.first,
++              idleListener(pid, port: slot.port),
++              let client = try? slot.client(timeout: 1),
++              let info = try? client.call(["cmd": "stats"]), info["pid"] as? Int == Int(pid)
++        else { return }
++        _ = try? client.call(["cmd": "stop"])
++        for _ in 0..<20 where kill(pid, 0) == 0 { Thread.sleep(forTimeInterval: 0.05) }
++    }
++
++    /// Processes launched by an earlier version do not hold our locks. Charge
++    /// them to the same limit and wait for them to exit on their own.
++    private static func reconcile(_ owners: inout [Int: Owner]) throws {
++        var pending = 0
++        if owners.values.contains(where: { $0.migrating == true }) {
++            let fileURL = URL(fileURLWithPath: Paths.statePath)
++            let slots = exists(Paths.statePath)
++                ? try JSONDecoder().decode(GlobalState.self, from: Data(contentsOf: fileURL)).slots : []
++            for (i, owner) in owners where owner.migrating == true {
++                var pids = Set<pid_t>()
++                for slot in slots where slot.worktree == owner.worktree {
++                    pids.formUnion(Native.pids(slot))
++                    pids.formUnion(NSRunningApplication.runningApplications(withBundleIdentifier: slot.slotID).map(\.processIdentifier))
++                }
++                if pids.isEmpty && !compiling(owner) && !Budget.running().contains(where: { $0.worktree == owner.worktree }) {
++                    let next = Owner(owner.worktree)
++                    if range.contains(i) {
++                        try JSONEncoder().encode(next).write(to: URL(fileURLWithPath: file(i)), options: .atomic)
++                    }
++                    owners[i] = next
++                } else { pending += pids.count }
++            }
++        }
++        if (try? migrationCount()) != pending {
++            try JSONEncoder().encode(pending).write(to: URL(fileURLWithPath: path("legacy.json")), options: .atomic)
++        }
++    }
++
++    private static func lastUse(_ owner: Owner) -> Double {
++        let dir = Paths.workDir(forWorktree: owner.worktree)
++        return max(mtime(dir), mtime("\(dir)/last-used"))
++    }
++
++    /// Take the locks in one order: pool, assignment, compiler, Simless state.
++    /// A live host, a compiler or a test keeps the entire checkout reserved.
++    private static func retire(_ i: Int, _ owner: Owner) throws -> Bool {
++        let fd = range.contains(i) ? try descriptor("build-\(i).lock") : nil
++        defer { if let fd { close(fd) } }
++        if let fd, flock(fd, LOCK_EX | LOCK_NB) != 0 { return false }
++        try mkdirp(Paths.locks)
++        let compile = open("\(Paths.locks)/build-\(owner.key).lock", O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
++        guard compile >= 0 else { return false }
++        defer { close(compile) }
++        guard flock(compile, LOCK_EX | LOCK_NB) == 0,
++              !Budget.running().contains(where: { $0.worktree == owner.worktree }) else { return false }
++        guard owner.migrating != true else { return false }
++        let dir = Paths.workDir(forWorktree: owner.worktree)
++        if exists(dir) {
++            guard (try? String(contentsOfFile: "\(dir)/worktree.txt", encoding: .utf8)) == owner.worktree,
++                  (try? URL(fileURLWithPath: dir).resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false
++            else { return false }
++        }
++        return try withLock("state") {
++            let stateFile = URL(fileURLWithPath: Paths.statePath)
++            var state = exists(Paths.statePath) ? try JSONDecoder().decode(GlobalState.self, from: Data(contentsOf: stateFile)) : GlobalState()
++            let slots = state.slots.filter { $0.worktree == owner.worktree }
++            guard !slots.contains(where: RuntimeHost.hasProcess) else { return false }
++            for slot in slots {
++                guard !slot.slotID.contains("/"), !["", ".", ".."].contains(slot.slotID) else { return false }
++                Cleanup.removeSlot(slot)
++                guard !exists(slot.dir) else { throw SimlessError("Cannot retire the old Simless host.") }
++            }
++            if !slots.isEmpty {
++                state.slots.removeAll { $0.worktree == owner.worktree }
++                try state.save()
++            }
++            if exists(dir) { try fm.removeItem(atPath: dir) }
++            if range.contains(i) { try fm.removeItem(atPath: file(i)) }
++            return true
++        }
++    }
++
++    static func maintain(_ tree: String, clean: Bool) throws {
++        if !clean {
++            try reserve(tree, create: false, mutating: true, stopping: true)
++            return
++        }
++        try gate { _ in
++            var owners = try inventory()
++            try reconcile(&owners)
++            guard let (index, owner) = owners.first(where: { $0.value.worktree == tree }) else { return }
++            guard try retire(index, owner) else { throw RedlineBusy() }
++        }
++    }
++
++    static func protectClients(_ tree: String) throws {
++        guard !Budget.running().contains(where: { $0.worktree == tree }) else { throw RedlineBusy() }
++        for slot in GlobalState.load().slots where slot.worktree == tree && slot.kind == nil {
++            var pids = Set(Native.pids(slot))
++            pids.formUnion(NSRunningApplication.runningApplications(withBundleIdentifier: slot.slotID).map(\.processIdentifier))
++            if !pids.isEmpty {
++                guard pids.count == 1, let pid = pids.first, idleListener(pid, port: slot.port),
++                      slot.stats()?["pid"] as? Int == Int(pid)
++                else { throw RedlineBusy() }
++            }
++        }
++    }
++
++    /// Reserve before creating the checkout's build directory. A per-checkout
++    /// command lock excludes a second writer even when called from a script.
++    static func reserve(_ tree: String?, create: Bool = true, prune: Bool = false, mutating: Bool = false,
++                        stopping: Bool = false, replacingRenderHost: Bool = false) throws {
++        try gate { limits in
++            var owners = try inventory()
++            if let tree, owners.values.contains(where: { $0.worktree == tree && $0.migrating == true }) {
++                finishPreviousHost(tree)
++            }
++            try reconcile(&owners)
++            var existing = owners.first(where: { $0.value.worktree == tree })?.key
++            if let existing, owners[existing]?.migrating == true { throw RedlineBusy() }
++            // Check before evicting an idle checkout or starting a cold compile.
++            // An explicit rebuild can replace its own idle listener. The runtime
++            // still takes the final host reservation just before serving requests.
++            if let tree, create, mutating, try freeHosts(limits) == 0 {
++                guard replacingRenderHost, existing != nil,
++                      GlobalState.load().slots.contains(where: {
++                          $0.worktree == tree && $0.kind == nil && RuntimeHost.hasProcess($0)
++                      }) else { throw RedlineBusy() }
++            }
++            let needNew = tree != nil && existing == nil && create
++            let target = limits.simlessBuilds - (needNew ? 1 : 0)
++            let oldest = owners.sorted { lastUse($0.value) < lastUse($1.value) }
++            for (i, owner) in oldest where i != existing && (owners.count > target || prune) {
++                if try retire(i, owner) { owners.removeValue(forKey: i) }
++            }
++            for (i, owner) in owners where !range.contains(i) {
++                guard let free = range.first(where: { owners[$0] == nil }) else { break }
++                try JSONEncoder().encode(owner).write(to: URL(fileURLWithPath: file(free)), options: .atomic)
++                owners.removeValue(forKey: i)
++                owners[free] = owner
++                if existing == i { existing = free }
++            }
++            guard let tree else { return }
++            // Stopping an existing host frees capacity after a limit reduction.
++            guard owners.count <= limits.simlessBuilds || (stopping && existing.map(range.contains) == true) else {
++                throw RedlineBusy()
++            }
++            if existing == nil && !create { throw SimlessError("No build for this worktree. Run simless up.") }
++            guard !needNew || owners.count <= target,
++                  let i = existing ?? range.first(where: { owners[$0] == nil }) else { throw RedlineBusy() }
++            if mutating { try protectClients(tree) }
++            let owner = Owner(tree)
++            let command = try descriptor("command-\(i).lock")
++            guard flock(command, LOCK_EX | LOCK_NB) == 0 else { close(command); throw RedlineBusy() }
++            let fd = try descriptor("build-\(i).lock")
++            guard flock(fd, LOCK_SH | LOCK_NB) == 0 else { close(command); close(fd); throw RedlineBusy() }
++            // Even a failed cold test writes a result. Give that directory a
++            // verified owner before any test preparation can fail.
++            // The kernel releases these descriptors on exit, including JSON commands and crashes.
++            if existing == nil {
++                try JSONEncoder().encode(owner).write(to: URL(fileURLWithPath: file(i)), options: .atomic)
++            }
++            let dir = Paths.workDir(forWorktree: tree)
++            try mkdirp(dir)
++            let url = URL(fileURLWithPath: dir)
++            guard (try url.resourceValues(forKeys: [.isSymbolicLinkKey])).isSymbolicLink == false else {
++                throw SimlessError("Invalid build directory.")
++            }
++            let marker = "\(dir)/worktree.txt"
++            if !exists(marker) { try tree.write(toFile: marker, atomically: true, encoding: .utf8) }
++            guard try String(contentsOfFile: marker, encoding: .utf8) == tree else {
++                throw SimlessError("Build directory belongs to another checkout.")
++            }
++        }
++    }
++}
+diff --git a/Templates/ManagedHost.c b/Templates/ManagedHost.c
+new file mode 100644
+index 0000000..33af56d
+--- /dev/null
++++ b/Templates/ManagedHost.c
+@@ -0,0 +1,17 @@
++// SPDX-License-Identifier: Apache-2.0
++
++#include <dlfcn.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++
++// Linked into managed debug products only. A direct launch without the
++// matching runtime must exit before the app starts its render listener.
++__attribute__((constructor))
++static void requireManagedRuntime(int argc, const char *const argv[]) {
++    int host = getenv("SIMLESS_RUNTIME_PORT") != NULL;
++    for (int i = 1; i < argc; ++i) {
++        if (strcmp(argv[i], "--simless-port") == 0) host = 1;
++    }
++    if (host && !dlsym(RTLD_DEFAULT, "simless_redline_managed")) _exit(75);
++}
+diff --git a/Tests/SimlessTests/RedlineBuildTests.swift b/Tests/SimlessTests/RedlineBuildTests.swift
+new file mode 100644
+index 0000000..a287812
+--- /dev/null
++++ b/Tests/SimlessTests/RedlineBuildTests.swift
+@@ -0,0 +1,273 @@
++// SPDX-License-Identifier: Apache-2.0
++#if DEBUG
++import Darwin
++import XCTest
++@testable import simless
++
++final class RedlineBuildTests: XCTestCase {
++    func testManagedHostObjectIsScopedToThePhoneSDK() throws {
++        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
++        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
++        defer { try? FileManager.default.removeItem(at: root) }
++        let ws = Workspace(root: root.path, config: Config(project: "App.xcodeproj", scheme: "App",
++            appTarget: "App", testTarget: "", kitDir: "Src", sourceDirs: ["Src"], device: "iphone"))
++        try mkdirp(ws.work)
++        defer { try? FileManager.default.removeItem(atPath: ws.work) }
++        let flags = try ws.managedListener()
++        XCTAssertFalse(flags.contains { $0.hasPrefix("OTHER_LDFLAGS=") })
++        XCTAssertEqual(flags.first, "-xcconfig")
++        let file = try String(contentsOfFile: flags[1], encoding: .utf8)
++        XCTAssertTrue(file.contains("OTHER_LDFLAGS[sdk=iphoneos*]"))
++        XCTAssertFalse(file.contains("OTHER_LDFLAGS ="))
++    }
++
++    private func withPool(_ check: (URL, URL, (String, [String]) throws -> Int32) throws -> Void) throws {
++        let fm = FileManager.default
++        let home = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
++        let root = home.appendingPathComponent("Library/Application Support/Redline/runs/simless-v1")
++        try fm.createDirectory(at: root, withIntermediateDirectories: true)
++        defer { try? fm.removeItem(at: home) }
++        let cli = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("simless")
++        try XCTSkipUnless(fm.isExecutableFile(atPath: cli.path) && cli.path.lowercased().contains("/debug/"))
++        func run(_ tree: String, _ arguments: [String]) throws -> Int32 {
++            let dir = home.appendingPathComponent(tree)
++            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
++            let config = #"{"project":"App.xcodeproj","scheme":"App","appTarget":"App","testTarget":"Tests","kitDir":"Src","sourceDirs":["Src"],"device":"iphone"}"#
++            try config.write(to: dir.appendingPathComponent(".simless.json"), atomically: true, encoding: .utf8)
++            let child = Process()
++            child.environment = ["HOME": home.path, "CFFIXED_USER_HOME": home.path,
++                                 "PATH": "/usr/bin:/bin", "SIMLESS_DISK_LIMIT_GB": "140",
++                                 "REDLINE_SIMLESS_CHILD": "1"]
++            child.executableURL = cli
++            child.arguments = arguments
++            child.currentDirectoryURL = dir
++            child.standardError = FileHandle.nullDevice
++            child.standardOutput = FileHandle.nullDevice
++            try child.run()
++            child.waitUntilExit()
++            return child.terminationStatus
++        }
++        try check(home, root, run)
++    }
++
++    func testStalledGateReturnsBusyAndRecoversAfterRelease() throws {
++        try withPool { _, root, run in
++            let gate = open(root.appendingPathComponent("gate.lock").path, O_CREAT | O_RDWR, 0o600)
++            defer { close(gate) }
++            let contender = open(root.appendingPathComponent("gate.lock").path, O_RDWR)
++            defer { close(contender) }
++            XCTAssertEqual(flock(gate, LOCK_EX | LOCK_NB), 0)
++            XCTAssertThrowsError(try lockForRedline(contender, seconds: 0)) { XCTAssertTrue($0 is RedlineBusy) }
++            // Avoid hanging the suite if a blocking lock is reintroduced.
++            let release = DispatchWorkItem { _ = flock(gate, LOCK_UN) }
++            DispatchQueue.global().asyncAfter(deadline: .now() + 10, execute: release)
++            defer { release.cancel() }
++            XCTAssertEqual(try run("one", ["redline-maintain"]), 75)
++            XCTAssertEqual(flock(gate, LOCK_UN), 0)
++            try lockForRedline(contender, seconds: 0)
++            XCTAssertEqual(flock(contender, LOCK_UN), 0)
++            XCTAssertEqual(try run("one", ["redline-maintain"]), 0)
++        }
++    }
++
++    func testFullHostsDeclineColdBuildBeforeEviction() throws {
++        try withPool { _, root, run in
++            try #"{"simlessBuilds":1,"simlessHosts":1}"#.write(
++                to: root.appendingPathComponent("limits.json"), atomically: true, encoding: .utf8)
++            let test = ["test", "--from", "missing.txt"]
++            XCTAssertEqual(try run("idle", test), 1)
++            let saved = root.appendingPathComponent("build-0.json")
++            let before = try Data(contentsOf: saved)
++            let host = open(root.appendingPathComponent("host-0.lock").path, O_RDONLY)
++            defer { close(host) }
++            XCTAssertEqual(flock(host, LOCK_EX | LOCK_NB), 0)
++            for args in [test, ["up", "--no-tests"], ["up", "--json"]] {
++                XCTAssertEqual(try run("cold", args), 75)
++                XCTAssertEqual(try Data(contentsOf: saved), before)
++            }
++            XCTAssertEqual(flock(host, LOCK_UN), 0)
++            XCTAssertEqual(try run("cold", test), 1)
++            XCTAssertNotEqual(try Data(contentsOf: saved), before)
++        }
++    }
++
++    func testInvalidTokenCountFailsWithoutWaiting() {
++        for count in [-1, 0] {
++            XCTAssertThrowsError(try withBuildToken(count: count) { XCTFail("Invalid token count") })
++        }
++    }
++
++    func testSilentProcessExitsAndNextCommandCanRun() throws {
++        let before = ContinuousClock.now
++        XCTAssertThrowsError(try Shell.run(["/bin/sh", "-c", "trap '' TERM; exec /bin/sleep 15"],
++                                           useXcode: false, idleLimit: 0.4, grace: 0.2))
++        XCTAssertLessThan(before.duration(to: .now), .seconds(8))
++        XCTAssertEqual(try Shell.run(["/usr/bin/true"], useXcode: false).code, 0)
++    }
++
++    func testGapsExpireBeforeAndAfterCasesButNeverDuringATest() {
++        var gap = TestEngine.CaseGap()
++        let start = gap.since
++        XCTAssertFalse(gap.stalled(running: false, at: start + .seconds(119)))
++        XCTAssertTrue(gap.stalled(running: false, at: start + .seconds(120)))
++        XCTAssertFalse(gap.stalled(running: true, at: start + .seconds(600)))
++        gap.since = start + .seconds(601)
++        XCTAssertFalse(gap.stalled(running: false, at: start + .seconds(720)))
++        XCTAssertTrue(gap.stalled(running: false, at: start + .seconds(721)))
++    }
++
++    func testStalledUIRunnerFailsEvenAfterLastPass() throws {
++        let results = UITestEngine.Results()
++        results.pass("Tests/Suite/test", 1)
++        try results.checkWorkers()
++        results.workerStalled()
++        XCTAssertThrowsError(try results.checkWorkers()) { XCTAssertTrue($0 is SimlessError) }
++        XCTAssertEqual(results.passed, ["Tests/Suite/test"])
++    }
++
++    func testStalledStreamStopsAnUnresponsiveChildAndAcceptsNextCommand() throws {
++        let log = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
++        defer { try? FileManager.default.removeItem(at: log) }
++        var lines: [String] = []
++        let start = ContinuousClock.now
++        let stopped = try Shell.stream(["/bin/sh", "-c", "trap '' TERM; echo ready; exec /bin/sleep 15"],
++                                       logPath: log.path, grace: 0.2, onLine: { lines.append($0) },
++                                       tick: { lines.isEmpty && ContinuousClock.now < start + .seconds(4) })
++        XCTAssertEqual(lines, ["ready"])
++        XCTAssertEqual(stopped.code, 15)
++        XCTAssertLessThan(start.duration(to: .now), .seconds(8))
++        let next = try Shell.stream(["/bin/echo", "done"], logPath: log.path,
++                                    onLine: { lines.append($0) }, tick: { true })
++        XCTAssertEqual(next.code, 0)
++        XCTAssertEqual(lines, ["ready", "done"])
++    }
++
++    func testTimeoutMustBeFiniteAndPositive() throws {
++        for value in ["nan", "inf", "-1", "0", "invalid"] {
++            XCTAssertThrowsError(try TestEngine.caseTimeout(Args(["--timeout", value]), configured: 60))
++        }
++        XCTAssertEqual(try TestEngine.caseTimeout(Args(["--timeout", "240"]), configured: 60), 240)
++        XCTAssertEqual(try TestEngine.caseTimeout(Args([]), configured: 60), 60)
++    }
++
++    func testTestListIsConsumedOnce() throws {
++        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
++        defer { try? FileManager.default.removeItem(at: file) }
++        try "# selection\n  Tests/Suite/testOne  \nTests/Suite/testTwo\n".write(to: file, atomically: true, encoding: .utf8)
++        var args = Args(["ui", "--from", file.path])
++        try TestEngine.readTestList(&args)
++        XCTAssertNil(args.values["--from"])
++        try TestEngine.readTestList(&args)
++        XCTAssertEqual(args.positional, ["ui", "Tests/Suite/testOne", "Tests/Suite/testTwo"])
++    }
++
++    func testLegacyOverflowRetainsBusyBuildsAndImportsTheNewestFolder() throws {
++        try withPool { home, root, run in
++            let fm = FileManager.default
++            let cache = home.appendingPathComponent("Library/Caches/simless")
++            let work = cache.appendingPathComponent("work")
++            let locks = cache.appendingPathComponent("locks")
++            try fm.createDirectory(at: locks, withIntermediateDirectories: true)
++            // The CLI keys caches using getcwd's physical path, including
++            // any filesystem prefix Foundation removes from temporary URLs.
++            let physical = try XCTUnwrap(realpath(home.path, nil))
++            defer { free(physical) }
++            let base = String(cString: physical)
++            let key = shortHash("\(base)/old-0")
++            let held = open(locks.appendingPathComponent("build-\(key).lock").path, O_CREAT | O_RDWR, 0o600)
++            defer { close(held) }
++            XCTAssertEqual(flock(held, LOCK_EX | LOCK_NB), 0)
++            for i in 0..<35 {
++                let tree = "\(base)/old-\(i)"
++                let folder = work.appendingPathComponent("\(shortHash(tree))-old-\(i)")
++                try fm.createDirectory(at: folder, withIntermediateDirectories: true)
++                try tree.write(to: folder.appendingPathComponent("worktree.txt"), atomically: true, encoding: .utf8)
++                try fm.setAttributes([.modificationDate: Date(timeIntervalSinceReferenceDate: Double(i + 1))], ofItemAtPath: folder.path)
++            }
++            XCTAssertEqual(try run("old-0", ["redline-maintain"]), 0)
++            let entries = try fm.contentsOfDirectory(atPath: work.path)
++            XCTAssertEqual(entries.count, 2)
++            XCTAssertTrue(entries.contains("\(key)-old-0"))
++            XCTAssertTrue(entries.contains { $0.hasSuffix("-old-34") })
++            let owners = try fm.contentsOfDirectory(atPath: root.path).filter { $0.hasPrefix("build-") && $0.hasSuffix(".json") }
++            XCTAssertEqual(owners.count, 2)
++            XCTAssertEqual(try run("old-0", ["clean"]), 75)
++            XCTAssertEqual(flock(held, LOCK_UN), 0)
++            XCTAssertEqual(try run("old-0", ["clean"]), 0)
++            XCTAssertEqual(try fm.contentsOfDirectory(atPath: work.path).count, 1)
++        }
++    }
++
++    func testDownCanDrainOverLimitBuildsButMustWaitForTheWriter() throws {
++        try withPool { _, root, run in
++            let badTest = ["test", "--from", "missing.txt"]
++            XCTAssertEqual(try run("one", badTest), 1)
++            XCTAssertEqual(try run("two", badTest), 1)
++            let a = open(root.appendingPathComponent("build-0.lock").path, O_RDONLY)
++            let b = open(root.appendingPathComponent("build-1.lock").path, O_RDONLY)
++            let writer = open(root.appendingPathComponent("command-0.lock").path, O_RDONLY)
++            defer { close(a); close(b); close(writer) }
++            XCTAssertEqual(flock(a, LOCK_SH | LOCK_NB), 0)
++            XCTAssertEqual(flock(b, LOCK_SH | LOCK_NB), 0)
++            XCTAssertEqual(flock(writer, LOCK_EX | LOCK_NB), 0)
++            try #"{"simlessBuilds":1,"simlessHosts":2}"#.write(to: root.appendingPathComponent("limits.json"), atomically: true, encoding: .utf8)
++            XCTAssertEqual(try run("one", ["down"]), 75)
++            XCTAssertEqual(flock(writer, LOCK_UN), 0)
++            XCTAssertEqual(try run("one", badTest), 75)
++            XCTAssertEqual(try run("one", ["down"]), 0)
++            XCTAssertEqual(try run("two", ["down"]), 0)
++            XCTAssertEqual(try run("three", badTest), 75)
++        }
++    }
++
++    func testActiveDirectConnectionBlocksListenerRetirement() throws {
++        let listener = socket(AF_INET, SOCK_STREAM, 0)
++        defer { close(listener) }
++        var addr = sockaddr_in()
++        addr.sin_family = sa_family_t(AF_INET)
++        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
++        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
++        try withUnsafeMutablePointer(to: &addr) { raw in
++            try raw.withMemoryRebound(to: sockaddr.self, capacity: 1) { pointer in
++                guard Darwin.bind(listener, pointer, length) == 0, listen(listener, 1) == 0,
++                      getsockname(listener, pointer, &length) == 0 else { throw POSIXError(.EADDRNOTAVAIL) }
++            }
++        }
++        let port = Int(UInt16(bigEndian: addr.sin_port))
++        XCTAssertTrue(RedlinePool.idleListener(getpid(), port: port))
++        let client = try LineClient(port: port)
++        let connection = accept(listener, nil, nil)
++        defer { close(connection) }
++        withExtendedLifetime(client) {
++            XCTAssertFalse(RedlinePool.idleListener(getpid(), port: port))
++        }
++    }
++
++    func testBusyBuildsSurvivePressureAndFailedColdTestsAreReclaimable() throws {
++        try withPool { home, root, run in
++            let fm = FileManager.default
++            let badTest = ["test", "--from", "missing.txt"]
++            XCTAssertEqual(try run("one", badTest), 1)
++            XCTAssertEqual(try run("two", badTest), 1)
++            let a = open(root.appendingPathComponent("build-0.lock").path, O_RDONLY)
++            let b = open(root.appendingPathComponent("build-1.lock").path, O_RDONLY)
++            defer { close(a); close(b) }
++            XCTAssertEqual(flock(a, LOCK_SH | LOCK_NB), 0)
++            XCTAssertEqual(flock(b, LOCK_SH | LOCK_NB), 0)
++            XCTAssertEqual(try run("three", badTest), 75)
++            XCTAssertEqual(try run("one", ["clean"]), 75)
++            XCTAssertEqual(flock(a, LOCK_UN), 0)
++            XCTAssertEqual(try run("three", badTest), 1)
++            let folders = home.appendingPathComponent("Library/Caches/simless/work")
++            XCTAssertEqual(try fm.contentsOfDirectory(atPath: folders.path).count, 2)
++            try #"{"simlessBuilds":1,"simlessHosts":2}"#.write(to: root.appendingPathComponent("limits.json"), atomically: true, encoding: .utf8)
++            XCTAssertEqual(try run("two", ["redline-maintain"]), 0)
++            XCTAssertEqual(try fm.contentsOfDirectory(atPath: folders.path).count, 1)
++            XCTAssertEqual(try run("three", badTest), 75)
++            XCTAssertEqual(flock(b, LOCK_UN), 0)
++            XCTAssertEqual(try run("three", badTest), 1)
++            XCTAssertEqual(try fm.contentsOfDirectory(atPath: folders.path).count, 1)
++        }
++    }
++}
++#endif
+diff --git a/Tests/SimlessTests/RedlineHostTests.swift b/Tests/SimlessTests/RedlineHostTests.swift
+new file mode 100644
+index 0000000..7ace6a3
+--- /dev/null
++++ b/Tests/SimlessTests/RedlineHostTests.swift
+@@ -0,0 +1,155 @@
++// SPDX-License-Identifier: Apache-2.0
++
++import Foundation
++import XCTest
++@testable import simless
++
++/// The runtime is built separately from the CLI. Exercise the production guard
++/// in independent host processes, so a successful test requires real OS locks.
++final class RedlineHostTests: XCTestCase {
++    private final class Host {
++        let process = Process()
++        let input = Pipe()
++        let output = Pipe()
++
++        init(_ binary: URL, pool: URL, key: String, frozen: Bool = false) throws {
++            process.executableURL = binary
++            process.arguments = frozen ? ["freeze"] : []
++            process.environment = [
++                "SIMLESS_POOL_ROOT": pool.path,
++                "SIMLESS_BUILD_SLOT": "0",
++                "SIMLESS_BUILD_KEY": key,
++            ]
++            process.standardInput = input
++            process.standardOutput = output
++            try process.run()
++        }
++
++        func accepted() throws -> Bool {
++            if try output.fileHandleForReading.read(upToCount: 1) == Data([1]) { return true }
++            process.waitUntilExit()
++            XCTAssertEqual(process.terminationStatus, 75)
++            return false
++        }
++
++        func finish() {
++            input.fileHandleForWriting.closeFile()
++            process.waitUntilExit()
++        }
++
++        deinit { if process.isRunning { finish() } }
++    }
++
++    func testHostAdmissionLastsUntilExitAndHonorsChanges() throws {
++        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
++        let pool = dir.appendingPathComponent("simless-v1")
++        try FileManager.default.createDirectory(at: pool, withIntermediateDirectories: true)
++        defer { try? FileManager.default.removeItem(at: dir) }
++        let project = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
++            .deletingLastPathComponent().deletingLastPathComponent()
++        let source = project.appendingPathComponent("Runtime/RedlineHost.swift")
++        let main = dir.appendingPathComponent("main.swift")
++        let binary = dir.appendingPathComponent("host")
++        try """
++        import Darwin
++        import Foundation
++        let redlineManagedRoot = \(String(reflecting: pool.path))
++        var limit = rlimit()
++        if getrlimit(RLIMIT_NOFILE, &limit) == 0, limit.rlim_cur < 1024 {
++            limit.rlim_cur = min(limit.rlim_max, 1024)
++            setrlimit(RLIMIT_NOFILE, &limit)
++        }
++        guard RedlineHost.admit(ProcessInfo.processInfo.environment) else { exit(75) }
++        FileHandle.standardOutput.write(Data([1]))
++        if CommandLine.arguments.contains("freeze") {
++            RedlineHost.watchRenderLoop(interval: 0.01, timeout: 0.1)
++            sleep(3)
++            exit(2)
++        }
++        _ = readLine()
++        """.write(to: main, atomically: true, encoding: .utf8)
++        let compiler = Process()
++        compiler.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
++        compiler.arguments = ["swiftc", "-swift-version", "5", source.path, main.path, "-o", binary.path]
++        try compiler.run()
++        compiler.waitUntilExit()
++        XCTAssertEqual(compiler.terminationStatus, 0)
++
++        func write(_ name: String, _ string: String) throws {
++            try string.write(to: pool.appendingPathComponent(name), atomically: true, encoding: .utf8)
++        }
++        func setLimit(_ hosts: Int) throws {
++            try write("limits.json", #"{"simlessBuilds":2,"simlessHosts":\#(hosts)}"#)
++        }
++        func launch(_ key: String = "project") throws -> Host {
++            try Host(binary, pool: pool, key: key)
++        }
++        try write("gate.lock", "")
++        try write("build-0.lock", "")
++        try write("build-0.json", #"{"key":"project"}"#)
++        for i in 0..<32 { try write("host-\(i).lock", "") }
++        try setLimit(4)
++        XCTAssertFalse(try launch().accepted(), "A missing legacy count must fail closed.")
++        try write("legacy.json", "0")
++        XCTAssertFalse(try launch("stale").accepted())
++
++        let competing = try (0..<14).map { _ in try launch() }
++        let active = try competing.filter { try $0.accepted() }
++        XCTAssertEqual(active.count, 4)
++        XCTAssertFalse(try launch().accepted())
++        active.forEach { $0.finish() }
++
++        // Hold a higher slot across a reduction after the lower slot exits.
++        let first = try launch()
++        XCTAssertTrue(try first.accepted())
++        let second = try launch()
++        XCTAssertTrue(try second.accepted())
++        try setLimit(1)
++        first.finish()
++        XCTAssertTrue(second.process.isRunning)
++        XCTAssertFalse(try launch().accepted())
++        second.finish()
++        try write("legacy.json", "1")
++        XCTAssertFalse(try launch().accepted())
++        try setLimit(2)
++        let remaining = try launch()
++        XCTAssertTrue(try remaining.accepted())
++        XCTAssertFalse(try launch().accepted())
++        remaining.finish()
++        let replacement = try launch()
++        XCTAssertTrue(try replacement.accepted())
++        replacement.finish()
++
++        try write("legacy.json", "0")
++        try setLimit(1)
++        let stalled = try Host(binary, pool: pool, key: "project", frozen: true)
++        XCTAssertTrue(try stalled.accepted())
++        stalled.process.waitUntilExit()
++        XCTAssertEqual(stalled.process.terminationStatus, 1)
++        let next = try launch()
++        XCTAssertTrue(try next.accepted())
++        next.finish()
++    }
++
++    func testOnlyUnreadyLaunchExitsWhenCopiesShareAnExecutable() throws {
++        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
++        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
++        defer { try? FileManager.default.removeItem(at: dir) }
++        let binary = dir.appendingPathComponent("sleeper")
++        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/sleep"), to: binary)
++        func start() throws -> pid_t {
++            try Native.spawn(binary.path, args: ["20"], env: [:], log: dir.appendingPathComponent("log").path)
++        }
++        let first = try start()
++        let folder = dir.resolvingSymlinksInPath().path
++        defer { Native.stopUnready(first, directory: folder) }
++        let second = try start()
++        defer { Native.stopUnready(second, directory: folder) }
++        Native.stopUnready(first, directory: folder + "/wrong")
++        XCTAssertEqual(kill(first, 0), 0)
++        Native.stopUnready(first, directory: folder)
++        for _ in 0..<50 where kill(first, 0) == 0 { usleep(10_000) }
++        XCTAssertNotEqual(kill(first, 0), 0)
++        XCTAssertEqual(kill(second, 0), 0)
++    }
++}

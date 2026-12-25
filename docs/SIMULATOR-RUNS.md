@@ -47,12 +47,19 @@ Xcode checks whether the two devices can pair. See [supported combinations and r
 
 ### Suggested limits
 
-The suggestions are starting points. Redline suggests one simulator by default, two with at least 16 GB of memory,
-six cores and 35 GB free, or three with at least 32 GB of memory, ten cores and 80 GB free.
-It suggests keeping 20 GB free, or 30 GB when at least 100 GB is free. The suggested CPU threshold
-is 75% below eight cores and 85% otherwise. A paired run needs at least two slots.
+Redline suggests one simulator by default, two with at least 16 GB of memory and six cores,
+or three with at least 32 GB of memory and ten cores. A paired run needs at least two slots.
+The suggested CPU threshold is 75% below eight cores and 85% otherwise.
+Redline samples CPU use for one second. At or above the limit, it defers new simulator starts.
+Active runs continue. The CPU setting does not apply to Simless. A compatible check can still use Simless.
+The app retries queued agent starts every ten seconds. An interrupted turn cancels pending starts.
+If the app closes, its waiting requests lose priority over other callers after 15 seconds.
 
-![Choose the simulator limit, minimum free space and CPU limit before starting runs.](images/redline-limits.png)
+Redline suggests a cleanup target of 20 GB, or 30 GB when at least 100 GB is free.
+The target only controls [optional cleanup](#optional-cleanup). Low or unknown free space never
+reduces simulator slots or puts a run in the queue.
+
+![Limits shows the cleanup target separately from the simulator and CPU limits.](images/redline-limits.png)
 
 ## Track sessions and temporary files
 
@@ -103,7 +110,7 @@ An agent can require another review after a hook changes.
   Changing or clearing the profile invalidates the last ID. If the server does not confirm the new ID,
   call `session_show_defaults` again. Redline blocks unknown devices and can suggest available managed devices.
   The agent must select a matching device. Redline never takes over a personal simulator.
-- Redline checks the active session, disk, CPU, memory warnings, queue and simulator slots.
+- Redline checks the active session, CPU, memory warnings, queue and simulator slots.
   If it can start the device, it reserves it and boots it through Xcode. The agent sees a denial
   for the duplicate launch with the reserved device ID. This boots the device in the background.
   It does not attach the original controller, show a window or guarantee screenshots.
@@ -116,7 +123,7 @@ An agent can require another review after a hook changes.
   If the same session holds both slots, finish one run when its work is done. The third can start
   after the reset succeeds and the Mac meets the limits. Redline never ends a running job to make room.
   **Cancel request**, ending the session or disconnecting the agent cancels pending starts.
-- An initial low disk reading, memory warning or unknown capacity blocks the request.
+- A memory warning or a missing CPU reading blocks the initial request.
   Check **Recent sessions** for the reason. The app checks for normal session ends once a minute
   and resets devices that it started this way. Interrupted runs need review.
   Existing build runs still use **Finish run**.
@@ -176,8 +183,105 @@ If the agent omits the ID, use the normal simulator commands below.
 
 ## Connect an agent
 
-Open **Agent workflow**. **Use an agent** lets you copy a prompt for a project chat.
-Copying the prompt does not edit project files, install hooks or enforce use of the queue.
+Open **Agent workflow > Open Connections** and [connect the agents you use](#track-sessions-and-temporary-files).
+Start a new chat after approving the hooks. Connected agents receive guidance automatically.
+The optional setup prompt does not install hooks or change project files.
+
+### Automatic checks
+
+Redline provides routing instructions when a session or subagent starts and in the Redline MCP server.
+The pre-tool hook handles direct, foreground shell commands in connected Codex and Claude Code sessions.
+
+| Check | Where it runs |
+| --- | --- |
+| Selected unit tests for the default target in a matching `.simless.json` project | Try Simless first. Try a managed simulator if Simless is busy or unavailable. |
+| A supported Xcode test command with a project or workspace, scheme and selected suites or methods | Try the simulator pool first. Try Simless only for the same portable tests. |
+| UI tests selected through Redline, simulator-only tests, and projects without a matching Simless configuration | Use a managed simulator. |
+| One PNG from a registered Simless screen | Try the same fixture, appearance, size and delay on the other runner when needed. |
+| Simless reloads, actions, batches, JSON output, UI translations and test options | Keep the Simless interface and arguments. |
+| Interactive simulator runs, explicit device or OS requirements, and physical hardware checks | Keep the requested environment. |
+
+The hook rewrites supported direct commands and rejects unsafe Simless combinations such as shared cleanup.
+A bare `simless test` selects the configured default unit target. Native `simless test all` retains Simless's own suite and skip rules.
+A test marked simulator-only at runtime can move to the pool. A failed build or test ends the check.
+Redline checks that each requested selection produced a passing result before reporting success.
+
+Open **Runs > Agent routing** to see saved Simless builds, running hosts and simulator usage.
+Each recent check shows the destination, the reason for the choice and its outcome.
+When a fourth check arrives, **View all** opens the last 40 checks.
+
+### Adjust Simless limits
+
+Under **Limits**, type a value from 1 to 32 or use the arrows, then select **Save settings**.
+
+| Setting | Default | What counts |
+| --- | --- | --- |
+| Simless build limit | 2 | Saved build folders. Each checkout keeps its own changes. |
+| Simless host limit | 4 | Running copies of the app, including test workers and copies launched by scripts. |
+
+A checkout can serve several hosts from one build. A command can finish while its host stays available.
+Simless reuses a checkout's build and removes the least recently used idle build when it needs a new folder.
+A smaller limit preserves running work. The dashboard can show more than the new limit until those users finish.
+New hosts and new builds wait for capacity. Stopping a host releases its reservation, even after a crash.
+A direct request to a running host uses that host's existing reservation. It creates no separate command history entry.
+
+### Install managed Simless
+
+These limits require the matching Simless command, runtime and debug build templates.
+The [patch](../scripts/simless/managed.patch) adds admission checks to [Simless](https://github.com/abacusai/simless)
+from Abacus.AI. The installation keeps the upstream license files and notices.
+From a Redline source checkout, use a fresh folder to build the same revision as CI.
+
+```sh
+git clone --no-checkout https://github.com/abacusai/simless.git .build/simless
+git -C .build/simless checkout --detach d734944eae0452e58150ea582291a44014de5d9b
+git -C .build/simless apply "$PWD/scripts/simless/managed.patch"
+swift build --package-path .build/simless -c release
+scripts/install-managed-simless.sh "$PWD/.build/simless"
+```
+
+The installer checks the protocol version and keeps the previous launcher for rollback.
+The managed command routes supported scripts through the local Redline command.
+The runtime checks each host again before accepting work. The build and host checks still apply when a client skips the routing hook.
+Update both tools together. Older releases and independent binaries do not implement this protocol.
+
+The simulator pool retains its CPU, memory and build limits. The disk target triggers cleanup only.
+
+To run the same checks directly from the project folder, use any of these commands.
+
+```sh
+redline verify test AppTests/Parser
+redline verify test AppTests/Parser --prefer simulator --wait 60
+redline verify test AppUITests/Launch --project App.xcodeproj --scheme App --require simulator
+redline verify render Welcome --idiom phone --settle 500 --png welcome.png
+redline verify render Welcome --png welcome.png --prefer simulator
+```
+
+For a screenshot, the Debug simulator app must register the fixture and start its SimlessKit listener.
+Redline checks the launched process and fixture name before it accepts the image.
+The simulator can render different text and safe areas. Use `--require simulator` when checking simulator behavior.
+The first Simless screenshot prepares a missing render host. Use reload or rebuild after source edits.
+
+The default wait is 30 seconds for admission. Use `--wait 0` to check once. Exit 75 means capacity was busy.
+This wait only covers admission. Redline also stops its own Xcode process after 30 minutes without build log activity.
+If a simulator fails to start, Redline checks whether it can safely release the device before trying another.
+If Xcode cannot confirm ownership or another process started the device, Redline isolates it without resetting it.
+If a reset fails, the device stays isolated until the reset can be retried. Redline never reassigns it automatically.
+Routing messages go to standard error. Test failures stay visible. Redline releases its simulator after testing.
+It never creates a simulator for a check or takes over a personal device.
+
+Redline reads piped test lists before reserving Simless and stops after 30 seconds without input.
+Managed Simless allows two minutes for a test worker to start the next case or finish the run.
+Running cases keep their own deadlines. A frozen render host exits if its main thread ignores a check for five minutes.
+These timeouts report failures. Redline does not repeat a failed test on another device.
+
+The routing hook covers commands the connected agent presents to Redline. The managed Simless installation also
+checks calls from scripts and background processes on this Mac. Other installations, remote machines and raw Xcode
+builds outside these tools remain independent. These limits do not restrict an account that can replace the installation.
+A hook cannot translate an arbitrary render fixture into a simulator screen or a hardware check into a unit test.
+
+### Manual simulator runs
+
 **Set up manually** includes a command reference.
 
 1. Open **Simulators** and check the devices Redline already manages. Choose **Create simulator**
@@ -320,12 +424,12 @@ require physical devices for testing. Redline never resets a physical device.
 
 ## What the Mac controls
 
-The sidebar shows active runs, CPU use, free space and the saved disk minimum. **Runs** separates
+The sidebar shows active runs, CPU use, free space and the saved cleanup target. **Runs** separates
 active requests, waiting requests, devices that need attention and history. Select a run to inspect
 its devices. Select a device in **Simulators** to open the run that holds it. **Reports** shows recent reports. **Open inbox** opens the folder in Finder.
 
 - **Limits** allows one to four active simulators and one build at a time. The defaults are
-  two simulators, 20 GB of free disk space and an 85% CPU threshold. Redline samples CPU use for one
+  two simulators, a 20 GB cleanup target and an 85% CPU threshold. Redline samples CPU use for one
   second before a new start. The running hub listens for macOS memory warnings. Active runs continue.
   These checks cannot enforce a system-wide quota or stop other tools from using the same Mac.
 - **Runs** shows a snapshot from the selected simulator. Refresh it on demand.
@@ -385,20 +489,20 @@ when you save. A reset always clears the simulator regardless of those settings.
 | Switch | What Redline can remove |
 |---|---|
 | Released builds | Only the private DerivedData for a run after a successful reset. |
-| Low disk space | Oldest eligible released builds, one at a time. Redline checks free space again before each removal, before admission and once a minute while the hub runs. |
-| Registered temporary files | Unchanged files registered with Redline, when free space falls below the minimum. |
-| Clean up temporary files from commands | Unchanged files from [supported commands](#track-sessions-and-temporary-files) in private temporary folders below the same minimum. |
+| Below the cleanup target | Oldest eligible released builds, one at a time. Redline checks free space before each removal, before new runs and once a minute while the hub runs. |
+| Registered temporary files | Unchanged files registered with Redline, when free space falls below the target. |
+| Clean up temporary files from commands | Unchanged files from [supported commands](#track-sessions-and-temporary-files) in private temporary folders below the same target. |
 
 ### Session files
 
-The two temporary file switches use **Limits > Minimum free space** independently of build cleanup.
+The two temporary file switches use **Limits > Cleanup target** independently of build cleanup.
 Redline waits for the session to end and for its last simulator reservation to finish or cancel.
 An agent hook ends a connected chat. For a standalone simulator run, use `redline sim end`.
 
-With 83 GB free and a 20 GB minimum, Redline keeps the files. It also keeps them at exactly 20 GB
+With 83 GB free and a 20 GB target, Redline keeps the files. It also keeps them at exactly 20 GB
 or when free space is unknown. The next low disk check can clean eligible files even if their
 sessions have left the dashboard. Redline checks at session end, on release, when you save settings,
-before new runs and once a minute while the hub runs. It checks the minimum before each file removal.
+before new runs and once a minute while the hub runs. It checks the target before each file removal.
 The relevant switch must be on at session end and when cleanup runs.
 
 Choose **Cleanup > Clean up now** to remove eligible temporary files from ended sessions immediately,
@@ -410,9 +514,9 @@ Pin a build with **Keep build** before finishing. Use **Cleanup** to review reta
 an individual removal. A changed build, a replaced directory, a Git checkout inside the build, or
 an unreadable folder can prevent removal. Redline never sweeps worktrees, shared caches or system
 temporary folders. It cannot discover arbitrary files an agent writes elsewhere. Logs, reports and
-unregistered files stay available. If safe cleanup cannot meet the minimum, new runs wait.
+unregistered files stay available. If cleanup fails or frees too little space, Redline still allows new runs.
 
-![Cleanup shows four automatic settings and Clean up now for ended sessions.](images/redline-cleanup.png)
+![Cleanup shows which files Redline can remove below the target.](images/redline-cleanup.png)
 
 ## Verification
 

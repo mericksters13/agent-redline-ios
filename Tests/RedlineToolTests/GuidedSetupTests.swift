@@ -100,7 +100,8 @@ struct GuidedSetupTests {
         #expect(large.parallel == 3 && large.minimumGB == 30 && large.cpuPercent == 85)
         #expect(large.cleanReleased && large.cleanLowDisk && large.cleanScratch)
         #expect(current.minimumGB == 91)
-        #expect(current.suggested(memoryGB: 64, cores: 12, freeGB: nil).parallel == 1)
+        #expect(current.suggested(memoryGB: 64, cores: 12, freeGB: nil).parallel == 3)
+        #expect(current.suggested(memoryGB: 16, cores: 8, freeGB: 1).parallel == 2)
     }
 
     @Test func limitsRejectConcurrentChanges() async throws {
@@ -114,9 +115,12 @@ struct GuidedSetupTests {
 
     @Test func checkReleasesReservationWithoutHistoryOrFiles() throws {
         let sim = managed()
-        try store.change { $0.devices = [sim] }
+        try store.change {
+            $0.devices = [sim]
+            $0.limits.minimumGB = Int.max
+        }
         let original = try store.read()
-        let reservation = try store.testReservation(phone, inventory: inventory(sim), free: 100, cpu: 15, memory: false)
+        let reservation = try store.testReservation(phone, inventory: inventory(sim), cpu: 15, memory: false)
         #expect(reservation == sim)
         #expect(try store.read() == original)
         let files = try FileManager.default.contentsOfDirectory(atPath: store.root.path)
@@ -127,18 +131,18 @@ struct GuidedSetupTests {
         let sim = managed()
         let available = inventory(sim)
         #expect(throws: RunProblem.self) {
-            try store.testReservation(phone, inventory: available, free: 100, cpu: 10, memory: false)
+            try store.testReservation(phone, inventory: available, cpu: 10, memory: false)
         }
         try store.change { $0.devices = [sim] }
         let original = try store.read()
         for other in [inventory(managed()), inventory(sim, state: "Booted")] {
             #expect(throws: RunProblem.self) {
-                try store.testReservation(phone, inventory: other, free: 100, cpu: 10, memory: false)
+                try store.testReservation(phone, inventory: other, cpu: 10, memory: false)
             }
         }
-        for (free, cpu, memory) in [(10, 5, false), (100, 99, false), (100, 4, true)] {
+        for (cpu, memory) in [(99, false), (4, true)] {
             #expect(throws: RunProblem.self) {
-                try store.testReservation(phone, inventory: available, free: free, cpu: cpu, memory: memory)
+                try store.testReservation(phone, inventory: available, cpu: cpu, memory: memory)
             }
         }
         #expect(try store.read() == original)
@@ -161,7 +165,7 @@ struct GuidedSetupTests {
         }
         let before = try store.read()
         #expect(throws: RunProblem.self) {
-            try store.testReservation(phone, inventory: inventory(sim), free: 100, cpu: 3, memory: false)
+            try store.testReservation(phone, inventory: inventory(sim), cpu: 3, memory: false)
         }
         #expect(try store.read() == before)
     }

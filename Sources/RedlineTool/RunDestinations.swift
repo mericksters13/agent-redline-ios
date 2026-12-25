@@ -76,6 +76,13 @@ extension RunXcode {
             let file = try xcodebuild(run, ["-showdestinations"], log: log)
             return try String(contentsOf: file, encoding: .utf8)
         }
+        return try buildProducts(run, devices: devices)
+    }
+
+    /// Build for the reserved devices after checking that the scheme lists them.
+    func buildProducts(_ run: SimulatorRun, devices: [ManagedSimulator]) throws -> [Product] {
+        let primary = run.request.profile
+        let platform = primary.isWatch ? "watchOS Simulator" : "iOS Simulator"
         guard let first = devices.first else { throw RunProblem("Missing simulator.") }
         _ = try xcodebuild(
             run,

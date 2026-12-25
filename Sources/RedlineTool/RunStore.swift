@@ -103,6 +103,8 @@ struct SimulatorRun: Codable, Equatable, Identifiable {
     var sessionBoot: Bool?
     var bootedAt: TimeInterval?
     var requestedDevice: UUID?
+    // Older queues only recorded the selected profile. Keep those requests pinned.
+    var requestedAnyPhone: Bool?
 
     var waitingForBoot: Bool { sessionBoot == true && phase == .queued }
     var sessionEnded = false
@@ -114,6 +116,9 @@ struct SimulatorRun: Codable, Equatable, Identifiable {
 struct RunLimits: Codable, Equatable {
     /// Maximum simultaneous simulators, counting both members of a pair.
     var parallel = 2
+    static let simlessRange = 1...32
+    var simlessBuilds = 2
+    var simlessHosts = 4
     var minimumGB = 20
     var cpuPercent = 85
     var cleanReleased = false
@@ -127,6 +132,24 @@ struct RunLimits: Codable, Equatable {
     }
 }
 
+extension RunLimits {
+    /// Pools created before Simless routing have no build or host limits.
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        parallel = try values.decode(Int.self, forKey: .parallel)
+        simlessBuilds = try values.decodeIfPresent(Int.self, forKey: .simlessBuilds) ?? simlessBuilds
+        simlessHosts = try values.decodeIfPresent(Int.self, forKey: .simlessHosts) ?? simlessHosts
+        guard Self.simlessRange.contains(simlessBuilds), Self.simlessRange.contains(simlessHosts)
+        else { throw RunProblem("Invalid Simless limits.") }
+        minimumGB = try values.decode(Int.self, forKey: .minimumGB)
+        cpuPercent = try values.decode(Int.self, forKey: .cpuPercent)
+        cleanReleased = try values.decode(Bool.self, forKey: .cleanReleased)
+        cleanLowDisk = try values.decode(Bool.self, forKey: .cleanLowDisk)
+        cleanScratch = try values.decode(Bool.self, forKey: .cleanScratch)
+        routeTemporary = try values.decodeIfPresent(Bool.self, forKey: .routeTemporary)
+    }
+}
+
 struct RunLedger: Codable, Equatable {
     var setupDismissed: Bool?
     var setupPending: Bool?
@@ -135,6 +158,7 @@ struct RunLedger: Codable, Equatable {
     var limits = RunLimits()
     var devices: [ManagedSimulator] = []
     var runs: [SimulatorRun] = []
+    var verifications: [VerificationActivity]?
 
     var activeCount: Int { runs.filter { $0.phase.holdsDevice && $0.phase != .isolated }.count }
 
@@ -181,12 +205,23 @@ struct RunLedger: Codable, Equatable {
         return i
     }
 
-    /// The app waits for intercepted starts.
+    private func canReserve(_ waiting: SimulatorRun) -> Bool {
+        if waiting.waitingForBoot {
+            return devices.contains { waiting.matchesBoot($0) && occupant($0.id) == nil }
+        }
+        return available(waiting.request.profiles, preferredDevice: waiting.requestedDevice) != nil
+    }
+
+    /// Preserve the order of intercepted boots even after the hub closes.
     ///
-    /// CLI requests have priority only while a caller waits.
-    mutating func claim(_ request: RunRequest, pressure: String?, now: Date = .now, preferredDevice: UUID? = nil) throws
-        -> SimulatorRun
-    {
+    /// Other requests yield only while the hub or a CLI caller is waiting.
+    mutating func claim(
+        _ request: RunRequest,
+        pressure: String?,
+        now: Date = .now,
+        preferredDevice: UUID? = nil,
+        sessionBoot: Bool = false
+    ) throws -> SimulatorRun {
         try request.validateCombination()
         if let existing = runs.first(where: { $0.request.key == request.key }) {
             guard existing.request == request else { throw RunProblem("That request ID already has a different job.") }
@@ -194,12 +229,15 @@ struct RunLedger: Codable, Equatable {
         } else {
             guard !runs.contains(where: { $0.request.session == request.session && $0.sessionEnded })
             else { throw RunProblem("That session has ended.") }
-            runs.append(SimulatorRun(request: request, phaseStartedAt: now.timeIntervalSince1970))
+            var run = SimulatorRun(request: request, phaseStartedAt: now.timeIntervalSince1970)
+            if sessionBoot { run.sessionBoot = true }
+            runs.append(run)
         }
         guard let i = runs.firstIndex(where: { $0.request.key == request.key }) else {
             throw RunProblem("Missing run.")
         }
         let needed = request.profiles
+        let boot = runs[i].waitingForBoot
         if let pressure {
             runs[i].reason = pressure
         } else if simulatorCount + needed.count > limits.parallel {
@@ -209,10 +247,10 @@ struct RunLedger: Codable, Equatable {
         } else if runs.contains(where: { $0.phase == .building }) {
             runs[i].reason = "Another build is in progress."
         } else if runs[..<i].contains(where: {
-            $0.phase == .queued && ($0.waitingForBoot || ($0.waitingUntil ?? .distantPast) > now)
+            $0.phase == .queued && ((boot && $0.waitingForBoot) || ($0.waitingUntil ?? .distantPast) > now)
                 && ($0.waitingForBoot || !Set($0.request.profiles).isDisjoint(with: needed))
                 && $0.request.profiles.count + simulatorCount <= limits.parallel
-                && available($0.request.profiles, preferredDevice: $0.requestedDevice) != nil
+                && canReserve($0)
         }) {
             runs[i].reason = "An earlier request is waiting for a slot."
         } else if let free = available(needed, preferredDevice: preferredDevice) {
@@ -266,6 +304,18 @@ struct RunStore: Sendable {
 
     func read() throws -> RunLedger { try change { $0 } }
 
+    /// A suspended writer must not hang every agent or the dashboard.
+    static func lockQueue(_ descriptor: Int32, name: String, timeout: Duration = .seconds(3)) throws {
+        let deadline = ContinuousClock.now + timeout
+        while flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
+            guard errno == EWOULDBLOCK || errno == EINTR else { throw RunProblem("Cannot lock \(name).") }
+            guard ContinuousClock.now < deadline else {
+                throw RunProblem("Timed out waiting for \(name). Retry after the other writer finishes.")
+            }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+    }
+
     func change<T>(_ edit: (inout RunLedger) throws -> T) throws -> T {
         try FileManager.default.createDirectory(
             at: root,
@@ -276,7 +326,7 @@ struct RunStore: Sendable {
         let lock = open(root.appending(path: "pool.lock").path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
         guard lock >= 0 else { throw RunProblem("Cannot open the run lock.") }
         defer { close(lock) }
-        guard flock(lock, LOCK_EX) == 0 else { throw RunProblem("Cannot lock the run queue.") }
+        try Self.lockQueue(lock, name: "the run queue")
         let file = root.appending(path: "pool.json")
         let old: RunLedger
         do {
@@ -285,6 +335,7 @@ struct RunStore: Sendable {
             old = RunLedger()
         }
         var ledger = old
+        ledger.interruptAbandonedVerifications()
         // A dead process cannot vouch for a build or reset. Hold its device and its files
         // for explicit review. A reused PID errs on the side of keeping the reservation.
         for i in ledger.runs.indices {
@@ -299,8 +350,16 @@ struct RunStore: Sendable {
             ledger.runs[i].reason = "The worker stopped. Check that Xcode stopped before retrying the reset."
         }
         let result = try edit(&ledger)
-        if ledger != old {
+        if old.limits.simlessBuilds != ledger.limits.simlessBuilds
+            || old.limits.simlessHosts != ledger.limits.simlessHosts
+        {
+            try publishSimlessLimits(ledger.limits) {
+                try HubPaths.encoder.encode(ledger).write(to: file, options: .atomic)
+            }
+        } else if ledger != old {
             try HubPaths.encoder.encode(ledger).write(to: file, options: .atomic)
+        }
+        if ledger != old {
             if ledger.runs.contains(where: \.waitingForBoot),
                 old.limits != ledger.limits || old.devices != ledger.devices
                     || old.runs.map(\.phase) != ledger.runs.map(\.phase)

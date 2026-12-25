@@ -168,17 +168,40 @@ struct RunStoreTests {
         #expect(try store.read().occupant(try #require(first.device))?.id == next.id)
     }
 
+    @Test func cleanupBelowTargetStillAdmitsAPreviouslyQueuedPair() throws {
+        let released = try running()
+        _ = try store.release(released.id, phase: .running) { _, _ in }
+        var pair = job("pair")
+        pair.companion = profile
+        let pending = try store.change {
+            $0.devices.append(device())
+            $0.limits.minimumGB = Int.max
+            $0.limits.cleanLowDisk = true
+            return try $0.claim(pair, pressure: "Below the previous disk minimum.")
+        }
+        try store.relieveDisk()
+        let state = try store.read()
+        #expect(state.runs.first?.removedBuild == true)
+        #expect(state.limits.belowMinimum(store.freeGB()))
+        let next = try store.change { ledger in
+            let pressure = ledger.limits.pauseReason(cpu: 10, memory: false)
+            return try ledger.claim(pair, pressure: pressure)
+        }
+        #expect(next.id == pending.id)
+        #expect(next.phase == .building && next.reason == nil)
+        #expect(next.deviceIDs.count == 2)
+    }
+
     @Test func capacityAndPressureOnlyPauseNewWork() throws {
         let run = try running()
         var ledger = try store.read()
         ledger.devices.append(device())
         let limits = ledger.limits
-        #expect(limits.pauseReason(free: 20, cpu: 84, memory: false) == nil)
+        #expect(limits.pauseReason(cpu: 84, memory: false) == nil)
         for reason in [
-            limits.pauseReason(free: 19, cpu: 10, memory: false),
-            limits.pauseReason(free: 50, cpu: 85, memory: false),
-            limits.pauseReason(free: 50, cpu: 10, memory: true),
-            limits.pauseReason(free: nil, cpu: nil, memory: false),
+            limits.pauseReason(cpu: 85, memory: false),
+            limits.pauseReason(cpu: 10, memory: true),
+            limits.pauseReason(cpu: nil, memory: false),
         ] {
             #expect(reason != nil)
             #expect(try ledger.claim(job("next"), pressure: reason).phase == .queued)

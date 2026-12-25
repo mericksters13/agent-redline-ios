@@ -51,8 +51,8 @@ struct RunSettings: View {
                     HStack {
                         RunIcon.warning.foregroundStyle(.orange)
                         RunDetail(
-                            "Low disk space",
-                            "\(free) GB free is below your \(model.ledger.limits.minimumGB) GB minimum. Active runs can finish."
+                            "Below cleanup target",
+                            "You have \(free) GB free. The \(model.ledger.limits.minimumGB) GB target only affects automatic cleanup."
                         )
                         if model.page == .limits {
                             Button("Review cleanup") { model.page = .cleanup }.runButton()
@@ -88,10 +88,18 @@ struct RunSettings: View {
 
     private var thresholds: some View {
         Group {
-            Text("Before a run starts").font(.headline).padding(.bottom, 10)
-            RunLimitFields(draft: $draft)
-            Text("Redline starts one build at a time. It also waits when macOS reports memory pressure.")
+            Text("Run limits and cleanup").font(.headline).padding(.bottom, 10)
+            RunLimitFields(draft: $draft, simless: (model.simlessCounts?.builds, model.simlessCounts?.hosts))
+            Text("Redline starts one simulator build at a time. It waits during memory pressure.")
                 .foregroundStyle(.secondary).padding(.top, 16)
+            Text("Agent routing").font(.headline).padding(.top, 24).padding(.bottom, 10)
+            HStack(spacing: 14) {
+                Image(systemName: "arrow.triangle.swap").font(.title2).foregroundStyle(.secondary)
+                RunDetail(
+                    "Automatic fallback",
+                    "If one destination is busy or unavailable, Redline tries the other for compatible tests and screenshots. Failed checks stay failed."
+                )
+            }.runGroup()
             Text("Disk space").font(.headline).padding(.top, 28).padding(.bottom, 10)
             Button {
                 model.page = .cleanup
@@ -132,7 +140,7 @@ struct RunSettings: View {
                 }
                 .animation(motion.change, value: model.lastCleanupCount)
                 Text(
-                    "Remove unchanged temporary files from ended sessions now, regardless of the disk limit or automatic settings."
+                    "Remove unchanged temporary files from ended sessions now, regardless of the cleanup target or automatic settings."
                 )
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
@@ -160,7 +168,7 @@ struct RunSettings: View {
                 Toggle(isOn: $limits.cleanLowDisk) {
                     RunDetail(
                         "Below \(limits.minimumGB) GB free",
-                        "Remove the oldest eligible builds first. If space stays low, new runs wait."
+                        "Remove the oldest eligible builds first. New runs can start even if space stays low."
                     )
                 }
                 Divider()
@@ -224,15 +232,35 @@ struct RunSettings: View {
 
 struct RunLimitFields: View {
     @Binding var draft: RunLimitDraft
+    /// The simulator setup sheet only needs simulator settings.
+    var simless: (builds: Int?, hosts: Int?)?
     @FocusState private var focused: String?
 
     var body: some View {
         VStack(spacing: 0) {
             limit("Simulator limit", "An iPhone and a Watch use two slots.", RunIcon.phoneDetail, $draft.parallel)
+            if let simless {
+                Divider()
+                limit(
+                    "Simless build limit",
+                    "How many build folders Simless can keep on disk.",
+                    RunIcon.folder,
+                    $draft.simlessBuilds,
+                    usage: simless.builds.map { "\($0) saved" } ?? "Usage unknown"
+                )
+                Divider()
+                limit(
+                    "Simless host limit",
+                    "How many copies of the app can run in the background.",
+                    RunIcon.cpu,
+                    $draft.simlessHosts,
+                    usage: simless.hosts.map { "\($0) running" } ?? "Usage unknown"
+                )
+            }
             Divider()
             limit(
-                "Minimum free space",
-                "Wait when free space falls below this amount.",
+                "Cleanup target",
+                "Start optional cleanup below this amount of free space.",
                 RunIcon.diskDetail,
                 $draft.minimumGB,
                 unit: "GB"
@@ -254,6 +282,7 @@ struct RunLimitFields: View {
         _ description: String,
         _ icon: Image,
         _ entry: Binding<RunLimitDraft.Entry>,
+        usage: String? = nil,
         unit: String = "",
         step: Int = 1
     ) -> some View {
@@ -263,6 +292,9 @@ struct RunLimitFields: View {
         return HStack(spacing: 12) {
             icon.foregroundStyle(.secondary)
             RunDetail(title, value == nil ? hint : description)
+            if let usage {
+                Text(usage).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+            }
             HStack(spacing: 4) {
                 TextField(title, text: entry.text, prompt: Text(""))
                     .textFieldStyle(.plain)

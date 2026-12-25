@@ -104,7 +104,7 @@ struct SetupLaunch: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Limits for this Mac").font(.headline)
                     Text(
-                        "\(limits.parallel) at once · Keep \(limits.minimumGB) GB free · Pause at \(limits.cpuPercent)% CPU"
+                        "\(limits.parallel) at once · Cleanup target \(limits.minimumGB) GB · Pause at \(limits.cpuPercent)% CPU"
                     )
                     .foregroundStyle(.secondary)
                 }
@@ -118,12 +118,6 @@ struct SetupLaunch: View {
         }.padding(.vertical, 18).runGroup()
         if limits.parallel < (pair ? 2 : 1) {
             Text("Two devices need two simulator slots. Review your limit or run one device.").foregroundStyle(.orange)
-        } else if model.free.map({ $0 < limits.minimumGB }) ?? true {
-            let detail = model.free.map {
-                "Free at least \(limits.minimumGB - $0) GB to keep \(limits.minimumGB) GB available."
-            }
-            RunDetail("Check free space", detail ?? "Redline cannot read free space. Check disk access.")
-            Button("Review cleanup") { showCleanup() }.runButton()
         } else {
             Text(
                 missing == 0
@@ -183,15 +177,6 @@ struct SetupLaunch: View {
                 }.runButton(primary: true).disabled(changed || proposed == nil)
             }
         }.disabled(model.busy)
-    }
-
-    private func showCleanup() {
-        do {
-            try model.store.saveIntent(model.setupIntent)
-            model.ledger = try model.store.read()
-            model.page = .cleanup
-            model.showingSetup = false
-        } catch { model.error = error.localizedDescription }
     }
 
     private func reload() async {

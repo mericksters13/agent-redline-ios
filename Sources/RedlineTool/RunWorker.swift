@@ -31,16 +31,16 @@ extension RunStore {
         }
         let deadline = ContinuousClock.now + .seconds(wait)
         while true {
-            try relieveDisk()
+            // Cleanup is optional. A failed cleanup must not prevent a build.
+            try? relieveDisk()
             let cpu = Self.cpuLoad()
-            let disk = freeGB()
             let memory = memoryWarning
             let (run, devices) = try change { ledger -> (SimulatorRun, [ManagedSimulator]?) in
                 guard !ledger.runs.contains(where: { $0.request.key == job.key && $0.sessionBoot == true }) else {
                     throw RunProblem("Redline manages this simulator start.")
                 }
                 let held = ledger.runs.contains { $0.request.key == job.key && $0.phase != .queued }
-                let pressure = ledger.limits.pauseReason(free: disk, cpu: cpu, memory: memory)
+                let pressure = ledger.limits.pauseReason(cpu: cpu, memory: memory)
                 let fresh = !ledger.runs.contains { $0.request.key == job.key }
                 var next = try ledger.claim(job, pressure: pressure)
                 if fresh, let log = try? activeSessions(), let owner = log.current(ProcessInfo.processInfo.environment),

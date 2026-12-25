@@ -95,7 +95,6 @@ extension RunStore {
         owner: AgentSession,
         agent: Agent,
         ledger: inout RunLedger,
-        free: Int?,
         cpu: Int?,
         memory: Bool
     ) throws -> (SimulatorRun, ManagedSimulator, Bool) {
@@ -120,6 +119,7 @@ extension RunStore {
         }
         for device in candidates {
             if let existing = ledger.occupant(device.id), existing.trackingSession == owner.id {
+                if target == nil && existing.phase == .isolated { continue }
                 guard existing.phase == .running else { throw RunProblem("The reserved simulator is not ready.") }
                 return (existing, device, false)
             }
@@ -133,20 +133,17 @@ extension RunStore {
         guard !device.profile.isWatch else { throw RunProblem("A watch requires a paired run.") }
         let pinned = target == device.name || target.flatMap { UUID(uuidString: $0) } == device.id
         let preferred = pinned ? device.id : nil
-        if let waiting = ledger.runs.first(where: {
-            $0.waitingForBoot && $0.trackingSession == owner.id && $0.request.profile == device.profile
-                && $0.requestedDevice == preferred
+        if let waiting = ledger.runs.first(where: { run in
+            guard run.waitingForBoot, run.trackingSession == owner.id else { return false }
+            if target == nil { return run.requestedAnyPhone == true }
+            return run.requestedAnyPhone != true && run.request.profile == device.profile
+                && run.requestedDevice == preferred
         }) {
             return (waiting, device, false)
         }
-        // Never queue an initial request with unknown health, low disk or a memory warning.
         // CPU spikes are transient. A full pool reports the occupied slots first.
-        let pressure = ledger.limits.pauseReason(free: free, cpu: cpu, memory: memory)
-        if let pressure {
-            guard let free, !ledger.limits.belowMinimum(free), !memory, cpu != nil else {
-                throw RunProblem(pressure)
-            }
-        }
+        let pressure = ledger.limits.pauseReason(cpu: cpu, memory: memory)
+        if let pressure, memory || cpu == nil { throw RunProblem(pressure) }
         let full = ledger.simulatorCount >= ledger.limits.parallel
         let request = RunRequest(
             key: UUID().uuidString,
@@ -157,10 +154,15 @@ extension RunStore {
             scheme: "Simulator",
             profile: device.profile
         )
-        var run = try ledger.claim(request, pressure: full ? nil : pressure, preferredDevice: device.id)
+        var run = try ledger.claim(
+            request,
+            pressure: full ? nil : pressure,
+            preferredDevice: device.id,
+            sessionBoot: true
+        )
         run.trackingSession = owner.id
-        run.sessionBoot = true
         run.requestedDevice = preferred
+        run.requestedAnyPhone = target == nil
         ledger.runs[try ledger.index(run.id)] = run
         return (run, device, run.phase == .building)
     }
@@ -191,7 +193,6 @@ extension RunStore {
                 owner: owner,
                 agent: agent,
                 ledger: &ledger,
-                free: freeGB(),
                 cpu: cpu,
                 memory: memoryWarning
             )
@@ -221,7 +222,7 @@ extension RunStore {
                     let reason =
                         ledger.simulatorCount > ledger.limits.parallel
                         ? "Waiting for simulator capacity."
-                        : ledger.limits.pauseReason(free: freeGB(), cpu: cpu, memory: memoryWarning)
+                        : ledger.limits.pauseReason(cpu: cpu, memory: memoryWarning)
                     if let reason {
                         ledger.runs[i].phase = .queued
                         ledger.runs[i].reason = reason
@@ -312,6 +313,13 @@ extension RunStore {
         } catch {
             var message = (error as? RunProblem)?.message ?? "Cannot verify the simulator reservation."
             let summary = message
+            if (intent == .block && event.toolInput?.command?.contains("xcodebuild") == true)
+                || event.toolName == SimulatorIntent.xcode + "test_sim"
+            {
+                message +=
+                    " Use redline verify test Target/Suite --prefer simulator. "
+                    + "Use --require simulator for a simulator-specific check."
+            }
             if event.toolName == SimulatorIntent.xcode + "boot_sim",
                 message.hasPrefix("No matching Redline simulator")
                     || message == "The simulator changed outside Redline.",
