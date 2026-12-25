@@ -1,8 +1,8 @@
 diff --git a/Runtime/Runtime.swift b/Runtime/Runtime.swift
-index d452c88..a9efd2f 100644
+index d452c88..da47b7e 100644
 --- a/Runtime/Runtime.swift
 +++ b/Runtime/Runtime.swift
-@@ -31,9 +31,22 @@ func runtimeLog(_ s: String) {
+@@ -31,9 +31,25 @@ func runtimeLog(_ s: String) {
      FileHandle.standardError.write(Data(("simless-runtime: " + s + "\n").utf8))
  }
 
@@ -21,11 +21,14 @@ index d452c88..a9efd2f 100644
 +            runtimeLog("Redline refused the host reservation.")
 +            exit(75)
 +        }
++        if ProcessInfo.processInfo.arguments.contains("--simless-port"), env["SIMLESS_RUNTIME_PORT"] == nil {
++            RedlineHost.watchRenderLoop()
++        }
 +    }
      // simless removing a slot: the app empties its own data container (macOS
      // lets nothing else touch it) and quits before anything else runs.
      // A native host on a shared machine: its own sandbox first, before any of the app's code.
-@@ -51,7 +64,6 @@ public func simlessRuntimeStart() {
+@@ -51,7 +67,6 @@ public func simlessRuntimeStart() {
      }
      // A test run starts with an empty tmp, so what tests leave there doesn't pile up.
      if env["SIMLESS_CLEAN_TMP"] == "1", Housekeeping.isAppData(NSTemporaryDirectory()) { Housekeeping.empty(NSTemporaryDirectory()) }
@@ -147,6 +150,33 @@ index dce2290..3f125a0 100644
      }
 
      private static let line = try! NSRegularExpression(
+diff --git a/Sources/simless/Native.swift b/Sources/simless/Native.swift
+index a5af674..3b2bd77 100644
+--- a/Sources/simless/Native.swift
++++ b/Sources/simless/Native.swift
+@@ -359,6 +359,22 @@ enum Native {
+         return p.hasPrefix("/private/") && !Paths.slots.hasPrefix("/private/") ? String(p.dropFirst("/private".count)) : p
+     }
+
++    /// Only the child we launched may be retired after a failed startup.
++    /// Layout helpers can be running the same executable on different ports.
++    static func stopUnready(_ pid: pid_t, directory: String) {
++        func matches() -> Bool {
++            guard pid > 0, getpgid(pid) == pid, let executable = path(of: pid) else { return false }
++            return executable.hasPrefix(directory + "/")
++        }
++        guard matches() else { return }
++        kill(pid, SIGTERM)
++        for _ in 0..<20 {
++            if !matches() { return }
++            usleep(50_000)
++        }
++        if matches() { kill(pid, SIGKILL) }
++    }
++
+     /// Terminates every process of the slot, escalating to SIGKILL.
+     static func terminate(_ slot: SlotRecord) {
+         var running = pids(slot)
 diff --git a/Sources/simless/Patch.swift b/Sources/simless/Patch.swift
 index 34fb1b7..62c801d 100644
 --- a/Sources/simless/Patch.swift
@@ -312,7 +342,7 @@ index 908c4a7..b8a7f42 100644
                  if let trap = CrashReport.hostTrap(slot) {
                      throw SimlessError("\(slot.slotID) exited while starting: \(trap); log: \(slot.dir)/host.log")
 diff --git a/Sources/simless/Slots.swift b/Sources/simless/Slots.swift
-index 160b384..8199632 100644
+index 160b384..31a29f2 100644
 --- a/Sources/simless/Slots.swift
 +++ b/Sources/simless/Slots.swift
 @@ -13,6 +13,9 @@ enum Slots {
@@ -354,7 +384,7 @@ index 160b384..8199632 100644
              Thread.sleep(forTimeInterval: 0.1)
          }
          throw SimlessError("host \(slot.slotID) did not start; see \(slot.dir)/install.log")
-@@ -307,7 +314,7 @@ enum Slots {
+@@ -307,13 +314,14 @@ enum Slots {
      /// start that doesn't answer is retried with growing patience, like `open`.
      private static func launchNative(_ slot: SlotRecord, idleMinutes: Int, extra: [String]) throws {
          let t = now()
@@ -363,21 +393,33 @@ index 160b384..8199632 100644
          let args = ["--simless-port", String(slot.port), "--simless-idle", String(idleMinutes * 60)] + extra
          let deadline = now() + 60
          let patience: [Double] = [10, 20, 30]
-@@ -325,9 +332,12 @@ enum Slots {
+         var restarts = 0
+         var started = 0.0
+         var pid: pid_t = 0
++        defer { Native.stopUnready(pid, directory: Native.appDir(slot)) }
+         var exits = 0
+         while now() < deadline {
+             let alive = pid > 0 && kill(pid, 0) == 0
+@@ -325,18 +333,24 @@ enum Slots {
              if started == 0 || !alive || now() - started > patience[min(restarts, patience.count - 1)] {
                  if started > 0 {
                      Log.debug(alive ? "host process not serving after \(Int(now() - started))s; restarting it" : "host exited while starting; starting it again")
 -                    terminateAll(slot)
 +                    // A layout script can have live copies of this executable
 +                    // serving other ports. Retire only our failed launch.
-+                    if alive, Native.pids(slot).contains(pid) { kill(pid, SIGTERM) }
++                    if alive { Native.stopUnready(pid, directory: Native.appDir(slot)) }
++                    pid = 0
                      restarts += 1
                  }
 +                try RedlinePool.requireHost()
                  started = now()
                  pid = try Native.launch(slot, env: RuntimeHost.baseEnvironment(slot), args: args, log: "\(slot.dir)/host.log")
              }
-@@ -337,6 +347,7 @@ enum Slots {
+-            if let stats = slot.stats() {
++            if let stats = slot.stats(), stats["pid"] as? Int == Int(pid) {
++                pid = 0
+                 Log.step("host \(slot.slotID) up on :\(slot.port) in \(secs(t))")
+                 Previews.load(slot)
                  try reapplyPatch(slot, hostPatch: stats["patch"] as? Int ?? 0)
                  return
              }
@@ -386,7 +428,7 @@ index 160b384..8199632 100644
          }
          throw SimlessError("host \(slot.slotID) did not start\(CrashReport.hostTrap(slot).map { ": \($0)" } ?? ""); log: \(slot.dir)/host.log")
 diff --git a/Sources/simless/Support.swift b/Sources/simless/Support.swift
-index 48c73f8..ce738fb 100644
+index 48c73f8..670ca1b 100644
 --- a/Sources/simless/Support.swift
 +++ b/Sources/simless/Support.swift
 @@ -23,7 +23,12 @@ func secs(_ since: Double) -> String { String(format: "%.1fs", now() - since) }
@@ -415,7 +457,20 @@ index 48c73f8..ce738fb 100644
          if let exe = Bundle.main.executableURL?.resolvingSymlinksInPath() {
              var dir = exe.deletingLastPathComponent()
              for _ in 0..<6 {
-@@ -102,7 +110,8 @@ struct Shell {
+@@ -98,11 +106,21 @@ struct Shell {
+
+     struct Result { let code: Int32; let out: String }
+
++    private static func stop(_ child: Process, exited: DispatchSemaphore, grace: TimeInterval) {
++        guard child.isRunning else { return }
++        child.terminate()
++        if exited.wait(timeout: .now() + grace) == .timedOut, child.isRunning {
++            kill(child.processIdentifier, SIGKILL)
++            _ = exited.wait(timeout: .now() + grace)
++        }
++    }
++
+     /// Runs a command, capturing stdout+stderr (into `logPath` too, if given).
      @discardableResult
      /// `stdoutOnly`: discard stderr (for commands whose stdout is JSON).
      static func run(_ args: [String], cwd: String? = nil, env: [String: String] = [:],
@@ -425,7 +480,7 @@ index 48c73f8..ce738fb 100644
          let p = Process()
          p.executableURL = URL(fileURLWithPath: args[0].hasPrefix("/") ? args[0] : "/usr/bin/env")
          p.arguments = args[0].hasPrefix("/") ? Array(args.dropFirst()) : args
-@@ -116,13 +125,34 @@ struct Shell {
+@@ -116,13 +134,30 @@ struct Shell {
          try mkdirp((out as NSString).deletingLastPathComponent)
          FileManager.default.createFile(atPath: out, contents: nil)
          let handle = try FileHandle(forWritingTo: URL(fileURLWithPath: out))
@@ -451,11 +506,7 @@ index 48c73f8..ce738fb 100644
 +            }
 +            if !p.isRunning { break }
 +            guard ContinuousClock.now >= deadline else { continue }
-+            p.terminate()
-+            if exited.wait(timeout: .now() + grace) == .timedOut, p.isRunning {
-+                kill(p.processIdentifier, SIGKILL)
-+                _ = exited.wait(timeout: .now() + grace)
-+            }
++            stop(p, exited: exited, grace: grace)
 +            throw SimlessError("The Simless subprocess stopped producing output.")
 +        }
          let text = (try? String(contentsOfFile: out, encoding: .utf8)) ?? ""
@@ -463,7 +514,58 @@ index 48c73f8..ce738fb 100644
          Log.debug("$ \(args.joined(separator: " ")) -> \(p.terminationStatus)")
          return Result(code: p.terminationStatus, out: text)
      }
-@@ -227,16 +257,23 @@ func withDefaultDerivedDataGuard<T>(projectNames: [String], _ body: () throws ->
+@@ -131,7 +166,7 @@ struct Shell {
+     /// arrives. `tick` runs about four times a second; returning false
+     /// terminates the command (its result then has exit code 15).
+     static func stream(_ args: [String], cwd: String? = nil, logPath: String, env: [String: String]? = nil,
+-                       onLine: (String) -> Void, tick: () -> Bool) throws -> Result {
++                       grace: TimeInterval = 5, onLine: (String) -> Void, tick: () -> Bool) throws -> Result {
+         let p = Process()
+         p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+         p.arguments = args
+@@ -145,6 +180,7 @@ struct Shell {
+         p.standardOutput = handle
+         p.standardError = handle
+         let reader = try FileHandle(forReadingFrom: URL(fileURLWithPath: logPath))
++        defer { try? reader.close(); try? handle.close() }
+         var pending = Data()
+         func drain() {
+             pending.append(reader.availableData)
+@@ -153,26 +189,23 @@ struct Shell {
+                 pending.removeSubrange(pending.startIndex...nl)
+             }
+         }
++        let exited = DispatchSemaphore(value: 0)
++        p.terminationHandler = { _ in exited.signal() }
+         try p.run()
+-        var stopped = false
+         while p.isRunning {
+             drain()
+-            if !stopped, !tick() {
+-                stopped = true
+-                p.terminate()
+-                let deadline = now() + 5
+-                while p.isRunning && now() < deadline { Thread.sleep(forTimeInterval: 0.1) }
+-                if p.isRunning { kill(p.processIdentifier, SIGKILL) }
++            if p.isRunning, !tick() {
++                stop(p, exited: exited, grace: grace)
++                // Ignore late output after a timeout. Keep the full log on disk.
++                return Result(code: 15, out: "")
+             }
+             Thread.sleep(forTimeInterval: 0.25)
+         }
+-        p.waitUntilExit()
+-        try handle.close()
+         drain()
+         if !pending.isEmpty { onLine(String(decoding: pending, as: UTF8.self)) }
+         Log.debug("$ \(args.joined(separator: " ")) -> \(p.terminationStatus)")
+         let text = (try? String(contentsOfFile: logPath, encoding: .utf8)) ?? ""
+-        return Result(code: stopped ? 15 : p.terminationStatus, out: text)
++        return Result(code: p.terminationStatus, out: text)
+     }
+
+     @discardableResult
+@@ -227,16 +260,23 @@ func withDefaultDerivedDataGuard<T>(projectNames: [String], _ body: () throws ->
 
  // MARK: - Locks
 
@@ -492,7 +594,7 @@ index 48c73f8..ce738fb 100644
      defer { flock(fd, LOCK_UN) }
      return try body()
  }
-@@ -248,16 +285,22 @@ func withBuildToken<T>(count: Int, _ body: () throws -> T) throws -> T {
+@@ -248,16 +288,22 @@ func withBuildToken<T>(count: Int, _ body: () throws -> T) throws -> T {
 
  /// Takes one of `count` tokens named `name`, so at most `count` of those run at once.
  func withToken<T>(_ name: String, count: Int, _ body: () throws -> T) throws -> T {
@@ -520,7 +622,7 @@ index 48c73f8..ce738fb 100644
          Thread.sleep(forTimeInterval: 0.5)
      }
 diff --git a/Sources/simless/TestEngine.swift b/Sources/simless/TestEngine.swift
-index a80b617..a8bc46b 100644
+index a80b617..721b892 100644
 --- a/Sources/simless/TestEngine.swift
 +++ b/Sources/simless/TestEngine.swift
 @@ -8,8 +8,7 @@ import Foundation
@@ -555,7 +657,31 @@ index a80b617..a8bc46b 100644
          } catch {
              throw SimlessError("the tests can't run against the files on disk: building them failed, and the last build is older than your edits.\n\(error)")
          }
-@@ -161,7 +164,10 @@ enum TestEngine {
+@@ -127,16 +130,20 @@ enum TestEngine {
+             .write(to: URL(fileURLWithPath: "\(ws.work)/\(file)"))
+     }
+
+-    private static func runParts(_ given: Args, ws: Workspace, planned: ([String]) -> Void) throws {
+-        var args = given
++    static func readTestList(_ args: inout Args) throws {
+         // Ids from a file (or stdin with "-"), one per line, as the results JSON writes them.
+-        if let from = args.values["--from"] {
++        if let from = args.values.removeValue(forKey: "--from") {
+             let text = from == "-" ? String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
+                 : try String(contentsOfFile: from, encoding: .utf8)
+             let ids = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !$0.hasPrefix("#") }
+             if ids.isEmpty { throw SimlessError("--from \(from) has no test ids") }
+             args.positional += ids
+         }
++    }
++
++    private static func runParts(_ given: Args, ws: Workspace, planned: ([String]) -> Void) throws {
++        var args = given
++        try readTestList(&args)
+         // UI tests: `simless test ui [selection]`, or UI test targets named.
+         let uiTargets = UITestEngine.targets(ws, includingUnbuilt: true).map(\.name)
+         let isUI = { (f: String) in uiTargets.contains(String(f.split(separator: "/").first ?? "")) }
+@@ -161,7 +168,10 @@ enum TestEngine {
              ok = try runUnit(unitArgs, ws: ws) && ok
          }
          if runsUI {
@@ -567,6 +693,19 @@ index a80b617..a8bc46b 100644
          }
          if !ok { exit(1) }
      }
+@@ -170,11 +180,7 @@ enum TestEngine {
+         let t = now()
+         let config = ws.config.tests
+
+-        let timeoutArg = args.values["--timeout"]
+-        let timeout = timeoutArg.flatMap(Double.init) ?? config?.timeout ?? defaultTimeout(args)
+-        if (timeoutArg != nil && Double(timeoutArg!) == nil) || timeout <= 0 {
+-            throw SimlessError("--timeout takes seconds per test, e.g. --timeout 120")
+-        }
++        let timeout = try caseTimeout(args, configured: config?.timeout)
+
+         // What to run.
+         let packages = Packages.testTargets(ws: ws)
 @@ -224,14 +230,17 @@ enum TestEngine {
          if share < 1 { Log.step("sharing the Mac with \(Int((1 / share).rounded()) - 1) other test run(s): using \(cores) of \(ProcessInfo.processInfo.processorCount) cores") }
          // A big target can be most of a run: its classes are split over hosts too.
@@ -628,7 +767,32 @@ index a80b617..a8bc46b 100644
          var result = TestEngine.Result()
          for r in results.value {
              result.passed += r.passed
-@@ -765,7 +783,6 @@ final class Session {
+@@ -371,6 +389,24 @@ enum TestEngine {
+         args.flags.contains("--agent") || ProcessInfo.processInfo.environment["SIMLESS_AGENT"] == "1" ? 120 : 600
+     }
+
++    static func caseTimeout(_ args: Args, configured: Double?) throws -> Double {
++        let timeout = args.values["--timeout"].map { Double($0) ?? .nan } ?? configured ?? defaultTimeout(args)
++        guard timeout > 0, timeout < Double(Int.max) else {
++            throw SimlessError("--timeout takes seconds per test, e.g. --timeout 120")
++        }
++        return timeout
++    }
++
++    /// The per-test deadline cannot detect a worker stuck in setup or teardown.
++    /// Only a completed case starts a new gap. Unrelated log output cannot extend it.
++    struct CaseGap {
++        var since = ContinuousClock.now
++
++        func stalled(running: Bool, at time: ContinuousClock.Instant = .now) -> Bool {
++            !running && time >= since + .seconds(120)
++        }
++    }
++
+     /// One host's share of a run: its targets, and for a target split over
+     /// hosts, its classes (or everything but the other hosts' classes).
+     struct Shard {
+@@ -765,7 +801,6 @@ final class Session {
          return env
      }
 
@@ -636,7 +800,7 @@ index a80b617..a8bc46b 100644
      /// Every run starts from a fresh install's data, like a simulator's clone:
      /// files, preferences and caches earlier runs saved would make results
      /// depend on how often the tests ran before.
-@@ -776,19 +793,6 @@ final class Session {
+@@ -776,19 +811,6 @@ final class Session {
      }
 
      private func freshHost() throws -> LineClient {
@@ -656,7 +820,7 @@ index a80b617..a8bc46b 100644
          let t = now()
          RuntimeHost.terminateAll(slot)
          wipe()
-@@ -804,28 +808,6 @@ final class Session {
+@@ -804,28 +826,6 @@ final class Session {
          return try LineClient(port: slot.port, timeout: 30)
      }
 
@@ -685,7 +849,7 @@ index a80b617..a8bc46b 100644
      // MARK: Running
 
      /// Runs the selection to the end, across host crashes and timeouts.
-@@ -935,6 +917,11 @@ final class Session {
+@@ -935,6 +935,11 @@ final class Session {
                      known = (list["swift"] as? [String] ?? []) + (list["xctest"] as? [String] ?? [])
                  }
                  break
@@ -697,10 +861,58 @@ index a80b617..a8bc46b 100644
              } catch where attempt == 1 {
                  RuntimeHost.terminateAll(slot)
              }
+@@ -955,14 +960,15 @@ final class Session {
+         try stream.send(request)
+         var running: [String: Double] = [:]
+         var finished = Set<String>()
++        var gap = TestEngine.CaseGap()
+         while true {
+             switch stream.next() {
+             case .line(let e):
+-                guard let event = e["event"] as? String else { continue }
++                guard let event = e["event"] as? String else { break }
+                 let id = e["id"] as? String ?? ""
+                 switch event {
+                 case "started":
+-                    running[id] = now()
++                    running[id] = ProcessInfo.processInfo.systemUptime
+                     let target = String(userID(id).split(separator: "/").first ?? "")
+                     if result.spans[target] == nil { result.spans[target] = (now(), now()) }
+                 case "issue":
+@@ -973,7 +979,7 @@ final class Session {
+                     fflush(stdout)
+                     if (e["message"] as? String ?? "").contains("Time limit was exceeded") { result.timedOut.append(id) }
+                 case "ended":
+-                    running.removeValue(forKey: id)
++                    if running.removeValue(forKey: id) != nil { gap.since = .now }
+                     let target = String(userID(id).split(separator: "/").first ?? "")
+                     if let span = result.spans[target] { result.spans[target] = (span.start, max(span.end, now())) }
+                     finished.insert(id)
+@@ -998,7 +1004,10 @@ final class Session {
+                 RuntimeHost.terminateAll(slot)
+                 return (.hostDied(running: running.sorted { $0.value > $1.value }.map(\.key), reason: reason), finished)
+             }
+-            if let (id, start) = running.min(by: { $0.value < $1.value }), now() - start > timeout {
++            if gap.stalled(running: !running.isEmpty) {
++                throw SimlessError("The unit test host stalled outside a test for 120 seconds.")
++            }
++            if let (id, start) = running.min(by: { $0.value < $1.value }), ProcessInfo.processInfo.systemUptime - start > timeout {
+                 RuntimeHost.terminateAll(slot)
+                 return (.timedOut(id, others: running.keys.filter { $0 != id }), finished)
+             }
 diff --git a/Sources/simless/UITestEngine.swift b/Sources/simless/UITestEngine.swift
-index 8fbbafe..5be917c 100644
+index 8fbbafe..72249f8 100644
 --- a/Sources/simless/UITestEngine.swift
 +++ b/Sources/simless/UITestEngine.swift
+@@ -234,7 +234,7 @@ enum UITestEngine {
+         let config = ws.config.tests
+         let simulatorOnly = config?.simulatorOnly ?? [:]
+         let skips = (config?.skip ?? []) + (args.repeated["--skip"] ?? []) + simulatorOnly.keys.sorted()
+-        let timeout = args.values["--timeout"].flatMap(Double.init) ?? config?.uiTimeout ?? TestEngine.defaultTimeout(args)
++        let timeout = try TestEngine.caseTimeout(args, configured: config?.uiTimeout)
+
+         // Selection.
+         var selected: [TestID] = []
 @@ -312,7 +312,9 @@ enum UITestEngine {
          // first onto the least busy host), each host keeping the source order.
          let durations = loadDurations(ws)
@@ -712,7 +924,41 @@ index 8fbbafe..5be917c 100644
          if share < 1 { Log.step("sharing the Mac with \(Int((1 / share).rounded()) - 1) other test run(s): \(jobs) UI host(s) instead of \(defaultJobs)") }
          Budget.start(ws, kind: "ui", hosts: jobs)
          defer { Budget.finish(ws) }
-@@ -449,6 +451,7 @@ enum UITestEngine {
+@@ -368,6 +370,7 @@ enum UITestEngine {
+             }
+         }
+         group.wait()
++        try results.checkWorkers()
+         // A few failures get one more run, alone on a quiet Mac: a timed gesture
+         // or a wait can lose only because every host was busy.
+         var passedAlone: [String] = []
+@@ -386,6 +389,7 @@ enum UITestEngine {
+                 Worker(index: slots.count + 1 + lane, slot: slots[lane], ws: ws, bundles: bundles, tests: mine, timeout: timeout,
+                        artifacts: artifacts, results: again, device: device).run()
+             }
++            try again.checkWorkers()
+             for id in failedIDs where again.passed.contains(id.user) {
+                 results.recover(id.user)
+                 passedAlone.append(id.user)
+@@ -423,6 +427,17 @@ enum UITestEngine {
+
+     final class Results: @unchecked Sendable {
+         private let lock = NSLock()
++        private var stalled = false
++        func workerStalled() {
++            lock.lock()
++            stalled = true
++            lock.unlock()
++        }
++        func checkWorkers() throws {
++            lock.lock()
++            defer { lock.unlock() }
++            if stalled { throw SimlessError("The UI test runner stalled outside a test for 120 seconds.") }
++        }
+         private(set) var passed: [String] = []
+         private(set) var failed: [String: [String]] = [:]
+         private(set) var skipped: [String: String] = [:]
+@@ -449,6 +464,7 @@ enum UITestEngine {
          }
 
          func run() {
@@ -720,7 +966,7 @@ index 8fbbafe..5be917c 100644
              var remaining = tests
              var attempts = 0
              while !remaining.isEmpty && attempts < 20 {
-@@ -476,7 +479,11 @@ enum UITestEngine {
+@@ -476,7 +492,11 @@ enum UITestEngine {
              env["SIMLESS_UI_IDIOM"] = canvas.width < 600 ? "phone" : "pad"
              // The app's real launch, as XCUITest gives it: no SIMLESS_HEADLESS (apps
              // read it as "render host, skip side effects"); the runtime keeps it hidden.
@@ -733,8 +979,42 @@ index 8fbbafe..5be917c 100644
              if Native.isNative(slot) {
                  // Started directly, not with `open`: the shim runs the app's executable.
                  env["SIMLESS_UI_EXEC"] = (try? Native.executable(Native.app(slot))) ?? ""
+@@ -494,6 +514,7 @@ enum UITestEngine {
+             let failRe = try! NSRegularExpression(pattern: #"^(.*?):(\d+): error: -\[(?:[\w.]+\.)?(\w+) (\w+)\] : (.*)$"#)
+             let skipRe = try! NSRegularExpression(pattern: #"-\[(?:[\w.]+\.)?(\w+) (\w+)\] : Test skipped(?: - (.*))?$"#)
+             var skipReasons: [String: String] = [:]
++            var gap = TestEngine.CaseGap()
+             let r = try? Shell.stream(["xcrun", "xctest", "-XCTest", selection, bundle], cwd: ws.root, logPath: log, env: env, onLine: { raw in
+                 let line = visibleText(raw)
+                 let range = NSRange(line.startIndex..., in: line)
+@@ -511,8 +532,9 @@ enum UITestEngine {
+                 if let m = caseRe.firstMatch(in: line, range: range), let c = Range(m.range(at: 1), in: line),
+                    let t = Range(m.range(at: 2), in: line), let e = Range(m.range(at: 3), in: line), let id = byName["\(line[c])/\(line[t])"] {
+                     let secs = Range(m.range(at: 4), in: line).flatMap { Double(line[$0]) } ?? 0
++                    if line[e] != "started", current?.0 == id { gap.since = .now }
+                     switch line[e] {
+-                    case "started": current = (id, now())
++                    case "started": current = (id, ProcessInfo.processInfo.systemUptime)
+                     case "passed": self.results.pass(id.user, secs); done.insert(id); current = nil
+                     case "failed": self.results.failedTest(id.user, secs); done.insert(id); current = nil
+                     default:
+@@ -521,7 +543,13 @@ enum UITestEngine {
+                     }
+                 }
+             }, tick: {
+-                if let (id, start) = current, now() - start > self.timeout {
++                if gap.stalled(running: current != nil) {
++                    self.results.workerStalled()
++                    // End this worker even if the last case already passed.
++                    done = Set(self.tests)
++                    return false
++                }
++                if let (id, start) = current, ProcessInfo.processInfo.systemUptime - start > self.timeout {
+                     self.results.crash(id.user, "ran past the \(Int(self.timeout)) s time limit")
+                     done.insert(id)
+                     current = nil
 diff --git a/Sources/simless/main.swift b/Sources/simless/main.swift
-index ebfa43f..2acf012 100644
+index ebfa43f..7419272 100644
 --- a/Sources/simless/main.swift
 +++ b/Sources/simless/main.swift
 @@ -42,8 +42,8 @@ simless: fast, headless, simulator-free SwiftUI checks for AI agents.
@@ -785,7 +1065,16 @@ index ebfa43f..2acf012 100644
          Slots.stop(slot)
          slot.patch = 0
          slot.lastPatch = nil
-@@ -875,19 +882,56 @@ if args.flags.contains("--help") || args.flags.contains("-h") {
+@@ -860,7 +867,7 @@ func cmdAgent(_ args: Args) throws {
+ var raw = Array(CommandLine.arguments.dropFirst())
+ if raw.contains("-v") || raw.contains("--verbose") { Log.verbose = true; raw.removeAll { $0 == "-v" || $0 == "--verbose" } }
+ guard let command = raw.first else { print(usage); exit(0) }
+-let args = Args(Array(raw.dropFirst()))
++var args = Args(Array(raw.dropFirst()))
+ // `simless <command> --help` prints that command's part of the help and runs nothing.
+ if args.flags.contains("--help") || args.flags.contains("-h") {
+     var lines: [Substring] = []
+@@ -875,19 +882,60 @@ if args.flags.contains("--help") || args.flags.contains("-h") {
  }
 
  do {
@@ -810,6 +1099,10 @@ index ebfa43f..2acf012 100644
 +            process.waitUntilExit()
 +            exit(process.terminationReason == .exit ? process.terminationStatus : 1)
 +        }
++    }
++    // A slow producer must not hold a checkout or a host while it writes test IDs.
++    if command == "test", args.values["--from"] == "-" {
++        try TestEngine.readTestList(&args)
 +    }
 +    // JSON commands reserve inside the reporter so admission failures are JSON too.
 +    if args.flags.contains("--json") {
@@ -846,7 +1139,7 @@ index ebfa43f..2acf012 100644
      case "calibrate":
          let ws = try Workspace.load()
          try Calibrate.run(ws: ws, slot: try currentSlot(ws),
-@@ -905,5 +949,5 @@ do {
+@@ -905,5 +953,5 @@ do {
      }
  } catch {
      FileHandle.standardError.write(Data("error: \(error)\n".utf8))
@@ -855,10 +1148,10 @@ index ebfa43f..2acf012 100644
  }
 diff --git a/Runtime/RedlineHost.swift b/Runtime/RedlineHost.swift
 new file mode 100644
-index 0000000..6fc855e
+index 0000000..69b054c
 --- /dev/null
 +++ b/Runtime/RedlineHost.swift
-@@ -0,0 +1,99 @@
+@@ -0,0 +1,112 @@
 +// SPDX-License-Identifier: Apache-2.0
 +
 +import Darwin
@@ -866,6 +1159,19 @@ index 0000000..6fc855e
 +
 +/// Runs in the host, including copies a script launches without the Simless CLI.
 +enum RedlineHost {
++    /// The normal idle timer is on the main queue. A frozen render host
++    /// must still give back its locks, even if its launcher has gone away.
++    static func watchRenderLoop(interval: TimeInterval = 30, timeout: TimeInterval = 300) {
++        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + interval) {
++            let response = DispatchSemaphore(value: 0)
++            DispatchQueue.main.async { response.signal() }
++            guard response.wait(timeout: .now() + timeout) == .success else {
++                _exit(1)
++            }
++            watchRenderLoop(interval: interval, timeout: timeout)
++        }
++    }
++
 +    private struct Limits: Decodable {
 +        let simlessHosts: Int
 +        let simlessBuilds: Int
@@ -1327,10 +1633,10 @@ index 0000000..33af56d
 +}
 diff --git a/Tests/SimlessTests/RedlineBuildTests.swift b/Tests/SimlessTests/RedlineBuildTests.swift
 new file mode 100644
-index 0000000..9638dd5
+index 0000000..a287812
 --- /dev/null
 +++ b/Tests/SimlessTests/RedlineBuildTests.swift
-@@ -0,0 +1,217 @@
+@@ -0,0 +1,273 @@
 +// SPDX-License-Identifier: Apache-2.0
 +#if DEBUG
 +import Darwin
@@ -1436,6 +1742,62 @@ index 0000000..9638dd5
 +                                           useXcode: false, idleLimit: 0.4, grace: 0.2))
 +        XCTAssertLessThan(before.duration(to: .now), .seconds(8))
 +        XCTAssertEqual(try Shell.run(["/usr/bin/true"], useXcode: false).code, 0)
++    }
++
++    func testGapsExpireBeforeAndAfterCasesButNeverDuringATest() {
++        var gap = TestEngine.CaseGap()
++        let start = gap.since
++        XCTAssertFalse(gap.stalled(running: false, at: start + .seconds(119)))
++        XCTAssertTrue(gap.stalled(running: false, at: start + .seconds(120)))
++        XCTAssertFalse(gap.stalled(running: true, at: start + .seconds(600)))
++        gap.since = start + .seconds(601)
++        XCTAssertFalse(gap.stalled(running: false, at: start + .seconds(720)))
++        XCTAssertTrue(gap.stalled(running: false, at: start + .seconds(721)))
++    }
++
++    func testStalledUIRunnerFailsEvenAfterLastPass() throws {
++        let results = UITestEngine.Results()
++        results.pass("Tests/Suite/test", 1)
++        try results.checkWorkers()
++        results.workerStalled()
++        XCTAssertThrowsError(try results.checkWorkers()) { XCTAssertTrue($0 is SimlessError) }
++        XCTAssertEqual(results.passed, ["Tests/Suite/test"])
++    }
++
++    func testStalledStreamStopsAnUnresponsiveChildAndAcceptsNextCommand() throws {
++        let log = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
++        defer { try? FileManager.default.removeItem(at: log) }
++        var lines: [String] = []
++        let start = ContinuousClock.now
++        let stopped = try Shell.stream(["/bin/sh", "-c", "trap '' TERM; echo ready; exec /bin/sleep 15"],
++                                       logPath: log.path, grace: 0.2, onLine: { lines.append($0) },
++                                       tick: { lines.isEmpty && ContinuousClock.now < start + .seconds(4) })
++        XCTAssertEqual(lines, ["ready"])
++        XCTAssertEqual(stopped.code, 15)
++        XCTAssertLessThan(start.duration(to: .now), .seconds(8))
++        let next = try Shell.stream(["/bin/echo", "done"], logPath: log.path,
++                                    onLine: { lines.append($0) }, tick: { true })
++        XCTAssertEqual(next.code, 0)
++        XCTAssertEqual(lines, ["ready", "done"])
++    }
++
++    func testTimeoutMustBeFiniteAndPositive() throws {
++        for value in ["nan", "inf", "-1", "0", "invalid"] {
++            XCTAssertThrowsError(try TestEngine.caseTimeout(Args(["--timeout", value]), configured: 60))
++        }
++        XCTAssertEqual(try TestEngine.caseTimeout(Args(["--timeout", "240"]), configured: 60), 240)
++        XCTAssertEqual(try TestEngine.caseTimeout(Args([]), configured: 60), 60)
++    }
++
++    func testTestListIsConsumedOnce() throws {
++        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
++        defer { try? FileManager.default.removeItem(at: file) }
++        try "# selection\n  Tests/Suite/testOne  \nTests/Suite/testTwo\n".write(to: file, atomically: true, encoding: .utf8)
++        var args = Args(["ui", "--from", file.path])
++        try TestEngine.readTestList(&args)
++        XCTAssertNil(args.values["--from"])
++        try TestEngine.readTestList(&args)
++        XCTAssertEqual(args.positional, ["ui", "Tests/Suite/testOne", "Tests/Suite/testTwo"])
 +    }
 +
 +    func testLegacyOverflowRetainsBusyBuildsAndImportsTheNewestFolder() throws {
@@ -1550,14 +1912,15 @@ index 0000000..9638dd5
 +#endif
 diff --git a/Tests/SimlessTests/RedlineHostTests.swift b/Tests/SimlessTests/RedlineHostTests.swift
 new file mode 100644
-index 0000000..c87a030
+index 0000000..7ace6a3
 --- /dev/null
 +++ b/Tests/SimlessTests/RedlineHostTests.swift
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,155 @@
 +// SPDX-License-Identifier: Apache-2.0
 +
 +import Foundation
 +import XCTest
++@testable import simless
 +
 +/// The runtime is built separately from the CLI. Exercise the production guard
 +/// in independent host processes, so a successful test requires real OS locks.
@@ -1567,8 +1930,9 @@ index 0000000..c87a030
 +        let input = Pipe()
 +        let output = Pipe()
 +
-+        init(_ binary: URL, pool: URL, key: String) throws {
++        init(_ binary: URL, pool: URL, key: String, frozen: Bool = false) throws {
 +            process.executableURL = binary
++            process.arguments = frozen ? ["freeze"] : []
 +            process.environment = [
 +                "SIMLESS_POOL_ROOT": pool.path,
 +                "SIMLESS_BUILD_SLOT": "0",
@@ -1615,6 +1979,11 @@ index 0000000..c87a030
 +        }
 +        guard RedlineHost.admit(ProcessInfo.processInfo.environment) else { exit(75) }
 +        FileHandle.standardOutput.write(Data([1]))
++        if CommandLine.arguments.contains("freeze") {
++            RedlineHost.watchRenderLoop(interval: 0.01, timeout: 0.1)
++            sleep(3)
++            exit(2)
++        }
 +        _ = readLine()
 +        """.write(to: main, atomically: true, encoding: .utf8)
 +        let compiler = Process()
@@ -1668,5 +2037,37 @@ index 0000000..c87a030
 +        let replacement = try launch()
 +        XCTAssertTrue(try replacement.accepted())
 +        replacement.finish()
++
++        try write("legacy.json", "0")
++        try setLimit(1)
++        let stalled = try Host(binary, pool: pool, key: "project", frozen: true)
++        XCTAssertTrue(try stalled.accepted())
++        stalled.process.waitUntilExit()
++        XCTAssertEqual(stalled.process.terminationStatus, 1)
++        let next = try launch()
++        XCTAssertTrue(try next.accepted())
++        next.finish()
++    }
++
++    func testOnlyUnreadyLaunchExitsWhenCopiesShareAnExecutable() throws {
++        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
++        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
++        defer { try? FileManager.default.removeItem(at: dir) }
++        let binary = dir.appendingPathComponent("sleeper")
++        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/sleep"), to: binary)
++        func start() throws -> pid_t {
++            try Native.spawn(binary.path, args: ["20"], env: [:], log: dir.appendingPathComponent("log").path)
++        }
++        let first = try start()
++        let folder = dir.resolvingSymlinksInPath().path
++        defer { Native.stopUnready(first, directory: folder) }
++        let second = try start()
++        defer { Native.stopUnready(second, directory: folder) }
++        Native.stopUnready(first, directory: folder + "/wrong")
++        XCTAssertEqual(kill(first, 0), 0)
++        Native.stopUnready(first, directory: folder)
++        for _ in 0..<50 where kill(first, 0) == 0 { usleep(10_000) }
++        XCTAssertNotEqual(kill(first, 0), 0)
++        XCTAssertEqual(kill(second, 0), 0)
 +    }
 +}

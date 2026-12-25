@@ -274,6 +274,47 @@ struct VerificationCommandTests {
         #expect(attempts == [.simless, .simulator, .simulator])
     }
 
+    @Test func stalledTestListReleasesWithoutWaitingForEOF() throws {
+        let pipe = Pipe()
+        defer { try? pipe.fileHandleForWriting.close() }
+        try pipe.fileHandleForWriting.write(contentsOf: Data("partial".utf8))
+        #expect(throws: RunProblem.self) {
+            _ = try VerificationCommand.testList(from: pipe.fileHandleForReading, idleMilliseconds: 25)
+        }
+    }
+
+    @Test func busyRetryReceivesTheSamePipedTests() throws {
+        let root = try fixture()
+        let tool = home.url.appending(component: "simless")
+        let script = """
+            #!/bin/sh
+            if [ ! -f first ]; then
+              /bin/cat > first
+              exit 75
+            fi
+            /bin/cat > second
+            """
+        try Data(script.utf8).write(to: tool)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: tool.path)
+        let pipe = Pipe()
+        let list = Data("DemoTests/First\nDemoTests/Second\n".utf8)
+        try pipe.fileHandleForWriting.write(contentsOf: list)
+        try pipe.fileHandleForWriting.close()
+        let job = try VerificationRequest(["simless", "test", "--from", "-"], directory: root)
+        let status = try VerificationCommand.execute(
+            job,
+            store: store,
+            environment: ["HOME": home.url.path, "PATH": home.url.path],
+            input: pipe.fileHandleForReading,
+            report: { _ in }
+        )
+        #expect(status == 0)
+        for name in ["first", "second"] {
+            #expect(try Data(contentsOf: root.appending(component: name)) == list)
+        }
+        #expect(try store.simlessUsage() == 0)
+    }
+
     @Test func onlyTheFinalJSONResponseReachesTheCaller() throws {
         let root = try fixture()
         let tool = home.url.appending(component: "simless")

@@ -148,6 +148,7 @@ extension RunStore {
                         }
                         return .tests(try xcode.verifyTests(run, device: device.id, tests: tests))
                     },
+                    inventory: xcode.inventory,
                     reset: xcode.reset
                 )
                 if summary == nil { busy("The reserved simulator did not finish starting.") }
@@ -158,18 +159,26 @@ extension RunStore {
 
     /// A scheme may support only some of the available devices.
     ///
-    /// A failed destination probe releases its reservation before the next attempt.
+    /// A failed destination probe or a boot timeout releases its reservation before the next attempt.
     func verifyCandidates(
         claim: (Set<UUID>) throws -> (SimulatorRun, ManagedSimulator)?,
         check: (SimulatorRun, ManagedSimulator) throws -> String?
     ) throws -> String? {
-        var rejected = Set<UUID>()
-        while let (run, device) = try claim(rejected) {
-            do {
-                return try check(run, device)
-            } catch let unavailable as VerificationSimulatorUnavailable {
-                guard rejected.insert(device.id).inserted else { throw unavailable }
+        var attempted = Set<UUID>()
+        var retryable = false
+        do {
+            while let (run, device) = try claim(attempted) {
+                do {
+                    if let summary = try check(run, device) { return summary }
+                    retryable = true
+                } catch is VerificationSimulatorUnavailable {
+                    // The scheme does not support this device. Try the next one.
+                }
+                guard attempted.insert(device.id).inserted else { return nil }
             }
+        } catch is VerificationSimulatorUnavailable where retryable {
+            // At least one device could still work on the next pass.
+            return nil
         }
         return nil
     }
@@ -184,6 +193,7 @@ extension RunStore {
         _ run: SimulatorRun,
         boot: () throws -> Bool,
         execute: () throws -> VerificationResult?,
+        inventory: () throws -> RunXcode.Inventory,
         reset: ([ManagedSimulator], UUID) throws -> Void
     ) throws -> String? {
         var booted = false
@@ -203,8 +213,16 @@ extension RunStore {
             phase: .building,
             failed: detail ?? (result == nil ? "The simulator was unavailable." : nil)
         ) { devices, id in
-            // A simulator another process started after our claim must never be reset here.
-            if booted { try reset(devices, id) }
+            if booted {
+                try reset(devices, id)
+            } else {
+                // A failed boot command can still start a simulator. An external tool can also
+                // take it during the build. Only release an unchanged, idle device.
+                let state = try inventory()
+                guard devices.allSatisfy(state.canVerify) else {
+                    throw RunProblem("This simulator may be in use outside Redline.")
+                }
+            }
         }
         if completed.phase == .isolated {
             let reason = completed.reason ?? "The simulator could not be reset."

@@ -16,7 +16,12 @@ struct VerificationSimulatorTests {
         )
     }
 
-    private func inventory(_ devices: [ManagedSimulator], busy: UUID? = nil) -> RunXcode.Inventory {
+    private func inventory(
+        _ devices: [ManagedSimulator],
+        busy: UUID? = nil,
+        state: String = "Shutdown",
+        lastUsedAt: String? = nil
+    ) -> RunXcode.Inventory {
         let type = "com.apple.CoreSimulator.SimDeviceType."
         let runtime = "com.apple.CoreSimulator.SimRuntime." + profile.runtime
         let models = devices.map {
@@ -31,7 +36,8 @@ struct VerificationSimulatorTests {
                 name: $0.name,
                 deviceTypeIdentifier: type + $0.profile.type,
                 dataPath: "/devices/\($0.id)/data",
-                state: $0.id == busy ? "Booted" : "Shutdown",
+                lastUsedAt: lastUsedAt,
+                state: $0.id == busy ? "Booted" : state,
                 isAvailable: true
             )
         }
@@ -59,6 +65,11 @@ struct VerificationSimulatorTests {
             ledger.devices = [device()]
             return try ledger.claim(job(profile), pressure: nil)
         }
+    }
+
+    private func unexpectedInventory() throws -> RunXcode.Inventory {
+        Issue.record("Checked for an untouched simulator after booting it.")
+        throw RunProblem("Unexpected inventory check.")
     }
 
     private func fixtureProduct() throws -> RunXcode.Product {
@@ -166,6 +177,7 @@ struct VerificationSimulatorTests {
             run,
             boot: { true },
             execute: { .tests(2) },
+            inventory: unexpectedInventory,
             reset: { devices, id in
                 #expect(id == run.id)
                 #expect(devices.map(\.id) == run.deviceIDs)
@@ -178,8 +190,9 @@ struct VerificationSimulatorTests {
         #expect(try store.read().runs.first?.phase == .finished)
     }
 
-    @Test func lostBootRaceNeverRunsTestsOrResetsAnExternalSimulator() throws {
+    @Test func unsuccessfulBootReleasesAnUntouchedDeviceWithoutResettingIt() throws {
         let run = try reserve()
+        let devices = try store.read().devices
         let summary = try store.runVerification(
             run,
             boot: { false },
@@ -187,15 +200,62 @@ struct VerificationSimulatorTests {
                 Issue.record("Tests started after a lost boot race.")
                 return .tests(1)
             },
+            inventory: { inventory(devices) },
             reset: { _, _ in Issue.record("Reset a simulator without ownership.") }
         )
         #expect(summary == nil)
-        #expect(try store.read().simulatorCount == 0)
+        let ledger = try store.read()
+        #expect(ledger.runs.first?.phase == .failed)
+        #expect(ledger.occupant(devices[0].id) == nil)
+    }
+
+    @Test(arguments: ["Booting", "Booted", "used", "paired", "missing", "unreadable", "probe"])
+    func uncertainBootIsolatesWithoutRunningTestsOrResetting(_ scenario: String) throws {
+        let run = try reserve()
+        let phone = try #require(try store.read().devices.first)
+        #expect(throws: RunProblem.self) {
+            try store.runVerification(
+                run,
+                boot: {
+                    if scenario == "probe" { throw VerificationSimulatorUnavailable(reason: "Ineligible destination.") }
+                    return false
+                },
+                execute: {
+                    Issue.record("Tests started after a lost boot race.")
+                    return .tests(1)
+                },
+                inventory: {
+                    switch scenario {
+                    case "missing": return inventory([])
+                    case "unreadable": throw RunProblem("Could not list simulators.")
+                    case "used": return inventory([phone], lastUsedAt: "changed")
+                    case "paired":
+                        var state = inventory([phone])
+                        state.pairs = [
+                            UUID().uuidString: .init(
+                                phone: .init(udid: phone.id),
+                                watch: .init(udid: UUID()),
+                                state: "active"
+                            )
+                        ]
+                        return state
+                    case "probe": return inventory([phone], busy: phone.id)
+                    default: return inventory([phone], state: scenario)
+                    }
+                },
+                reset: { _, _ in Issue.record("Reset a simulator without ownership.") }
+            )
+        }
+        let ledger = try store.read()
+        let isolated = try #require(ledger.occupant(phone.id))
+        #expect(isolated.phase == .isolated)
+        #expect(isolated.released == nil)
+        #expect(isolated.reason != nil)
     }
 
     @Test func missingDestinationFallsBackButAProjectErrorDoesNot() throws {
-        let phone = device()
         let run = try reserve()
+        let phone = try #require(try store.read().devices.first)
         #expect(throws: VerificationSimulatorUnavailable.self) {
             try store.runVerification(
                 run,
@@ -207,6 +267,7 @@ struct VerificationSimulatorTests {
                     Issue.record("Attempted to test on an incompatible simulator.")
                     return .tests(1)
                 },
+                inventory: { inventory([phone]) },
                 reset: { _, _ in Issue.record("Reset an incompatible simulator.") }
             )
         }
@@ -219,8 +280,12 @@ struct VerificationSimulatorTests {
         }
     }
 
-    @Test(arguments: ["second", "none", "failure"])
-    func aSchemeCanRejectOneDeviceWithoutLosingTheOthers(_ scenario: String) throws {
+    @Test(arguments: [
+        ["ineligible", "pass"], ["ineligible", "ineligible"], ["project error"],
+        ["timeout", "pass"], ["timeout", "timeout"], ["ineligible", "timeout"], ["timeout", "ineligible"],
+        ["unsafe"], ["reset error"], ["test failure"],
+    ])
+    func onlySafeProbesAndBootTimeoutsCanTryTheNextDevice(_ attempts: [String]) throws {
         let first = device()
         let second = device("iPhone-17-Pro")
         let devices = [first, second]
@@ -244,35 +309,48 @@ struct VerificationSimulatorTests {
                 },
                 check: { run, phone in
                     probes.append(phone.id)
+                    let action = try #require(attempts.dropFirst(probes.count - 1).first)
                     return try store.runVerification(
                         run,
                         boot: {
                             try RunXcode.requireTestDestination(phone) { _ in
-                                if scenario == "failure" { throw RunProblem("Could not open project.") }
-                                if scenario == "none" { return "Ineligible destinations" }
-                                return "{ platform:iOS Simulator, id:\(second.id), name:Phone }"
+                                if action == "project error" { throw RunProblem("Could not open project.") }
+                                if action == "ineligible" { return "Ineligible destinations" }
+                                return "{ platform:iOS Simulator, id:\(phone.id), name:Phone }"
                             }
-                            return true
+                            return action != "unsafe"
                         },
-                        execute: { .tests(1) },
-                        reset: { owned, _ in resets += owned.map(\.id) }
+                        execute: {
+                            if action == "test failure" { throw RunProblem("Test failed.") }
+                            return action == "timeout" || action == "reset error" ? nil : .tests(1)
+                        },
+                        inventory: { action == "unsafe" ? inventory(devices, busy: phone.id) : state },
+                        reset: { owned, _ in
+                            if action == "reset error" { throw RunProblem("Reset failed.") }
+                            resets += owned.map(\.id)
+                        }
                     )
                 }
             )
         }
-        switch scenario {
-        case "second":
+        if attempts.last == "pass" {
             #expect(try verify()?.contains("passed 1 test") == true)
-            #expect(resets == [second.id])
-        case "none":
+        } else if attempts.contains("timeout") {
+            #expect(try verify() == nil)
+        } else if attempts.last == "ineligible" {
             #expect(throws: VerificationSimulatorUnavailable.self) { try verify() }
-            #expect(resets.isEmpty)
-        default:
+        } else {
             #expect(throws: RunProblem.self) { try verify() }
-            #expect(resets.isEmpty)
         }
-        #expect(probes == (scenario == "failure" ? [first.id] : [first.id, second.id]))
-        #expect(try store.read().simulatorCount == 0)
+        let expected = zip(devices, attempts).compactMap { phone, action in
+            ["pass", "timeout", "test failure"].contains(action) ? phone.id : nil
+        }
+        #expect(probes == devices.prefix(attempts.count).map(\.id))
+        #expect(resets == expected)
+        let ledger = try store.read()
+        #expect(ledger.simulatorCount == 0)
+        #expect(ledger.runs.count == attempts.count)
+        #expect((ledger.runs.first?.phase == .isolated) == ["unsafe", "reset error"].contains(attempts[0]))
     }
 
     @Test func aStalledChildCannotKeepTheBuildSlot() async throws {
@@ -292,6 +370,7 @@ struct VerificationSimulatorTests {
                         try RunXcode.runBuildProcess(process, output: log, idleLimit: 0.3, grace: 0.3)
                         return .tests(1)
                     },
+                    inventory: self.unexpectedInventory,
                     reset: { _, _ in }
                 )
             }
@@ -329,6 +408,7 @@ struct VerificationSimulatorTests {
             run,
             boot: { true },
             execute: { nil },
+            inventory: unexpectedInventory,
             reset: { _, _ in resets += 1 }
         )
         #expect(summary == nil)
@@ -344,6 +424,7 @@ struct VerificationSimulatorTests {
                 run,
                 boot: { true },
                 execute: { throw RunProblem("Test failed") },
+                inventory: unexpectedInventory,
                 reset: { _, _ in resets += 1 }
             )
         }
@@ -360,6 +441,7 @@ struct VerificationSimulatorTests {
                 run,
                 boot: { true },
                 execute: { .tests(1) },
+                inventory: unexpectedInventory,
                 reset: { _, _ in throw RunProblem("Reset failed") }
             )
         }
@@ -383,6 +465,7 @@ struct VerificationSimulatorTests {
                 #expect(pid == 1234)
                 return .rendered
             },
+            inventory: unexpectedInventory,
             reset: { devices, id in
                 #expect(id == run.id)
                 #expect(devices.map(\.id) == [device])
@@ -431,6 +514,7 @@ struct VerificationSimulatorTests {
                     }
                     return .rendered
                 },
+                inventory: unexpectedInventory,
                 reset: { _, _ in resets += 1 }
             )
         }
@@ -447,6 +531,7 @@ struct VerificationSimulatorTests {
                 run,
                 boot: { true },
                 execute: { throw VerificationSimulatorUnavailable(reason: "The fixture server stopped.") },
+                inventory: unexpectedInventory,
                 reset: { _, _ in resets += 1 }
             )
         }

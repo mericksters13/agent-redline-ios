@@ -264,9 +264,16 @@ The first Simless screenshot prepares a missing render host. Use reload or rebui
 
 The default wait is 30 seconds for admission. Use `--wait 0` to check once. Exit 75 means capacity was busy.
 This wait only covers admission. Redline also stops its own Xcode process after 30 minutes without build log activity.
+If a simulator fails to start, Redline checks whether it can safely release the device before trying another.
+If Xcode cannot confirm ownership or another process started the device, Redline isolates it without resetting it.
 If a reset fails, the device stays isolated until the reset can be retried. Redline never reassigns it automatically.
 Routing messages go to standard error. Test failures stay visible. Redline releases its simulator after testing.
 It never creates a simulator for a check or takes over a personal device.
+
+Redline reads piped test lists before reserving Simless and stops after 30 seconds without input.
+Managed Simless allows two minutes for a test worker to start the next case or finish the run.
+Running cases keep their own deadlines. A frozen render host exits if its main thread ignores a check for five minutes.
+These timeouts report failures. Redline does not repeat a failed test on another device.
 
 The routing hook covers commands the connected agent presents to Redline. The managed Simless installation also
 checks calls from scripts and background processes on this Mac. Other installations, remote machines and raw Xcode

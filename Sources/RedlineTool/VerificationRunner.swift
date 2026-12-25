@@ -21,15 +21,44 @@ extension VerificationCommand {
         return nil
     }
 
+    /// Finish reading a piped selection before taking a slot.
+    ///
+    /// Rewind the private file for each retry, even if the previous process read every byte.
+    static func testList(from input: FileHandle, idleMilliseconds: Int32 = 30_000) throws -> FileHandle {
+        let path = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString).path
+        let fd = open(path, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw RunProblem("Cannot save the test list.") }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        guard unlink(path) == 0 else { throw RunProblem("Cannot remove the temporary test list.") }
+        var source = pollfd(fd: input.fileDescriptor, events: Int16(POLLIN), revents: 0)
+        var buffer = [UInt8](repeating: 0, count: 16_384)
+        while true {
+            let ready = poll(&source, 1, idleMilliseconds)
+            if ready < 0 && errno == EINTR { continue }
+            guard ready > 0 else { throw RunProblem("No test list arrived. Finish the input or use a file.") }
+            let count = read(source.fd, &buffer, buffer.count)
+            if count < 0 && errno == EINTR { continue }
+            guard count >= 0 else { throw RunProblem("Cannot read the test list.") }
+            if count == 0 { return file }
+            try file.write(contentsOf: buffer.prefix(count))
+        }
+    }
+
     static func execute(
         _ request: VerificationRequest,
         store: RunStore,
         environment: [String: String] = ProcessInfo.processInfo.environment,
+        input: FileHandle = .standardInput,
         writeJSON: (Data) -> Void = { FileHandle.standardOutput.write($0) },
         report: (String) -> Void = printError
     ) throws -> Int32 {
         let session = "verify-\(UUID().uuidString)"
         let json = ["up", "reload"].contains(request.native.first) && request.native.contains("--json")
+        let piped =
+            request.native.first == "test"
+            && zip(request.native, request.native.dropFirst()).contains { $0 == "--from" && $1 == "-" }
+        let selection = piped ? try testList(from: input) : nil
+        defer { try? selection?.close() }
         var output = Data()
         var timedOut = false
         defer {
@@ -100,8 +129,12 @@ extension VerificationCommand {
                 ] {
                     child.removeValue(forKey: key)
                 }
-                func run(_ arguments: [String]) -> Int32? {
+                func run(_ arguments: [String]) throws -> Int32? {
                     let process = Process()
+                    if let selection {
+                        try selection.seek(toOffset: 0)
+                        process.standardInput = selection
+                    }
                     process.executableURL = tool
                     process.arguments = arguments
                     process.currentDirectoryURL = request.directory
@@ -115,20 +148,14 @@ extension VerificationCommand {
                 }
                 report("Redline selected Simless.")
                 if needsHost {
-                    guard let setup = run(["up", "--no-tests"]) else { return .unavailable("could not start Simless") }
+                    guard let setup = try run(["up", "--no-tests"]) else {
+                        return .unavailable("could not start Simless")
+                    }
                     if setup == 75 { return .busy }
                     guard setup == 0 else { return .completed(setup) }
                 }
-                guard let status = run(request.native) else { return .unavailable("could not start Simless") }
-                if status == 75 {
-                    // A child may have already consumed the caller's test list.
-                    if zip(request.native, request.native.dropFirst()).contains(where: { $0 == "--from" && $1 == "-" })
-                    {
-                        report("Simless is busy. Resend the test list to retry.")
-                        return .completed(75)
-                    }
-                    return .busy
-                }
+                guard let status = try run(request.native) else { return .unavailable("could not start Simless") }
+                if status == 75 { return .busy }
                 // Preserve stdout (including JSON) and exit status. Never retry a failed check.
                 guard status == 0 else { return .completed(status) }
                 if let render = request.render {
