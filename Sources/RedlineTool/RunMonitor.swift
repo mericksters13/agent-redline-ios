@@ -76,16 +76,14 @@ final class RunMonitor {
             }
         }
         pressure.resume()
-        // Pool changes wake the app across CLI processes. Only retry while a slot is available.
+        // Keep priority for queued boots while the hub is open, even when all slots are busy.
         boots.setEventHandler { [weak self] in
             let store = RunStore(paths)
             guard let self, !self.boots.isCancelled, FileManager.default.fileExists(atPath: store.root.path) else {
                 return
             }
             try? store.startWaitingBoot()
-            if let state = try? store.read(), state.runs.contains(where: \.waitingForBoot),
-                state.simulatorCount < state.limits.parallel
-            {
+            if let state = try? store.read(), state.runs.contains(where: \.waitingForBoot) {
                 self.boots.schedule(deadline: .now() + 10, leeway: .seconds(1))
             }
         }
@@ -114,6 +112,7 @@ final class RunMonitor {
                 try? store.finishSessionBoots()
                 boots.schedule(deadline: .now())
                 try? store.relieveDisk()
+                store.maintainSimless()
             }
         }
         timer.resume()

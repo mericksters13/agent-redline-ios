@@ -170,6 +170,71 @@ struct SimulatorInterceptTests {
         #expect(next.0.id == later.id && next.1.id == pad.id)
     }
 
+    @Test(arguments: [true, false]) func anyPhoneKeepsItsPlaceWhenADifferentModelBecomesFree(ownIsolated: Bool) throws {
+        let second = ManagedSimulator(
+            id: UUID(),
+            name: "Redline " + UUID().uuidString,
+            profile: .init(type: "iPhone-17", runtime: phone.profile.runtime)
+        )
+        let other = AgentSession(link: owner.link, agent: "claude", key: "two", project: "Demo")
+        var ledger = RunLedger(devices: [phone, second])
+        _ = try claim(.boot(phone.id.uuidString), &ledger, as: ownIsolated ? owner : other)
+        ledger.runs[0].phase = .isolated
+        _ = try claim(.boot(second.id.uuidString), &ledger, as: other)
+        ledger.runs[1].phase = .running
+        let any = try claim(.attach(nil), &ledger)
+        let specific = try claim(.attach(phone.profile.modelName), &ledger, as: ownIsolated ? other : owner)
+        #expect(any.waitingForBoot && specific.waitingForBoot && any.id != specific.id)
+        ledger = try HubPaths.decoder.decode(RunLedger.self, from: HubPaths.encoder.encode(ledger))
+        ledger.runs[1].phase = .finished
+        #expect(try claim(.attach(nil), &ledger).id == any.id)
+        #expect(ledger.runs.count == 4)
+        let later = try claim(.boot(second.id.uuidString), &ledger, as: other)
+        #expect(later.waitingForBoot)
+        let log = SessionLog(
+            links: ["claude": SessionLink(id: owner.link, executable: "/usr/bin/true")],
+            sessions: [owner, other]
+        )
+        let first = try ledger.nextBoot(log: log, cpu: 0, memory: false)
+        #expect(first?.0.id == any.id && first?.1 == second)
+        #expect(first?.0.request.profile == second.profile)
+        #expect(first?.0.request.task == "Open " + second.profile.modelName)
+        ledger.runs[2].phase = .finished
+        let next = try ledger.nextBoot(log: log, cpu: 0, memory: false)
+        #expect(next?.0.id == later.id && next?.1 == second)
+        #expect(ledger.runs[3].waitingForBoot && ledger.runs[3].request.profile == phone.profile)
+    }
+
+    @Test func queuedBootYieldsToOtherChecksAfterHubStops() throws {
+        let waiting = try waitingSession()
+        try store.startWaitingBoot()
+        var ledger = try store.read()
+        let until = try #require(ledger.runs[1].waitingUntil)
+        #expect(until > Date.now)
+        ledger.runs[0].phase = .finished
+        var check = waiting.request
+        check.key = UUID().uuidString
+        check.session = "other"
+        check.profile = .init(type: "iPad-Pro", runtime: phone.profile.runtime)
+        let pad = ManagedSimulator(id: UUID(), name: "Redline " + UUID().uuidString, profile: check.profile)
+        ledger.devices.append(pad)
+        let held = try ledger.claim(check, pressure: nil, now: until.addingTimeInterval(-1))
+        #expect(held.phase == .queued && held.reason == "An earlier request is waiting for a slot.")
+        let started = try ledger.claim(check, pressure: nil, now: until.addingTimeInterval(1))
+        #expect(started.phase == .building && started.device == pad.id)
+        #expect(ledger.runs[1].waitingForBoot && ledger.runs[1].id == waiting.id)
+    }
+
+    @Test func interruptedTurnCannotStartAQueuedBoot() throws {
+        _ = try waitingSession()
+        var ledger = try store.read()
+        ledger.runs[0].phase = .finished
+        var log = try store.activeSessions()
+        log.sessions[0].activity = SimulatorActivity(lastEvent: 0, interrupted: true)
+        #expect(try ledger.nextBoot(log: log, cpu: 0, memory: false) == nil)
+        #expect(ledger.runs[1].phase == .cancelled)
+    }
+
     @Test func missingDeviceOrStaleOwnerCancelsAfterRestart() throws {
         _ = try waitingSession()
         for missing in [true, false] {

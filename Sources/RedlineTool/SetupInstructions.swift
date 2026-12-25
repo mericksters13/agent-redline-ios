@@ -10,6 +10,8 @@ struct SetupInstructions: View {
     static let rules = """
         ## Simulator runs
 
+        \(VerificationHook.instructions)
+
         Use Redline for simulator work in this project. Check redline sim catalog and redline sim status first. Reuse matching managed simulators. Ask before creating a simulator, changing limits or using another tool.
 
         Use redline sim run with a unique request ID and a session name. Request one device or a pair per run. Use separate runs for three or more devices. If queued, wait with the same request. Use only the devices returned for a running job. Leave personal simulators alone.
@@ -39,14 +41,15 @@ struct SetupInstructions: View {
             } else {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
-                        Text("Setup prompt").font(.headline)
+                        Text("Optional setup prompt").font(.headline)
                         Spacer()
-                        SetupCopyButton(title: "Copy prompt", text: RunWorkflow.prompt, primary: true)
+                        SetupCopyButton(title: "Copy prompt", text: RunWorkflow.prompt, primary: false)
                     }
                     Text(RunWorkflow.prompt).font(.system(size: 14)).lineSpacing(3).textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                     Divider()
-                    Text("Paste this into a project chat in Codex or Claude Code.").foregroundStyle(.secondary)
+                    Text("Connected agents get routing instructions automatically. Use this prompt for manual setup.")
+                        .foregroundStyle(.secondary)
                 }
                 .padding(.vertical, 17).runGroup()
             }

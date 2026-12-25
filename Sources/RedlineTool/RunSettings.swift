@@ -89,9 +89,17 @@ struct RunSettings: View {
     private var thresholds: some View {
         Group {
             Text("Run limits and cleanup").font(.headline).padding(.bottom, 10)
-            RunLimitFields(draft: $draft)
-            Text("Redline starts one build at a time. It also waits when macOS reports memory pressure.")
+            RunLimitFields(draft: $draft, simless: (model.simlessCounts?.builds, model.simlessCounts?.hosts))
+            Text("Redline starts one simulator build at a time. It waits during memory pressure.")
                 .foregroundStyle(.secondary).padding(.top, 16)
+            Text("Agent routing").font(.headline).padding(.top, 24).padding(.bottom, 10)
+            HStack(spacing: 14) {
+                Image(systemName: "arrow.triangle.swap").font(.title2).foregroundStyle(.secondary)
+                RunDetail(
+                    "Automatic fallback",
+                    "If one destination is busy or unavailable, Redline tries the other for compatible tests and screenshots. Failed checks stay failed."
+                )
+            }.runGroup()
             Text("Disk space").font(.headline).padding(.top, 28).padding(.bottom, 10)
             Button {
                 model.page = .cleanup
@@ -224,11 +232,31 @@ struct RunSettings: View {
 
 struct RunLimitFields: View {
     @Binding var draft: RunLimitDraft
+    /// The simulator setup sheet only needs simulator settings.
+    var simless: (builds: Int?, hosts: Int?)?
     @FocusState private var focused: String?
 
     var body: some View {
         VStack(spacing: 0) {
             limit("Simulator limit", "An iPhone and a Watch use two slots.", RunIcon.phoneDetail, $draft.parallel)
+            if let simless {
+                Divider()
+                limit(
+                    "Simless build limit",
+                    "How many build folders Simless can keep on disk.",
+                    RunIcon.folder,
+                    $draft.simlessBuilds,
+                    usage: simless.builds.map { "\($0) saved" } ?? "Usage unknown"
+                )
+                Divider()
+                limit(
+                    "Simless host limit",
+                    "How many copies of the app can run in the background.",
+                    RunIcon.cpu,
+                    $draft.simlessHosts,
+                    usage: simless.hosts.map { "\($0) running" } ?? "Usage unknown"
+                )
+            }
             Divider()
             limit(
                 "Cleanup target",
@@ -254,6 +282,7 @@ struct RunLimitFields: View {
         _ description: String,
         _ icon: Image,
         _ entry: Binding<RunLimitDraft.Entry>,
+        usage: String? = nil,
         unit: String = "",
         step: Int = 1
     ) -> some View {
@@ -263,6 +292,9 @@ struct RunLimitFields: View {
         return HStack(spacing: 12) {
             icon.foregroundStyle(.secondary)
             RunDetail(title, value == nil ? hint : description)
+            if let usage {
+                Text(usage).monospacedDigit().foregroundStyle(.secondary).fixedSize()
+            }
             HStack(spacing: 4) {
                 TextField(title, text: entry.text, prompt: Text(""))
                     .textFieldStyle(.plain)

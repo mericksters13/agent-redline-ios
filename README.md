@@ -99,6 +99,8 @@ You can run an app without an agent, tracking hooks or changes to your source. S
 
 **Idle simulators.** After a completed turn and at least 30 minutes of inactivity, Redline can reset a simulator it started for a connected chat. The chat stays open. [See when Redline keeps the simulator reserved](docs/SIMULATOR-RUNS.md#idle-simulators).
 
+**Route agent checks automatically.** Connected Codex and Claude Code sessions and subagents get the same [routing rules](docs/SIMULATOR-RUNS.md#automatic-checks). Redline tries Simless or a managed simulator for compatible unit tests and single screenshots. If one is busy or unavailable, it tries the other before waiting. No project prompt is required.
+
 **Track agent sessions.** Choose **Connect an agent** in Quick setup or open **Connections**. Connect only the agents you want to track. Redline checks their permissions and recent activity. See [how to review hooks and test each connection](docs/SIMULATOR-RUNS.md#track-sessions-and-temporary-files).
 
 **Review files while a session runs.** Open [Cleanup > Files by session](docs/SIMULATOR-RUNS.md#review-files-by-session) to compare disk use. Choose **Review files** to search by path, see sizes and show files in Finder. Deleting files can break an ongoing task. Redline shows your selection and asks for confirmation before permanent removal.
@@ -326,7 +328,7 @@ With the optional login item, Redline starts in the background at login. An agen
 - **Runs** shows active and waiting jobs. **Simulators** lists the simulators Redline manages.
 - **Reports** lists the 30 newest reports with their screenshots, notes and destinations. Click one to review it or open its chat. **Open inbox** opens the folder in Finder.
 - **Connections** shows recent agent sessions, paired iPhones, running simulators with watched builds, Tailscale setup and agent delivery checks. If a device or agent needs attention, its row explains what to do.
-- **Agent workflow** has a prompt to copy and instructions for manual setup.
+- **Agent workflow** links to Connections and includes optional instructions for manual setup.
 - **Limits** and **Cleanup** control new runs and optional file removal.
 
 Use the **View** menu or Command-1 through Command-7 to switch pages. Command-0 brings back the dashboard.

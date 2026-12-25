@@ -52,6 +52,8 @@ let usage = """
           Enable cleanup in the Mac app to remove unchanged files when the session ends.
       redline sim help
           Manage local simulators and agent runs.
+      redline verify help
+          Run checks on Simless or a managed simulator with automatic fallback.
       redline status
           Shows what the hub is doing and what's in the inbox.
 
@@ -113,6 +115,15 @@ if arguments.first == "session-hook" {
         }
         exit(0)
     }
+    do {
+        if let reply = try RunStore(paths).verificationReply(event, agent: agent, link: link, input: input) {
+            if !reply.isEmpty { FileHandle.standardOutput.write(reply + Data("\n".utf8)) }
+            exit(0)
+        }
+    } catch {
+        printError("Redline could not verify the check request.")
+        exit(2)
+    }
     if let tool = event.toolName, XcodeDefaults.tools.contains(tool) {
         do {
             try RunStore(paths).recordDefaults(event, input: input, agent: agent, link: link)
@@ -157,6 +168,21 @@ if arguments.first == "scratch" {
         )
         print(file.path(percentEncoded: false))
         exit(0)
+    } catch {
+        printError(error.localizedDescription)
+        exit(1)
+    }
+}
+
+if arguments.first == "verify" {
+    let args = Array(arguments.dropFirst())
+    if args.isEmpty || ["help", "--help", "-h"].contains(args[0]) {
+        print(VerificationCommand.help)
+        exit(0)
+    }
+    do {
+        let request = try VerificationRequest(args, directory: URL(filePath: FileManager.default.currentDirectoryPath))
+        exit(try VerificationCommand.execute(request, store: RunStore(paths)))
     } catch {
         printError(error.localizedDescription)
         exit(1)

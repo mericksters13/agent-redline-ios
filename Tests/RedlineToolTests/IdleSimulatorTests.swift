@@ -238,6 +238,22 @@ struct IdleSimulatorTests {
         #expect(try sweep(6100) == 1)
     }
 
+    @Test(arguments: ["Interrupt", "StopFailure"])
+    func stoppedTurnCancelsOnlyPendingLaunches(_ hook: String) throws {
+        let agent: Agent = hook == "Interrupt" ? .codex : .claude
+        try boot(agent, devices: 2)
+        try store.change { ledger in
+            ledger.runs[1].phase = .queued
+            ledger.runs[1].device = nil
+            ledger.runs[1].reason = "Waiting for simulator capacity."
+        }
+        try event(hook, at: 5, agent: agent, child: "child")
+        #expect(try store.read().runs.last?.phase == .queued)
+        try event(hook, at: 6, agent: agent)
+        try event("UserPromptSubmit", at: 7, agent: agent)
+        #expect(try store.read().runs.map(\.phase) == [.running, .cancelled])
+    }
+
     @Test func aBackgroundShellOrInterruptionCannotAuthorizeReset() throws {
         try boot()
         try event("PreToolUse", at: 1, call: "build", command: "sleep 7200 &")

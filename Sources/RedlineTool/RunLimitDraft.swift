@@ -21,19 +21,27 @@ struct RunLimitDraft {
     }
 
     var parallel: Entry
+    var simlessBuilds: Entry
+    var simlessHosts: Entry
     var minimumGB: Entry
     var cpuPercent: Entry
 
     init(_ limits: RunLimits) {
         parallel = Entry(text: String(limits.parallel), range: 1...4)
+        simlessBuilds = Entry(text: String(limits.simlessBuilds), range: RunLimits.simlessRange)
+        simlessHosts = Entry(text: String(limits.simlessHosts), range: RunLimits.simlessRange)
         minimumGB = Entry(text: String(limits.minimumGB), range: 1...1000)
         cpuPercent = Entry(text: String(limits.cpuPercent), range: 10...100)
     }
 
     func applying(to limits: RunLimits) -> RunLimits? {
-        guard let slots = parallel.value, let space = minimumGB.value, let cpu = cpuPercent.value else { return nil }
+        guard let slots = parallel.value, let builds = simlessBuilds.value, let hosts = simlessHosts.value,
+            let space = minimumGB.value, let cpu = cpuPercent.value
+        else { return nil }
         var updated = limits
         updated.parallel = slots
+        updated.simlessBuilds = builds
+        updated.simlessHosts = hosts
         updated.minimumGB = space
         updated.cpuPercent = cpu
         return updated

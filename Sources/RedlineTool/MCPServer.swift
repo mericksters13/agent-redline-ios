@@ -33,6 +33,7 @@ final class MCPServer: Sendable {
         A report has numbered notes about elements on screen, and snapshots where each note's element is outlined, or its drawing drawn, in red with the same number. \
         Call check_messages when the user mentions a report, notes, snapshots or screenshots from their phone, or asks you to check. \
         Find the code for a note by the element's identifier or label, and its parents; for a drawing, by the elements it encloses.
+        \(VerificationHook.instructions)
         """
 
     /// A parsed request, handed to the queue or thread that answers it.

@@ -50,6 +50,10 @@ Xcode checks whether the two devices can pair. See [supported combinations and r
 Redline suggests one simulator by default, two with at least 16 GB of memory and six cores,
 or three with at least 32 GB of memory and ten cores. A paired run needs at least two slots.
 The suggested CPU threshold is 75% below eight cores and 85% otherwise.
+Redline samples CPU use for one second. At or above the limit, it defers new simulator starts.
+Active runs continue. The CPU setting does not apply to Simless. A compatible check can still use Simless.
+The app retries queued agent starts every ten seconds. An interrupted turn cancels pending starts.
+If the app closes, its waiting requests lose priority over other callers after 15 seconds.
 
 Redline suggests a cleanup target of 20 GB, or 30 GB when at least 100 GB is free.
 The target only controls [optional cleanup](#optional-cleanup). Low or unknown free space never
@@ -179,8 +183,98 @@ If the agent omits the ID, use the normal simulator commands below.
 
 ## Connect an agent
 
-Open **Agent workflow**. **Use an agent** lets you copy a prompt for a project chat.
-Copying the prompt does not edit project files, install hooks or enforce use of the queue.
+Open **Agent workflow > Open Connections** and [connect the agents you use](#track-sessions-and-temporary-files).
+Start a new chat after approving the hooks. Connected agents receive guidance automatically.
+The optional setup prompt does not install hooks or change project files.
+
+### Automatic checks
+
+Redline provides routing instructions when a session or subagent starts and in the Redline MCP server.
+The pre-tool hook handles direct, foreground shell commands in connected Codex and Claude Code sessions.
+
+| Check | Where it runs |
+| --- | --- |
+| Selected unit tests for the default target in a matching `.simless.json` project | Try Simless first. Try a managed simulator if Simless is busy or unavailable. |
+| A supported Xcode test command with a project or workspace, scheme and selected suites or methods | Try the simulator pool first. Try Simless only for the same portable tests. |
+| UI tests selected through Redline, simulator-only tests, and projects without a matching Simless configuration | Use a managed simulator. |
+| One PNG from a registered Simless screen | Try the same fixture, appearance, size and delay on the other runner when needed. |
+| Simless reloads, actions, batches, JSON output, UI translations and test options | Keep the Simless interface and arguments. |
+| Interactive simulator runs, explicit device or OS requirements, and physical hardware checks | Keep the requested environment. |
+
+The hook rewrites supported direct commands and rejects unsafe Simless combinations such as shared cleanup.
+A bare `simless test` selects the configured default unit target. Native `simless test all` retains Simless's own suite and skip rules.
+A test marked simulator-only at runtime can move to the pool. A failed build or test ends the check.
+Redline checks that each requested selection produced a passing result before reporting success.
+
+Open **Runs > Agent routing** to see saved Simless builds, running hosts and simulator usage.
+Each recent check shows the destination, the reason for the choice and its outcome.
+When a fourth check arrives, **View all** opens the last 40 checks.
+
+### Adjust Simless limits
+
+Under **Limits**, type a value from 1 to 32 or use the arrows, then select **Save settings**.
+
+| Setting | Default | What counts |
+| --- | --- | --- |
+| Simless build limit | 2 | Saved build folders. Each checkout keeps its own changes. |
+| Simless host limit | 4 | Running copies of the app, including test workers and copies launched by scripts. |
+
+A checkout can serve several hosts from one build. A command can finish while its host stays available.
+Simless reuses a checkout's build and removes the least recently used idle build when it needs a new folder.
+A smaller limit preserves running work. The dashboard can show more than the new limit until those users finish.
+New hosts and new builds wait for capacity. Stopping a host releases its reservation, even after a crash.
+A direct request to a running host uses that host's existing reservation. It creates no separate command history entry.
+
+### Install managed Simless
+
+These limits require the matching Simless command, runtime and debug build templates.
+The [patch](../scripts/simless/managed.patch) adds admission checks to [Simless](https://github.com/abacusai/simless)
+from Abacus.AI. The installation keeps the upstream license files and notices.
+From a Redline source checkout, use a fresh folder to build the same revision as CI.
+
+```sh
+git clone --no-checkout https://github.com/abacusai/simless.git .build/simless
+git -C .build/simless checkout --detach d734944eae0452e58150ea582291a44014de5d9b
+git -C .build/simless apply "$PWD/scripts/simless/managed.patch"
+swift build --package-path .build/simless -c release
+scripts/install-managed-simless.sh "$PWD/.build/simless"
+```
+
+The installer checks the protocol version and keeps the previous launcher for rollback.
+The managed command routes supported scripts through the local Redline command.
+The runtime checks each host again before accepting work. The build and host checks still apply when a client skips the routing hook.
+Update both tools together. Older releases and independent binaries do not implement this protocol.
+
+The simulator pool retains its CPU, memory and build limits. The disk target triggers cleanup only.
+
+To run the same checks directly from the project folder, use any of these commands.
+
+```sh
+redline verify test AppTests/Parser
+redline verify test AppTests/Parser --prefer simulator --wait 60
+redline verify test AppUITests/Launch --project App.xcodeproj --scheme App --require simulator
+redline verify render Welcome --idiom phone --settle 500 --png welcome.png
+redline verify render Welcome --png welcome.png --prefer simulator
+```
+
+For a screenshot, the Debug simulator app must register the fixture and start its SimlessKit listener.
+Redline checks the launched process and fixture name before it accepts the image.
+The simulator can render different text and safe areas. Use `--require simulator` when checking simulator behavior.
+The first Simless screenshot prepares a missing render host. Use reload or rebuild after source edits.
+
+The default wait is 30 seconds for admission. Use `--wait 0` to check once. Exit 75 means capacity was busy.
+This wait only covers admission. Redline also stops its own Xcode process after 30 minutes without build log activity.
+If a reset fails, the device stays isolated until the reset can be retried. Redline never reassigns it automatically.
+Routing messages go to standard error. Test failures stay visible. Redline releases its simulator after testing.
+It never creates a simulator for a check or takes over a personal device.
+
+The routing hook covers commands the connected agent presents to Redline. The managed Simless installation also
+checks calls from scripts and background processes on this Mac. Other installations, remote machines and raw Xcode
+builds outside these tools remain independent. These limits do not restrict an account that can replace the installation.
+A hook cannot translate an arbitrary render fixture into a simulator screen or a hardware check into a unit test.
+
+### Manual simulator runs
+
 **Set up manually** includes a command reference.
 
 1. Open **Simulators** and check the devices Redline already manages. Choose **Create simulator**
