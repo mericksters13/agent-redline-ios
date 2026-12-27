@@ -493,6 +493,17 @@ when you save. A reset always clears the simulator regardless of those settings.
 | Registered temporary files | Unchanged files registered with Redline, when free space falls below the target. |
 | Clean up temporary files from commands | Unchanged files from [supported commands](#track-sessions-and-temporary-files) in private temporary folders below the same target. |
 
+Xcode can download Swift packages even when it only lists destinations. Redline reuses one
+package folder per primary simulator across probes, builds and tests. Separate simulators
+use separate folders. Package checkouts stay outside the private build directory, so their
+Git metadata cannot prevent cleanup. Test result bundles and build logs stay in the run folder.
+
+After a successful reset, the same cleanup rules apply to failed and successful runs.
+Redline checks the private files again before removal. If it finds a Git checkout, a saved
+report or a changed file, **Cleanup > Retained builds** explains why it kept the build.
+Older runs without a record of their files at release still need review. Redline cannot
+tell whether someone edited them after the run ended.
+
 ### Session files
 
 The two temporary file switches use **Limits > Cleanup target** independently of build cleanup.

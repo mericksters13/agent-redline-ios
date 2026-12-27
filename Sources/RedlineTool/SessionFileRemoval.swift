@@ -40,7 +40,13 @@ extension RunStore {
                         }
                     }
                     let url = URL(filePath: file.path)
-                    guard file.stamp.removeIfUnchanged(url) else { continue }
+                    if file.location.kind == .build, let runID = file.location.run {
+                        guard (try? withBuildLock(runID) { file.stamp.removeIfUnchanged(url) }) == true else {
+                            continue
+                        }
+                    } else {
+                        guard file.stamp.removeIfUnchanged(url) else { continue }
+                    }
                     count += 1
                     let name = url.lastPathComponent
                     if let runID = file.location.run, let i = ledger.runs.firstIndex(where: { $0.id == runID }),

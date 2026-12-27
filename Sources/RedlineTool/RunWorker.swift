@@ -151,7 +151,16 @@ extension RunStore {
                 problem = error.localizedDescription
             }
         }
-        let stamp = problem == nil ? try? FileStamp.output(build(id)) : nil
+        var stamp: FileStamp?
+        var cleanupReason: String?
+        if problem == nil {
+            do {
+                try checkFolder(id)
+                stamp = try FileStamp.output(build(id))
+            } catch {
+                cleanupReason = "Cleanup skipped. " + error.localizedDescription
+            }
+        }
         let (shouldRemove, owner) = try change { ledger -> (Bool, UUID?) in
             let i = try ledger.index(id)
             guard try ledger.reservation(id, phase: .resetting).map(\.id) == devices.map(\.id)
@@ -165,6 +174,7 @@ extension RunStore {
             ledger.runs[i].phase = ledger.runs[i].buildError == nil ? .finished : .failed
             ledger.runs[i].released = .now
             ledger.runs[i].build = stamp
+            ledger.runs[i].reason = cleanupReason
             return (
                 ledger.limits.cleanReleased && !ledger.runs[i].keepBuild && stamp != nil, ledger.runs[i].trackingSession
             )

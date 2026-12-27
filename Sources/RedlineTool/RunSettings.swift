@@ -211,7 +211,13 @@ struct RunSettings: View {
                     if run.id != builds.first?.id { Divider() }
                     HStack(spacing: 14) {
                         run.request.profile.icon(small: true)
-                        RunDetail(run.request.task, run.request.scheme + "   ·   " + run.request.deviceNames)
+                        RunDetail(
+                            run.request.task,
+                            run.reason
+                                ?? (run.build == nil
+                                    ? "Redline could not verify these files at release."
+                                    : run.request.scheme + "   ·   " + run.request.deviceNames)
+                        )
                         if run.keepBuild {
                             Label {
                                 Text("Pinned")

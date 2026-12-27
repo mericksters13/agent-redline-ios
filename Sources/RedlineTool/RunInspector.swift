@@ -197,11 +197,7 @@ struct RunInspector: View {
                 } else {
                     Button {
                         model.perform { store in
-                            try store.change { ledger in
-                                let i = try ledger.index(run.id)
-                                guard !ledger.runs[i].removedBuild else { throw RunProblem("Build already removed.") }
-                                ledger.runs[i].keepBuild = !run.keepBuild
-                            }
+                            try store.setKeepBuild(run.id, keep: !run.keepBuild)
                         }
                     } label: {
                         Label {

@@ -127,17 +127,35 @@ struct RunXcode {
         let output = store.folder(run.id).appending(component: log)
         let process = Process()
         process.executableURL = URL(filePath: "/usr/bin/xcodebuild")
-        let request = run.request
-        let project = URL(filePath: request.project)
-        process.currentDirectoryURL = project.deletingLastPathComponent()
-        process.arguments =
-            [
-                project.pathExtension == "xcworkspace" ? "-workspace" : "-project", request.project,
-                "-scheme", request.scheme, "-configuration", "Debug", "-derivedDataPath",
-                store.build(run.id).path(percentEncoded: false),
-            ] + args
+        process.currentDirectoryURL = URL(filePath: run.request.project).deletingLastPathComponent()
+        process.arguments = try buildArguments(run, args)
         try Self.runBuildProcess(process, output: output)
         return output
+    }
+
+    /// Keep package checkouts outside disposable DerivedData.
+    ///
+    /// Xcode resolves packages even for -showdestinations.
+    /// Only one reservation owns a given device.
+    func buildArguments(_ run: SimulatorRun, _ args: [String]) throws -> [String] {
+        guard let device = run.device else { throw RunProblem("No simulator is reserved for this build.") }
+        let packages = store.root.appending(component: "Packages", directoryHint: .notDirectory)
+        let cache = packages.appending(component: device.uuidString, directoryHint: .notDirectory)
+        guard try FileStamp(store.root).isDirectory else { throw RunProblem("Invalid run folder.") }
+        for directory in [packages, cache] {
+            let path = directory.path(percentEncoded: false)
+            guard mkdir(path, 0o700) == 0 || errno == EEXIST, try FileStamp(directory).isDirectory else {
+                throw RunProblem("Cannot open the simulator's package cache.")
+            }
+        }
+        let request = run.request
+        let project = URL(filePath: request.project)
+        return [
+            project.pathExtension == "xcworkspace" ? "-workspace" : "-project", request.project,
+            "-scheme", request.scheme, "-configuration", "Debug", "-derivedDataPath",
+            store.build(run.id).path(percentEncoded: false),
+            "-clonedSourcePackagesDirPath", cache.path(percentEncoded: false),
+        ] + args
     }
 
     /// Give large builds time to finish.
