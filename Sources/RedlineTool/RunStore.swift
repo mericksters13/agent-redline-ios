@@ -316,6 +316,19 @@ struct RunStore: Sendable {
         }
     }
 
+    /// Writes replace the whole file atomically.
+    ///
+    /// A cleanup already holding a run lock can recheck saved settings
+    /// without waiting on another writer.
+    func savedLedger() throws -> RunLedger {
+        let file = root.appending(path: "pool.json")
+        do {
+            return try HubPaths.decoder.decode(RunLedger.self, from: Data(contentsOf: file))
+        } catch CocoaError.fileReadNoSuchFile {
+            return RunLedger()
+        }
+    }
+
     func change<T>(_ edit: (inout RunLedger) throws -> T) throws -> T {
         try FileManager.default.createDirectory(
             at: root,
@@ -328,12 +341,7 @@ struct RunStore: Sendable {
         defer { close(lock) }
         try Self.lockQueue(lock, name: "the run queue")
         let file = root.appending(path: "pool.json")
-        let old: RunLedger
-        do {
-            old = try HubPaths.decoder.decode(RunLedger.self, from: Data(contentsOf: file))
-        } catch CocoaError.fileReadNoSuchFile {
-            old = RunLedger()
-        }
+        let old = try savedLedger()
         var ledger = old
         ledger.interruptAbandonedVerifications()
         // A dead process cannot vouch for a build or reset. Hold its device and its files

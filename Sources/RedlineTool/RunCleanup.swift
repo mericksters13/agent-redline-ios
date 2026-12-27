@@ -17,7 +17,10 @@ struct FileStamp: Codable, Equatable {
 
     init(_ url: URL) throws {
         var info = stat()
-        guard lstat(url.path(percentEncoded: false), &info) == 0 else {
+        // A trailing slash tells lstat to follow a directory symlink.
+        var path = url.path(percentEncoded: false)
+        while path.count > 1 && path.hasSuffix("/") { path.removeLast() }
+        guard lstat(path, &info) == 0 else {
             throw RunProblem("Cannot verify \(url.lastPathComponent).")
         }
         try self.init(info)
@@ -107,7 +110,9 @@ struct FileStamp: Codable, Equatable {
             for name in names {
                 let entry = directory.appending(component: name)
                 var info = stat()
-                guard name != ".git", name != "report.json", lstat(entry.path(percentEncoded: false), &info) == 0,
+                if name == ".git" { throw RunProblem("The build contains a Git checkout.") }
+                if name == "report.json" { throw RunProblem("The build contains a saved report.") }
+                guard lstat(entry.path(percentEncoded: false), &info) == 0,
                     info.st_dev == stamp.device
                 else { throw RunProblem("Unrecognized build contents.") }
                 let time = info.st_ctimespec
@@ -192,31 +197,70 @@ extension RunStore {
         case release, lowDisk, manual
     }
 
-    /// No path comes from a caller or a project.
-    ///
-    /// Only a successfully reset reservation can
-    /// supply a fingerprint.
-    ///
-    /// Recheck ownership, settings and the pin under the queue lock.
-    func removeBuild(_ id: UUID, trigger: Cleanup) throws {
+    /// Serialize pinning and cleanup for this run without holding up unrelated
+    /// simulator requests while walking or removing a large build.
+    func withBuildLock<T>(_ id: UUID, _ body: () throws -> T) throws -> T {
+        try checkFolder(id)
+        let path = FileStamp.physicalPath(folder(id).path(percentEncoded: false))
+        let fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
+        guard fd >= 0 else { throw RunProblem("Cannot open the run folder.") }
+        defer { close(fd) }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw RunProblem("Build cleanup is in progress.") }
+        return try body()
+    }
+
+    func setKeepBuild(_ id: UUID, keep: Bool) throws {
         try change { ledger in
             let i = try ledger.index(id)
-            let run = ledger.runs[i]
-            guard let stamp = run.build, !run.removedBuild, !run.keepBuild, run.released != nil
-            else { throw RunProblem("This build is protected.") }
-            switch trigger {
-            case .release: guard ledger.limits.cleanReleased else { return }
-            case .lowDisk:
-                guard ledger.limits.cleanLowDisk, ledger.limits.belowMinimum(freeGB()) else { return }
-            case .manual: break
+            guard !ledger.runs[i].removedBuild else { throw RunProblem("Build already removed.") }
+            if ledger.runs[i].released == nil {
+                ledger.runs[i].keepBuild = keep
+            } else {
+                try withBuildLock(id) { ledger.runs[i].keepBuild = keep }
             }
-            try checkFolder(id)
-            // An edit below the root can leave its timestamp unchanged while we wait for the lock.
-            guard try FileStamp.output(build(id)) == stamp else {
-                throw RunProblem("The build changed. Review it in Finder.")
+        }
+    }
+
+    private func eligibleBuild(_ id: UUID, trigger: Cleanup, in ledger: RunLedger) throws -> FileStamp? {
+        let run = ledger.runs[try ledger.index(id)]
+        guard let stamp = run.build, !run.removedBuild, !run.keepBuild, run.released != nil,
+            run.phase == .finished || run.phase == .failed
+        else { throw RunProblem("This build is protected.") }
+        switch trigger {
+        case .release: guard ledger.limits.cleanReleased else { return nil }
+        case .lowDisk:
+            guard ledger.limits.cleanLowDisk, ledger.limits.belowMinimum(freeGB()) else { return nil }
+        case .manual: break
+        }
+        return stamp
+    }
+
+    func removeBuild(_ id: UUID, trigger: Cleanup) throws {
+        try withBuildLock(id) {
+            guard let stamp = try eligibleBuild(id, trigger: trigger, in: read()) else { return }
+            do {
+                try checkFolder(id)
+                guard try FileStamp.output(build(id)) == stamp else {
+                    throw RunProblem("The build changed. Review it in Finder.")
+                }
+                guard try eligibleBuild(id, trigger: trigger, in: savedLedger()) == stamp else { return }
+                try checkFolder(id)
+                var rootStamp = stamp
+                rootStamp.tree = nil
+                guard try FileStamp(build(id)) == rootStamp else { throw RunProblem("The build folder changed.") }
+                try FileManager.default.removeItem(at: build(id))
+            } catch {
+                try change { current in
+                    let index = try current.index(id)
+                    current.runs[index].reason = "Cleanup skipped. " + error.localizedDescription
+                }
+                throw error
             }
-            try FileManager.default.removeItem(at: build(id))
-            ledger.runs[i].removedBuild = true
+            try change { current in
+                let index = try current.index(id)
+                current.runs[index].removedBuild = true
+                current.runs[index].reason = nil
+            }
         }
     }
 
@@ -236,16 +280,29 @@ extension RunStore {
         guard limits.cleanLowDisk || limits.cleanScratch || limits.routeTemporary == true,
             limits.belowMinimum(freeGB())
         else { return }
-        if limits.cleanScratch || limits.routeTemporary == true {
-            try cleanSessionFiles(manual: false)
+        // Concurrent agents must not each start a different eviction for the
+        // same shortage. This lock is separate from the simulator queue.
+        let path = FileStamp.physicalPath(root.path(percentEncoded: false))
+        let fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
+        guard fd >= 0 else { throw RunProblem("Cannot open the runs folder.") }
+        defer { close(fd) }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { return }
+        let sessions = Result {
+            if limits.cleanScratch || limits.routeTemporary == true {
+                try cleanSessionFiles(manual: false)
+            }
         }
-        guard limits.cleanLowDisk else { return }
+        if limits.cleanLowDisk { removeOldBuilds(ledger) }
+        try sessions.get()
+    }
+
+    private func removeOldBuilds(_ ledger: RunLedger) {
         let candidates = ledger.runs.filter {
             $0.released != nil && !$0.removedBuild && !$0.keepBuild && $0.build != nil
         }
         .sorted { ($0.released ?? .distantFuture) < ($1.released ?? .distantFuture) }
         for run in candidates {
-            guard limits.belowMinimum(freeGB()) else { return }
+            guard ledger.limits.belowMinimum(freeGB()) else { return }
             // A changed or missing build stays protected. Continue with the next eligible one.
             try? removeBuild(run.id, trigger: .lowDisk)
         }

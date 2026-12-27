@@ -280,7 +280,7 @@ extension RunXcode {
     }
 
     fileprivate func verifyTests(_ run: SimulatorRun, device: UUID, tests: [String]) throws -> Int {
-        let result = store.build(run.id).appending(component: "Verification.xcresult")
+        let result = store.folder(run.id).appending(component: "Verification.xcresult")
         _ = try xcodebuild(run, Self.testArguments(device: device, tests: tests, result: result), log: "test.log")
         guard
             let json = CommandOutput.run(

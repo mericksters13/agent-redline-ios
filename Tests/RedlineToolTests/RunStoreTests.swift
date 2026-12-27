@@ -231,6 +231,56 @@ struct RunStoreTests {
         #expect(throws: RunProblem.self) { try store.removeBuild(second.id, trigger: .manual) }
     }
 
+    @Test(arguments: [".git", "report.json"])
+    func protectedFilesExplainWhyCleanupSkippedTheRun(_ marker: String) throws {
+        let run = try running()
+        let folder = store.build(run.id).appending(path: "nested")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appending(component: marker)
+        try Data([1]).write(to: file)
+        try store.change {
+            $0.limits.cleanReleased = true
+            $0.limits.cleanLowDisk = true
+            $0.limits.minimumGB = Int.max
+        }
+        let released = try store.release(run.id, phase: .running) { _, _ in }
+        #expect(released.build == nil)
+        #expect(released.reason?.contains(marker == ".git" ? "Git checkout" : "saved report") == true)
+        try store.relieveDisk()
+        #expect(try Data(contentsOf: file) == Data([1]))
+        #expect(try !store.read().runs[0].removedBuild)
+    }
+
+    @Test func cleanupLockProtectsPinningWithoutBlockingOtherRuns() throws {
+        let first = try running()
+        _ = try store.release(first.id, phase: .running) { _, _ in }
+        try store.withBuildLock(first.id) {
+            #expect(throws: RunProblem.self) { try store.setKeepBuild(first.id, keep: true) }
+            #expect(throws: RunProblem.self) { try store.removeBuild(first.id, trigger: .manual) }
+            let next = try running("second")
+            _ = try store.release(next.id, phase: .running) { _, _ in }
+            try store.removeBuild(next.id, trigger: .manual)
+        }
+        try store.setKeepBuild(first.id, keep: true)
+        #expect(throws: RunProblem.self) { try store.removeBuild(first.id, trigger: .manual) }
+        #expect(try store.read().runs.map(\.removedBuild) == [false, true])
+    }
+
+    @Test func unreadableSessionRecordDoesNotPreventLowDiskBuildCleanup() throws {
+        let run = try running()
+        _ = try store.release(run.id, phase: .running) { _, _ in }
+        try store.change {
+            $0.limits.cleanScratch = true
+            $0.limits.cleanLowDisk = true
+            $0.limits.minimumGB = Int.max
+        }
+        let session = store.root.appending(component: "sessions.json")
+        try Data("unreadable".utf8).write(to: session)
+        #expect(throws: (any Error).self) { try store.relieveDisk() }
+        #expect(try store.read().runs[0].removedBuild)
+        #expect(try Data(contentsOf: session) == Data("unreadable".utf8))
+    }
+
     @Test func diskChecksDoNotReuseAReadingAfterTheFolderDisappears() throws {
         let store = self.store
         _ = try store.read()
